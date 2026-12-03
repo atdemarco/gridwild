@@ -1,4 +1,5 @@
 const { httpError } = require("./_gridwild-player-session");
+const { tokenForPlayer } = require("./_inat-connection");
 
 const INAT_API = "https://api.inaturalist.org/v1";
 const INAT_WEB = "https://www.inaturalist.org";
@@ -42,11 +43,14 @@ async function responseJson(response, label) {
   return data;
 }
 
-async function inatApiTokenForRequest(event) {
+async function inatApiTokenForRequest(supabase, event, playerId) {
   const directToken = headerValue(event, "x-gridwild-inat-token");
   if (directToken && !directToken.startsWith("mock:")) {
     return directToken;
   }
+
+  const saved = await tokenForPlayer(supabase, playerId);
+  if (saved?.api_token) return saved.api_token;
 
   const oauthToken = cookieValue(event, "inat_oauth");
   if (!oauthToken) {
@@ -74,9 +78,11 @@ function firstResult(data) {
   return Array.isArray(data?.results) ? data.results[0] || null : data || null;
 }
 
-async function requireLinkedINatUser(supabase, event, playerId) {
-  const apiToken = await inatApiTokenForRequest(event);
-  const user = firstResult(await inatGet("/users/me", apiToken));
+async function requireLinkedINatUser(supabase, event, playerId, verifiedIdentity = null) {
+  // Only backend callers may supply an identity they have just verified with iNat.
+  const apiToken =
+    verifiedIdentity?.apiToken || (await inatApiTokenForRequest(supabase, event, playerId));
+  const user = verifiedIdentity?.user || firstResult(await inatGet("/users/me", apiToken));
   const inatUserId = Number(user?.id);
 
   if (!Number.isSafeInteger(inatUserId) || inatUserId <= 0) {

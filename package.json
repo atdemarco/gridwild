@@ -6,6 +6,8 @@
   "scripts": {
     "audit:economy-authority": "node scripts/audit-economy-authority.js",
     "audit:function-auth": "node scripts/audit-function-auth.js",
+    "test:inat": "node scripts/test-inat-integration.js",
+    "test:identify": "node scripts/test-inat-identifications.js",
     "audit:playable-taxonomy": "node scripts/audit-playable-taxonomy-policy.js",
     "build:coarse-pyramid": "node scripts/build-coarse-pyramid.js",
     "build:hybrid-occurrence-stage": "node scripts/build-hybrid-occurrence-stage.js",
@@ -24,7 +26,7 @@
     "format:check": "prettier --check \"index.html\" \"css/**/*.css\" \"js/**/*.js\" \"netlify/functions/**/*.js\" \"scripts/**/*.js\" \"*.json\" \"docs/**/*.md\"",
     "lint": "eslint \"js/**/*.js\" \"netlify/functions/**/*.js\" \"scripts/**/*.js\" \"eslint.config.mjs\"",
     "publish:grid-assets": "node scripts/publish-grid-assets.js",
-    "test": "node scripts/test-playable-taxonomy.js && node scripts/audit-function-auth.js && node scripts/audit-economy-authority.js"
+    "test": "node scripts/test-playable-taxonomy.js && node scripts/audit-function-auth.js && node scripts/audit-economy-authority.js && node scripts/test-inat-integration.js && node scripts/test-inat-identifications.js"
   },
   "repository": {
     "type": "git",

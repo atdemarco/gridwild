@@ -1,29 +1,99 @@
+const crypto = require("node:crypto");
+const { requireAccountSession } = require("./_gridwild-account-session");
+const { requireLinkedINatUser } = require("./_inat-authority");
+const { httpError } = require("./_gridwild-player-session");
+const {
+  TABLE,
+  INAT_WEB,
+  STATE_COOKIE,
+  PRIVATE_HEADERS,
+  configuration,
+  cookie,
+  stateCookie,
+  seal,
+  unseal,
+  supabaseClient,
+  inatJson,
+  exchangeApiToken
+} = require("./_inat-connection");
+
 exports.handler = async (event) => {
-  const code = event.queryStringParameters?.code;
-
-  if (!code) {
-    return { statusCode: 400, body: "Missing OAuth code" };
+  let location = "/?inat=connected";
+  try {
+    if (event.httpMethod !== "GET") throw httpError(405, "Method not allowed.");
+    const query = event.queryStringParameters || {};
+    const context = unseal(cookie(event, STATE_COOKIE), "oauth-state");
+    const expected = Buffer.from(String(context.state || ""));
+    const received = Buffer.from(String(query.state || ""));
+    if (
+      !expected.length ||
+      expected.length !== received.length ||
+      !crypto.timingSafeEqual(expected, received) ||
+      !(context.expiresAt > Date.now())
+    ) {
+      throw httpError(400, "The connection request expired. Please try again.");
+    }
+    if (query.error) throw httpError(400, "iNaturalist authorization was declined.");
+    if (!query.code) throw httpError(400, "iNaturalist did not return an authorization code.");
+    const supabase = supabaseClient();
+    await requireAccountSession(supabase, {
+      playerId: context.playerId,
+      sessionToken: context.sessionToken
+    });
+    const config = configuration();
+    const token = await inatJson(`${INAT_WEB}/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        code: query.code,
+        grant_type: "authorization_code",
+        redirect_uri: config.redirectUri
+      }).toString()
+    });
+    if (!token?.access_token)
+      throw httpError(401, "iNaturalist authorization failed. Please try again.");
+    const identity = await exchangeApiToken(token.access_token);
+    await requireLinkedINatUser(
+      supabase,
+      { headers: { "x-gridwild-inat-token": identity.api_token } },
+      context.playerId,
+      { apiToken: identity.api_token, user: identity.user }
+    );
+    const expiresIn = Number(token.expires_in);
+    const { error } = await supabase.from(TABLE).upsert(
+      {
+        player_id: context.playerId,
+        inat_user_id: identity.user.id,
+        inat_login: identity.user.login,
+        oauth_token_encrypted: seal(
+          { playerId: context.playerId, accessToken: token.access_token },
+          "oauth-token"
+        ),
+        oauth_expires_at:
+          expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : null,
+        updated_at: new Date().toISOString()
+      },
+      { onConflict: "player_id" }
+    );
+    if (error) throw httpError(503, "Could not save the iNaturalist connection. Please try again.");
+  } catch (error) {
+    const message =
+      error.statusCode && error.statusCode < 500
+        ? error.message
+        : "Could not connect iNaturalist. Please try again.";
+    location = `/?inat=error&message=${encodeURIComponent(message)}`;
   }
-
-  const tokenResp = await fetch("https://www.inaturalist.org/oauth/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: process.env.INAT_CLIENT_ID,
-      client_secret: process.env.INAT_CLIENT_SECRET,
-      code,
-      grant_type: "authorization_code",
-      redirect_uri: process.env.INAT_REDIRECT_URI
-    })
-  });
-
-  const tokenData = await tokenResp.json();
-
   return {
     statusCode: 302,
-    headers: {
-      "Set-Cookie": `inat_oauth=${tokenData.access_token}; Path=/; HttpOnly; Secure; SameSite=Lax`,
-      Location: "/?inat=connected"
-    }
+    headers: { ...PRIVATE_HEADERS, Location: location },
+    multiValueHeaders: {
+      "Set-Cookie": [
+        stateCookie("", 0),
+        "inat_oauth=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
+      ]
+    },
+    body: ""
   };
 };

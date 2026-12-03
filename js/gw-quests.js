@@ -704,7 +704,10 @@
         (q.quest_type === "identify" ? "identify_unknowns" : "any_observation"),
       difficulty: Number(storedRecipe.difficulty || 1),
       timeframe: storedRecipe.timeframe || "today",
-      evidence: storedRecipe.evidence || "photo_gps20",
+      evidence:
+        storedRecipe.evidence === "research_grade"
+          ? "observation"
+          : storedRecipe.evidence || "photo_gps20",
       targetLocation: storedRecipe.targetLocation || storedRecipe.target?.mode || "anywhere",
       target: storedRecipe.target || null,
       surveyId: storedRecipe.surveyId || "none",
@@ -2142,7 +2145,6 @@
               <option value="photo">Photo only</option>
               <option value="observation">Observation only</option>
               <option value="identification">Identification claim</option>
-              <option value="research_grade">Research-grade eventually</option>
             </select>
           </div>
         </div>

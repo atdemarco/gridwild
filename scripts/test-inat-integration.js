@@ -1,0 +1,488 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const crypto = require("node:crypto");
+const root = path.resolve(__dirname, "..");
+const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
+const playerId = "a55381c0-594c-49ea-9558-dda6687686ad";
+const callback = "https://www.gridwild.com/.netlify/functions/inat-oauth-callback";
+
+function backend() {
+  const rows = new Map();
+  const calls = [];
+  let revoked = false;
+  let conflict = false;
+  const supabase = {
+    from() {
+      let id;
+      let deleting = false;
+      return {
+        select() {
+          return this;
+        },
+        eq(_key, value) {
+          id = value;
+          return this;
+        },
+        maybeSingle: async () => ({ data: rows.get(id) || null, error: null }),
+        upsert: async (row) => {
+          rows.set(row.player_id, row);
+          return { error: null };
+        },
+        delete() {
+          deleting = true;
+          return this;
+        },
+        then(resolve, reject) {
+          if (deleting) rows.delete(id);
+          return Promise.resolve({ error: null }).then(resolve, reject);
+        }
+      };
+    }
+  };
+  const accountAuth = {
+    async requireAccountSession(_db, options) {
+      if (!options.playerId || options.sessionToken !== "gridwild-session") {
+        const error = new Error("GridWild account session is invalid.");
+        error.statusCode = 401;
+        throw error;
+      }
+      return { player_id: options.playerId };
+    }
+  };
+  const cache = new Map();
+  function load(name) {
+    if (cache.has(name)) return cache.get(name);
+    const module = { exports: {} };
+    const localRequire = (id) => {
+      if (id === "@supabase/supabase-js") return { createClient: () => supabase };
+      if (id === "./_gridwild-account-session") return accountAuth;
+      if (id === "./_inat-authority")
+        return {
+          async requireLinkedINatUser() {
+            if (conflict) {
+              const error = new Error("Already linked to a different iNaturalist account.");
+              error.statusCode = 409;
+              throw error;
+            }
+          }
+        };
+      if (id === "./_inat-connection") return load("_inat-connection");
+      if (id.startsWith("./")) return require(path.join(root, "netlify/functions", id));
+      return require(id);
+    };
+    vm.runInNewContext(
+      fs.readFileSync(path.join(root, "netlify/functions", `${name}.js`), "utf8"),
+      {
+        module,
+        exports: module.exports,
+        require: localRequire,
+        Buffer,
+        URL,
+        URLSearchParams,
+        AbortSignal: globalThis.AbortSignal,
+        process: {
+          env: {
+            SUPABASE_URL: "https://example.supabase.co",
+            SUPABASE_SERVICE_ROLE_KEY: "test-only",
+            INAT_CLIENT_ID: "client-id",
+            INAT_CLIENT_SECRET: "test-only-client-secret",
+            INAT_REDIRECT_URI: callback
+          }
+        },
+        fetch: async (url, options) => {
+          calls.push({ url, options });
+          if (revoked) return response({ error: "revoked" }, 401);
+          if (url.endsWith("/oauth/token"))
+            return response({ access_token: "private-oauth-grant" });
+          if (url.endsWith("/users/api_token")) return response({ api_token: "api-jwt" });
+          if (url.endsWith("/users/me"))
+            return response({ results: [{ id: 42, login: "naturalist" }] });
+          throw new Error(`Unexpected URL ${url}`);
+        }
+      },
+      { filename: name }
+    );
+    cache.set(name, module.exports);
+    return module.exports;
+  }
+  const event = (extra = {}) => ({
+    httpMethod: "POST",
+    headers: { origin: "https://www.gridwild.com" },
+    body: JSON.stringify({ player_id: playerId, session_token: "gridwild-session" }),
+    ...extra
+  });
+  async function start() {
+    const result = await load("inat-oauth-start").handler(event());
+    assert.equal(result.statusCode, 200);
+    return {
+      result,
+      state: new URL(JSON.parse(result.body).authorize_url).searchParams.get("state"),
+      cookie: result.headers["Set-Cookie"].split(";")[0]
+    };
+  }
+  const finish = (started, extra = {}) =>
+    load("inat-oauth-callback").handler(
+      event({
+        httpMethod: "GET",
+        headers: { Cookie: started.cookie },
+        queryStringParameters: { code: "authorization-code", state: started.state },
+        ...extra
+      })
+    );
+  return {
+    rows,
+    calls,
+    load,
+    event,
+    start,
+    finish,
+    setRevoked: () => {
+      revoked = true;
+    },
+    setConflict: () => {
+      conflict = true;
+    }
+  };
+}
+
+test("OAuth requires a GridWild session and checks origin, method, and state before contacting iNat", async () => {
+  const b = backend();
+  assert.equal((await b.load("inat-oauth-start").handler(b.event({ body: "{}" }))).statusCode, 401);
+  assert.equal(
+    (await b.load("inat-token").handler(b.event({ httpMethod: "GET" }))).statusCode,
+    405
+  );
+  assert.equal(
+    (
+      await b
+        .load("inat-token")
+        .handler(b.event({ headers: { origin: "https://another.example" } }))
+    ).statusCode,
+    403
+  );
+  const started = await b.start();
+  assert.match(started.result.headers["Set-Cookie"], /HttpOnly; Secure; SameSite=Lax; Max-Age=600/);
+  assert.ok(!started.result.headers["Set-Cookie"].includes("gridwild-session"));
+  assert.ok(!started.result.body.includes("gridwild-session"));
+  const mismatch = await b.finish(started, {
+    queryStringParameters: { code: "code", state: "wrong-state" }
+  });
+  assert.match(mismatch.headers.Location, /inat=error/);
+  assert.equal(b.calls.length, 0);
+  const helper = b.load("_inat-connection");
+  const expired = helper.seal({ state: started.state, expiresAt: Date.now() - 1 }, "oauth-state");
+  await b.finish({ ...started, cookie: `gw_inat_connect=${expired}` });
+  assert.equal(b.calls.length, 0);
+  await b.finish({ ...started, cookie: "" });
+  assert.equal(b.calls.length, 0);
+});
+
+test("authorization is encrypted, bound to the player, restored, and disconnected server-side", async () => {
+  const b = backend();
+  const done = await b.finish(await b.start());
+  assert.equal(done.headers.Location, "/?inat=connected");
+  assert.ok(!JSON.stringify(done).includes("private-oauth-grant"));
+  assert.match(done.multiValueHeaders["Set-Cookie"][0], /Max-Age=0/);
+  const encrypted = b.rows.get(playerId).oauth_token_encrypted;
+  assert.ok(!encrypted.includes("private-oauth-grant"));
+  const helper = b.load("_inat-connection");
+  assert.equal(helper.unseal(encrypted, "oauth-token").accessToken, "private-oauth-grant");
+  assert.throws(() => helper.unseal(encrypted, "oauth-state"));
+  assert.throws(() => helper.unseal(encrypted.slice(0, -4) + "xxxx", "oauth-token"));
+  const restored = await b.load("inat-token").handler(b.event());
+  assert.equal(restored.headers["Cache-Control"], "no-store");
+  assert.equal(JSON.parse(restored.body).user.login, "naturalist");
+  const otherId = crypto.randomUUID();
+  assert.equal(
+    JSON.parse(
+      (
+        await b.load("inat-token").handler(
+          b.event({
+            body: JSON.stringify({ player_id: otherId, session_token: "gridwild-session" })
+          })
+        )
+      ).body
+    ).connected,
+    false
+  );
+  b.rows.set(otherId, { ...b.rows.get(playerId), player_id: otherId });
+  assert.equal(
+    (
+      await b.load("inat-token").handler(
+        b.event({
+          body: JSON.stringify({ player_id: otherId, session_token: "gridwild-session" })
+        })
+      )
+    ).statusCode,
+    401
+  );
+  assert.equal((await b.load("inat-disconnect").handler(b.event())).statusCode, 200);
+  assert.equal(JSON.parse((await b.load("inat-token").handler(b.event())).body).connected, false);
+});
+
+test("denied, conflicting, and revoked authorizations never claim success", async () => {
+  const b = backend();
+  const started = await b.start();
+  const denied = await b.finish(started, {
+    queryStringParameters: { state: started.state, error: "access_denied" }
+  });
+  assert.match(denied.headers.Location, /inat=error/);
+  assert.equal(b.calls.length, 0);
+  b.setConflict();
+  assert.match((await b.finish(started)).headers.Location, /inat=error/);
+  assert.equal(b.rows.size, 0);
+  const other = backend();
+  await other.finish(await other.start());
+  other.setRevoked();
+  assert.equal((await other.load("inat-token").handler(other.event())).statusCode, 401);
+});
+
+function browser(script, fetch) {
+  const storage = new Map();
+  const listeners = new Map();
+  const localStorage = {
+    getItem: (key) => storage.get(key) || null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: (key) => storage.delete(key)
+  };
+  let session = "gridwild-session";
+  const window = {
+    crypto,
+    location: { search: "", pathname: "/", hash: "", assign() {} },
+    history: { replaceState() {} },
+    GridWildAPI: { getSessionToken: () => session, getPlayerId: () => playerId },
+    addEventListener(name, listener) {
+      listeners.set(name, listener);
+    },
+    dispatchEvent() {},
+    setTimeout: (fn) => {
+      fn();
+      return 1;
+    },
+    clearTimeout() {}
+  };
+  const document = { readyState: "loading", addEventListener() {} };
+  const context = {
+    window,
+    document,
+    localStorage,
+    fetch,
+    URL,
+    URLSearchParams,
+    console,
+    CustomEvent: class {
+      constructor(type) {
+        this.type = type;
+      }
+    },
+    Blob: globalThis.Blob,
+    FormData: globalThis.FormData,
+    Uint8Array,
+    atob: globalThis.atob,
+    alert() {},
+    setTimeout: window.setTimeout
+  };
+  vm.createContext(context);
+  const run = (name) =>
+    vm.runInContext(fs.readFileSync(path.join(root, "js", name), "utf8"), context, {
+      filename: name
+    });
+  if (script) run(script);
+  return {
+    window,
+    storage,
+    listeners,
+    run,
+    setSession: (value) => {
+      session = value;
+    }
+  };
+}
+
+const authResponse = () =>
+  response({
+    connected: true,
+    api_token: "memory-only-api-token",
+    expires_at: new Date(Date.now() + 3600000).toISOString(),
+    user: { id: 42, login: "naturalist" }
+  });
+
+test("client restores login without storing JWTs and clears it on sign-out", async () => {
+  const b = browser("gw-inat-auth.js", async () => authResponse());
+  const auth = b.window.GridWildINatAuth;
+  await auth.refresh();
+  assert.equal(auth.isConnected(), true);
+  assert.equal(auth.getUsername(), "naturalist");
+  assert.ok(![...b.storage.values()].some((value) => value.includes("memory-only-api-token")));
+  b.setSession("");
+  b.listeners.get("gwAccountChanged")();
+  assert.equal(auth.isConnected(), false);
+  assert.equal(auth.getToken(), "");
+});
+
+test("an old login response cannot restore another account after switching accounts", async () => {
+  let deliver;
+  let count = 0;
+  const b = browser("gw-inat-auth.js", () =>
+    ++count === 1
+      ? new Promise((resolve) => {
+          deliver = resolve;
+        })
+      : Promise.resolve(response({ connected: false }))
+  );
+  const original = b.window.GridWildINatAuth.refresh();
+  b.setSession("another-session");
+  b.listeners.get("gwAccountChanged")();
+  await b.window.GridWildINatAuth.refresh();
+  deliver(authResponse());
+  await original;
+  assert.equal(b.window.GridWildINatAuth.isConnected(), false);
+});
+
+test("expired API authorization is renewed once before retrying a provider request", async () => {
+  let tokenRequests = 0;
+  let providerRequests = 0;
+  const b = browser("gw-inat-auth.js", async (url) => {
+    if (url.includes("inat-token")) {
+      tokenRequests++;
+      return authResponse();
+    }
+    return ++providerRequests === 1 ? response({}, 401) : response({ id: 1 });
+  });
+  const result = await b.window.GridWildINatAuth.apiFetch(
+    "https://api.inaturalist.org/v1/observations"
+  );
+  assert.equal(result.status, 200);
+  assert.equal(tokenRequests, 2);
+  assert.equal(providerRequests, 2);
+});
+
+function draft(id = "draft-1") {
+  return {
+    id,
+    status: "draft",
+    observedAt: "2026-12-01T15:00:00Z",
+    location: { lat: 38.9, lng: -77, accuracyMeters: 8 },
+    captiveCultivated: "unsure",
+    photos: [1, 2].map((n) => ({
+      id: `photo-${n}`,
+      name: `${n}.jpg`,
+      dataUrl: "data:image/jpeg;base64,YQ=="
+    })),
+    handoff: {}
+  };
+}
+
+async function uploader(apiFetch, drafts = [draft()]) {
+  const b = browser(null, async () => {
+    throw new Error("Unexpected network request");
+  });
+  b.window.GridWildINatAuth = {
+    getAPIToken: async () => "api-jwt",
+    getUser: () => ({ id: 42 }),
+    isConnected: () => true,
+    apiFetch
+  };
+  b.storage.set("gw_draft_observations_v1", JSON.stringify(drafts));
+  b.run("gw-draft-observations.js");
+  return { ...b, api: b.window.GridWildDraftObservations };
+}
+
+test("partial photo failure resumes the same observation, skips completed photos, and serializes duplicate clicks", async () => {
+  let creates = 0;
+  let photos = 0;
+  let fail = true;
+  const b = await uploader(async (url) => {
+    if (url.endsWith("/observations")) {
+      creates++;
+      return response([{ id: 123 }]);
+    }
+    photos++;
+    if (photos === 2 && fail) return response({ error: "photo interrupted" }, 503);
+    return response({ id: 500 + photos });
+  });
+  const first = b.api.uploadToINaturalist("draft-1");
+  assert.equal(first, b.api.uploadToINaturalist("draft-1"));
+  await assert.rejects(first, /photo interrupted/);
+  assert.equal(b.api.getDraft("draft-1").handoff.inatObservationId, 123);
+  assert.equal(b.api.getDraft("draft-1").handoff.uploadedPhotoIds["photo-1"], 501);
+  fail = false;
+  await b.api.uploadToINaturalist("draft-1");
+  assert.equal(creates, 1);
+  assert.equal(photos, 3);
+  assert.equal(b.api.getDraft("draft-1").status, "uploaded");
+  await b.api.uploadToINaturalist("draft-1");
+  assert.equal(creates, 1);
+  assert.equal(photos, 3);
+});
+
+test("a lost creation response reuses its saved UUID and omits an unknown wild-status vote", async () => {
+  const payloads = [];
+  let first = true;
+  const b = await uploader(async (url, options) => {
+    if (!url.endsWith("/observations")) return response({ id: 200 });
+    payloads.push(JSON.parse(options.body).observation);
+    if (first) {
+      first = false;
+      throw new TypeError("connection lost");
+    }
+    return response({ results: [{ id: 123 }] });
+  });
+  await assert.rejects(b.api.uploadToINaturalist("draft-1"), /connection lost/);
+  await b.api.uploadToINaturalist("draft-1");
+  assert.equal(payloads[0].uuid, payloads[1].uuid);
+  assert.equal(payloads[0].captive_flag, undefined);
+  assert.equal(payloads[0].observed_on_string, "2026-12-01T15:00:00Z");
+});
+
+test("uploads reject missing coordinates, another iNat owner, and preview-only media before posting", async () => {
+  let writes = 0;
+  const examples = [
+    { ...draft("no-location"), location: { lat: null, lng: null } },
+    { ...draft("wrong-owner"), handoff: { inatUserId: 99 } },
+    { ...draft("preview"), photos: [{ ...draft().photos[0], serverPreview: true }] }
+  ];
+  const b = await uploader(async () => {
+    writes++;
+    return response({ id: 1 });
+  }, examples);
+  await assert.rejects(b.api.uploadToINaturalist("no-location"), /coordinates/);
+  await assert.rejects(b.api.uploadToINaturalist("wrong-owner"), /different iNaturalist account/);
+  await assert.rejects(b.api.uploadToINaturalist("preview"), /only draft previews/);
+  assert.equal(writes, 0);
+});
+
+test("batch submission retains failures and continues with other selected observations", async () => {
+  let creates = 0;
+  const b = await uploader(
+    async (url) => {
+      if (url.endsWith("/observations"))
+        return ++creates === 1
+          ? response({ error: "invalid observation" }, 422)
+          : response({ id: 123 });
+      return response({ id: 200 });
+    },
+    [draft("one"), draft("two")]
+  );
+  const results = await b.api.uploadDraftsToINaturalist(["one", "two", "two"]);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].ok, false);
+  assert.equal(results[1].ok, true);
+  assert.equal(b.api.getDraft("one").status, "draft");
+  assert.equal(b.api.getDraft("two").status, "uploaded");
+});
+
+test("queued submissions cannot run under a newly signed-in GridWild account", async () => {
+  let writes = 0;
+  const b = await uploader(async () => {
+    writes++;
+    return response({ id: 1 });
+  });
+  const upload = b.api.uploadToINaturalist("draft-1");
+  b.setSession("another-session");
+  await assert.rejects(upload, /account changed/);
+  assert.equal(writes, 0);
+});

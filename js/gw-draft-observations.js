@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // GridWild Draft Observations
 // One observation may contain many photos.
-// iNat upload/classifier are placeholders.
+// iNaturalist uploads use the account's saved authorization.
 // -----------------------------------------------------------------------------
 
 (function () {
@@ -578,7 +578,12 @@
     mirrorSyncQueued = false;
 
     try {
-      const drafts = loadDrafts().slice(0, SERVER_MIRROR_MAX_DRAFTS);
+      const playerId = window.GridWildAPI.getPlayerId();
+      const drafts = loadDrafts()
+        .filter(
+          (draft) => !draft.handoff?.gridwildPlayerId || draft.handoff.gridwildPlayerId === playerId
+        )
+        .slice(0, SERVER_MIRROR_MAX_DRAFTS);
       if (!drafts.length) return true;
 
       const payloads = [];
@@ -789,14 +794,7 @@
   }
 
   async function getINatJWT() {
-    const resp = await fetch("/.netlify/functions/inat-token");
-
-    if (!resp.ok) {
-      throw new Error("Connect iNaturalist first.");
-    }
-
-    const data = await resp.json();
-    return data.api_token;
+    return window.GridWildINatAuth.getAPIToken();
   }
 
   function dataUrlToBlob(dataUrl) {
@@ -812,19 +810,152 @@
     return new Blob([bytes], { type: mime });
   }
 
-  async function uploadToINaturalist(draftId) {
+  const activeUploads = new Map();
+  let uploadTail = Promise.resolve();
+  let lastWriteAt = 0;
+
+  function uploadToINaturalist(draftId) {
+    if (activeUploads.has(draftId)) return activeUploads.get(draftId);
+    const owner = window.GridWildAPI.getSessionToken();
+    const operation = uploadTail
+      .catch(() => {})
+      .then(() => performINatUpload(draftId, owner))
+      .finally(() => activeUploads.delete(draftId));
+    activeUploads.set(draftId, operation);
+    uploadTail = operation;
+    return operation;
+  }
+
+  async function uploadDraftsToINaturalist(draftIds, onProgress = () => {}) {
+    await getINatJWT();
+    const owner = window.GridWildAPI.getSessionToken();
+    const results = [];
+    const ids = [...new Set(draftIds)];
+    for (const draftId of ids) {
+      if (owner !== window.GridWildAPI.getSessionToken()) break;
+      try {
+        const result = await uploadToINaturalist(draftId);
+        results.push({ draftId, ...result });
+      } catch (error) {
+        results.push({ draftId, ok: false, error: error.message });
+      }
+      onProgress({ results: [...results], completed: results.length, total: ids.length });
+      if (!window.GridWildINatAuth.isConnected()) break;
+    }
+    return results;
+  }
+
+  async function readINatResponse(response) {
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      const detail = data?.error || data?.errors;
+      const message =
+        typeof detail === "string" ? detail : Array.isArray(detail) ? detail.flat().join("; ") : "";
+      const error = new Error(
+        response.status === 429
+          ? "iNaturalist is busy. Wait a minute, then retry."
+          : message ||
+              `iNaturalist upload failed (HTTP ${response.status}). Retry to resume this observation.`
+      );
+      error.status = response.status;
+      throw error;
+    }
+    return Array.isArray(data) ? data[0] : data?.results?.[0] || data;
+  }
+
+  async function performINatUpload(draftId, expectedOwner) {
     const draft = getDraft(draftId);
     if (!draft) throw new Error("Draft not found.");
+    if (!expectedOwner || expectedOwner !== window.GridWildAPI.getSessionToken())
+      throw new Error("GridWild account changed. Sign back in to resume this upload.");
+    await getINatJWT();
+    const user = window.GridWildINatAuth.getUser();
+    const owner = window.GridWildAPI.getSessionToken();
+    if (owner !== expectedOwner)
+      throw new Error("GridWild account changed. Sign back in to resume this upload.");
+    if (
+      draft.handoff?.gridwildPlayerId &&
+      draft.handoff.gridwildPlayerId !== window.GridWildAPI.getPlayerId()
+    ) {
+      throw new Error(
+        "This draft belongs to a different GridWild account. Sign in to that account to resume it."
+      );
+    }
+    if (draft.handoff?.inatUserId && Number(draft.handoff.inatUserId) !== Number(user.id)) {
+      throw new Error(
+        "This draft was submitted with a different iNaturalist account. Reconnect that account to resume it."
+      );
+    }
+    if (draft.status === "uploaded" && draft.handoff?.inatObservationId) {
+      return {
+        ok: true,
+        observationId: draft.handoff.inatObservationId,
+        url: `https://www.inaturalist.org/observations/${draft.handoff.inatObservationId}`
+      };
+    }
     if (!draft.photos?.length) throw new Error("Add at least one photo first.");
-
-    const token = await getINatJWT();
+    const completedPhotos = draft.handoff?.uploadedPhotoIds || {};
+    if (
+      draft.photos.some(
+        (photo) => !completedPhotos[photo.id] && (photo.serverPreview || !photo.dataUrl)
+      )
+    ) {
+      throw new Error(
+        "This device has only draft previews. Submit from the device where you added the photos."
+      );
+    }
 
     const lat = Number(draft.location?.lat);
     const lng = Number(draft.location?.lng);
     const acc = Number(draft.location?.accuracyMeters);
 
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (
+      draft.location?.lat == null ||
+      draft.location?.lng == null ||
+      draft.location.lat === "" ||
+      draft.location.lng === "" ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lng) > 180
+    ) {
       throw new Error("This draft is missing usable location coordinates.");
+    }
+
+    draft.handoff = {
+      ...(draft.handoff || {}),
+      status: "uploading",
+      inatUserId: user.id,
+      gridwildPlayerId: window.GridWildAPI.getPlayerId(),
+      observationUUID: draft.handoff?.observationUUID || window.crypto.randomUUID(),
+      photoUUIDs: draft.handoff?.photoUUIDs || {},
+      uploadedPhotoIds: completedPhotos
+    };
+    for (const photo of draft.photos) {
+      draft.handoff.photoUUIDs[photo.id] ||= window.crypto.randomUUID();
+    }
+    // Save retry identities before the first network write, including lost responses.
+    upsertDraft(draft);
+
+    async function write(url, options) {
+      const wait = Math.max(0, 1100 - (Date.now() - lastWriteAt));
+      if (wait) await new Promise((resolve) => window.setTimeout(resolve, wait));
+      if (owner !== window.GridWildAPI.getSessionToken())
+        throw new Error("GridWild account changed. Sign back in to resume this upload.");
+      lastWriteAt = Date.now();
+      try {
+        return await readINatResponse(await window.GridWildINatAuth.apiFetch(url, options));
+      } catch (error) {
+        draft.handoff.status = "incomplete";
+        draft.handoff.lastError = error.message;
+        upsertDraft(draft);
+        throw error;
+      }
     }
 
     const taxonGuess =
@@ -835,71 +966,56 @@
 
     const observationPayload = {
       observation: {
+        uuid: draft.handoff.observationUUID,
         species_guess: taxonGuess,
         observed_on_string: draft.observedAt || draft.createdAt,
         latitude: lat,
         longitude: lng,
         positional_accuracy: Number.isFinite(acc) ? Math.round(acc) : null,
-        captive: draft.captiveCultivated === "captive_cultivated",
-        description: [
-          draft.notes || "",
-          "",
-          "Uploaded from GridWild.",
-          draft.location?.cellKey ? `GridWild cell: ${draft.location.cellKey}` : ""
-        ]
-          .filter(Boolean)
-          .join("\n")
+        ...(draft.captiveCultivated === "unsure"
+          ? {}
+          : { captive_flag: draft.captiveCultivated === "captive_cultivated" }),
+        description: [draft.notes || "", "", "Uploaded from GridWild."].filter(Boolean).join("\n")
       }
     };
 
-    const obsResp = await fetch("https://api.inaturalist.org/v1/observations", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(observationPayload)
-    });
-
-    const obsData = await obsResp.json();
-
-    if (!obsResp.ok) {
-      console.warn("iNat observation create failed:", obsData);
-      throw new Error(
-        obsData?.error || obsData?.errors || "iNaturalist observation upload failed."
-      );
-    }
-
-    const obsId = obsData?.id || obsData?.results?.[0]?.id;
+    let obsId = draft.handoff.inatObservationId;
     if (!obsId) {
-      console.warn("Unexpected iNat observation response:", obsData);
-      throw new Error("iNaturalist created an observation but did not return an ID.");
+      const obsData = await write("https://api.inaturalist.org/v1/observations", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(observationPayload)
+      });
+
+      obsId = obsData?.id;
+      if (!obsId)
+        throw new Error(
+          "iNaturalist did not return an observation ID. Retry to resume the submission."
+        );
+      draft.handoff.inatObservationId = obsId;
+      upsertDraft(draft);
     }
 
     for (const photo of draft.photos) {
+      if (draft.handoff.uploadedPhotoIds[photo.id]) continue;
       const form = new FormData();
 
       form.append("observation_photo[observation_id]", String(obsId));
+      form.append("observation_photo[uuid]", draft.handoff.photoUUIDs[photo.id]);
 
       const blob = dataUrlToBlob(photo.dataUrl);
       form.append("file", blob, photo.name || "gridwild-photo.jpg");
 
-      const photoResp = await fetch("https://api.inaturalist.org/v1/observation_photos", {
+      const photoData = await write("https://api.inaturalist.org/v1/observation_photos", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`
-        },
         body: form
       });
-
-      const photoData = await photoResp.json();
-
-      if (!photoResp.ok) {
-        console.warn("iNat photo upload failed:", photoData);
-        throw new Error(
-          photoData?.error || photoData?.errors || "iNaturalist photo upload failed."
-        );
-      }
+      if (!photoData?.id)
+        throw new Error("iNaturalist did not confirm the photo. Retry to resume the upload.");
+      draft.handoff.uploadedPhotoIds[photo.id] = photoData.id;
+      upsertDraft(draft);
     }
 
     draft.status = "uploaded";
@@ -907,6 +1023,7 @@
       ...(draft.handoff || {}),
       status: "uploaded",
       uploadedAt: nowISO(),
+      lastError: null,
       inatObservationId: obsId
     };
 
@@ -932,6 +1049,7 @@
     startCaptureForNewObservation,
     addPhotoToExistingDraft,
     uploadToINaturalist,
+    uploadDraftsToINaturalist,
     addFilesToActiveDraft,
     prepareINaturalistHandoff,
     hydrateServerMirrors,

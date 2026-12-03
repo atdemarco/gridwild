@@ -420,7 +420,8 @@
             <button class="gw-obs-btn" id="gwObsSaveCopyBtn">Save Edit Copy</button>
             <button class="gw-obs-btn danger" id="gwObsDeletePhotoBtn">Delete Photo</button>
             <button class="gw-obs-btn" id="gwObsCloseBtn">Close</button>
-            <button class="gw-obs-btn primary" id="gwObsSendBtn">Prepare for iNaturalist</button>
+            <button class="gw-obs-btn primary" id="gwObsSendBtn" ${draft.status === "uploaded" ? "disabled" : ""}>${draft.status === "uploaded" ? "Uploaded to iNaturalist" : draft.handoff?.inatObservationId ? "Resume iNaturalist upload" : "Submit to iNaturalist"}</button>
+            ${draft.handoff?.inatObservationId ? `<a class="gw-obs-btn" href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}
           </div>
         </div>
       </div>
@@ -549,23 +550,33 @@
       window.initGridWildMobilePanels?.();
     };
 
-    card.querySelector("#gwObsSendBtn").onclick = async () => {
+    card.querySelector("#gwObsSendBtn").onclick = async (event) => {
       saveFields();
-
+      const button = event.currentTarget;
+      const draftId = currentDraftId;
+      button.disabled = true;
       try {
-        if (window.GridWildINatAuth?.isConnected?.()) {
-          await window.GridWildDraftObservations.uploadToINaturalist(currentDraftId);
-          alert("Uploaded to iNaturalist.");
-          render();
-          window.initGridWildMobilePanels?.();
+        const connection = await window.GridWildINatAuth.refresh();
+        if (!connection) {
+          await window.GridWildINatAuth.connect();
           return;
         }
-
-        const result = window.GridWildDraftObservations.prepareINaturalistHandoff(currentDraftId);
-
-        openINaturalistHandoffModal(result.fieldPacket, result.draft);
+        if (
+          !confirm(
+            `Submit this observation and its photos to iNaturalist as @${connection.user.login}?`
+          )
+        )
+          return;
+        button.textContent = "Uploading…";
+        await window.GridWildDraftObservations.uploadToINaturalist(draftId);
+        alert("Uploaded to iNaturalist.");
+        render();
+        window.initGridWildMobilePanels?.();
       } catch (err) {
         alert(err.message);
+      } finally {
+        button.disabled = false;
+        if (document.contains(button)) render();
       }
     };
   }

@@ -1,23 +1,11 @@
+const { requestAccount, tokenForPlayer, json, failure } = require("./_inat-connection");
+
 exports.handler = async (event) => {
-  const cookie = event.headers.cookie || "";
-  const match = cookie.match(/inat_oauth=([^;]+)/);
-
-  if (!match) {
-    return { statusCode: 401, body: "Not connected to iNaturalist" };
+  try {
+    const { supabase, playerId } = await requestAccount(event);
+    const result = await tokenForPlayer(supabase, playerId);
+    return json(200, result ? { connected: true, ...result } : { connected: false });
+  } catch (error) {
+    return failure(error);
   }
-
-  const oauthToken = match[1];
-
-  const resp = await fetch("https://www.inaturalist.org/users/api_token", {
-    headers: {
-      Authorization: `Bearer ${oauthToken}`
-    }
-  });
-
-  const data = await resp.json();
-
-  return {
-    statusCode: 200,
-    body: JSON.stringify(data)
-  };
 };

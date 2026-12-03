@@ -3,11 +3,13 @@ const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { requireStartedQuest } = require("./_quest-access");
 const {
   fetchINatObservation,
+  fetchINatTaxonContext,
   requireLinkedINatUser,
   verifyINatIdentification
 } = require("./_inat-authority");
 const {
   assertIdentificationObservationQualifiesForQuest,
+  assertIdentificationTaxonQualifiesForQuest,
   isIdentificationQuest
 } = require("./_quest-authority");
 
@@ -144,7 +146,11 @@ exports.handler = async function (event) {
       externalIdentificationId,
       requestedTaxonId
     );
-    const taxon = identification?.taxon || {};
+    let taxon = identification?.taxon || {};
+    if (quest?.recipe?.target?.taxonId && !Array.isArray(taxon.ancestor_ids)) {
+      taxon = await fetchINatTaxonContext(inat.apiToken, { taxon });
+    }
+    if (quest) assertIdentificationTaxonQualifiesForQuest(taxon, quest);
     const claimedAt = new Date().toISOString();
     const submittedAt = identification?.created_at || identification?.updated_at || claimedAt;
     const payload = {
@@ -153,7 +159,9 @@ exports.handler = async function (event) {
       observation_uri: observation?.uri || null,
       identification_id: String(identification.id),
       category: identification?.category || null,
-      disagreement: identification?.disagreement ?? null
+      disagreement: identification?.disagreement ?? null,
+      quality_grade: observation?.quality_grade || null,
+      credit_policy: "submission_verified"
     };
 
     const claim = await upsertIdentificationClaim({

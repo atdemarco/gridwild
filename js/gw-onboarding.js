@@ -513,8 +513,12 @@
         window.GridWildAccount?.openModal?.("login");
       };
 
-      document.getElementById("gwOnboardLinkINat").onclick = () => {
-        window.location.href = "/.netlify/functions/inat-oauth-start";
+      document.getElementById("gwOnboardLinkINat").onclick = async () => {
+        try {
+          await window.GridWildINatAuth.connect();
+        } catch (error) {
+          alert(error.message);
+        }
       };
 
       document.getElementById("gwOnboardSkip").onclick = finishAll;

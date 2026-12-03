@@ -162,6 +162,15 @@ function cleanPatchPolygonTarget(raw) {
     patchId: cleanString(raw.patchId, 160),
     patchName: cleanString(raw.patchName, 180),
     rings,
+    taxonId: /^[1-9][0-9]*$/.test(String(raw.taxonId || "")) ? String(raw.taxonId) : "",
+    taxonLabel: cleanString(raw.taxonLabel, 160),
+    observationIds: [
+      ...new Set(
+        (Array.isArray(raw.observationIds) ? raw.observationIds : [])
+          .map(String)
+          .filter((id) => /^[1-9][0-9]*$/.test(id))
+      )
+    ].slice(0, 100),
     lat: centroid?.lat ?? null,
     lng: centroid?.lng ?? null,
     radiusMeters: clampInteger(raw.radiusMeters, 10, 200000, Math.max(10, Math.ceil(radiusMeters))),
@@ -245,7 +254,11 @@ function normalizeQuestRecipe(rawRecipe = {}, options = {}) {
     timeframe,
     evidence: identification
       ? "identification"
-      : cleanEnum(rawRecipe.evidence, EVIDENCE_TYPES, "photo_gps20"),
+      : cleanEnum(
+          rawRecipe.evidence === "research_grade" ? "observation" : rawRecipe.evidence,
+          EVIDENCE_TYPES,
+          "photo_gps20"
+        ),
     surveyId: cleanString(rawRecipe.surveyId || "none", 120) || "none",
     targetLocation,
     target: cleanTarget(rawRecipe.target, targetLocation),
@@ -506,9 +519,8 @@ function assertObservationQualifiesForQuest(observation, quest) {
   ) {
     throw httpError(422, "This quest requires iNaturalist GPS accuracy of 20 meters or better.");
   }
-  if (evidence === "research_grade" && observation?.quality_grade !== "research") {
-    throw httpError(422, "This quest requires a research-grade iNaturalist observation.");
-  }
+  // Quest credit currently follows a qualifying submission, without an RG wait.
+  // Legacy research_grade recipes retain their other taxon, time, and place rules.
 
   const target = recipe.target || null;
   const targetLocation = recipe.targetLocation || target?.mode || "anywhere";
@@ -523,6 +535,14 @@ function assertObservationQualifiesForQuest(observation, quest) {
 
 function assertIdentificationObservationQualifiesForQuest(observation, quest) {
   const recipe = quest?.recipe || {};
+  const observationIds = recipe.target?.observationIds;
+  if (
+    Array.isArray(observationIds) &&
+    observationIds.length &&
+    !observationIds.map(String).includes(String(observation?.id))
+  ) {
+    throw httpError(422, "This observation is not part of this identification quest.");
+  }
   const targetLocation = recipe.targetLocation || recipe.target?.mode || "anywhere";
   if (targetLocation === "anywhere") return;
 
@@ -537,8 +557,25 @@ function assertIdentificationObservationQualifiesForQuest(observation, quest) {
   assertTargetLocationCoordinates(coordinates, recipe);
 }
 
+function assertIdentificationTaxonQualifiesForQuest(taxon, quest) {
+  const recipe = quest?.recipe || {};
+  const wanted = String(recipe.iconicTaxon || "Any");
+  if (wanted !== "Any" && wanted !== taxon?.iconic_taxon_name && wanted !== taxon?.name) {
+    throw httpError(422, "This identification does not match the quest's taxon.");
+  }
+  const targetId = Number(recipe.target?.taxonId);
+  if (targetId > 0) {
+    const ancestorIds =
+      taxon?.ancestor_ids || (taxon?.ancestors || []).map((ancestor) => ancestor.id);
+    if (Number(taxon?.id) !== targetId && !ancestorIds.map(Number).includes(targetId)) {
+      throw httpError(422, "This identification does not match the quest's taxon group.");
+    }
+  }
+}
+
 module.exports = {
   assertIdentificationObservationQualifiesForQuest,
+  assertIdentificationTaxonQualifiesForQuest,
   assertObservationQualifiesForQuest,
   assertRewardQuestOwned,
   gridCellForCoordinates,

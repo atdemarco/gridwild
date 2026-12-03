@@ -1,15 +1,41 @@
-exports.handler = async () => {
-  const params = new URLSearchParams({
-    client_id: process.env.INAT_CLIENT_ID,
-    redirect_uri: process.env.INAT_REDIRECT_URI,
-    response_type: "code",
-    scope: "write"
-  });
+const crypto = require("node:crypto");
+const {
+  configuration,
+  requestAccount,
+  seal,
+  stateCookie,
+  json,
+  failure
+} = require("./_inat-connection");
 
-  return {
-    statusCode: 302,
-    headers: {
-      Location: `https://www.inaturalist.org/oauth/authorize?${params.toString()}`
-    }
-  };
+exports.handler = async (event) => {
+  if (event.httpMethod === "GET") {
+    return {
+      statusCode: 302,
+      headers: { Location: "/?inat=connect", "Cache-Control": "no-store" }
+    };
+  }
+  try {
+    const { body, playerId } = await requestAccount(event);
+    const config = configuration();
+    const state = crypto.randomBytes(32).toString("base64url");
+    const context = seal(
+      { state, playerId, sessionToken: body.session_token, expiresAt: Date.now() + 600000 },
+      "oauth-state"
+    );
+    const params = new URLSearchParams({
+      client_id: config.clientId,
+      redirect_uri: config.redirectUri,
+      response_type: "code",
+      scope: "write",
+      state
+    });
+    const response = json(200, {
+      authorize_url: `https://www.inaturalist.org/oauth/authorize?${params}`
+    });
+    response.headers = { ...response.headers, "Set-Cookie": stateCookie(context) };
+    return response;
+  } catch (error) {
+    return failure(error);
+  }
 };

@@ -30,6 +30,12 @@ window.__gwUser = window.__gwUser || {
       ${window.GridWildPresence ? window.GridWildPresence.renderSettingsCardHtml() : ""}
 
       <div class="gw-card">
+        <div class="gw-card-title">iNaturalist Account</div>
+        <div class="gw-muted" id="gwINatConnectionStatus">Connect your account to submit observations.</div>
+        <button class="gw-mini-btn" id="gw-connect-inat-btn" type="button" style="margin-top:8px;">Connect iNaturalist</button>
+      </div>
+
+      <div class="gw-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
           <div class="gw-card-title">Explorer Card</div>
             <button class="gw-mini-btn" id="gwUserSettingsBtn" title="Open GridWild account">
@@ -385,7 +391,7 @@ window.__gwUser = window.__gwUser || {
     injectINatAccountStyles();
 
     const connected = window.GridWildINatAuth?.isConnected?.();
-    const username = window.GridWildINatAuth?.getUseopenINatAccountModalrname?.() || "";
+    const username = window.GridWildINatAuth?.getUsername?.() || "";
 
     const modal = document.createElement("div");
     modal.className = "gw-obs-backdrop";
@@ -397,22 +403,13 @@ window.__gwUser = window.__gwUser || {
       </div>
 
       <div class="gw-obs-panel">
-        <label class="gw-obs-label">iNaturalist username</label>
-        <input id="gwINatUsernameInput" value="${escapeHtmlLocal(username)}">
-      </div>
-
-      <div class="gw-obs-panel">
-        <label class="gw-obs-label">API token / JWT</label>
-        <textarea id="gwINatTokenInput" rows="5" placeholder="Paste token here"></textarea>
-        <div class="gw-muted" style="font-size:11px;margin-top:6px;">
-          Prototype only. For production, use OAuth through a backend instead of storing tokens in localStorage.
-        </div>
+        ${connected ? `Connected as <b>@${escapeHtmlLocal(username)}</b>.` : "Authorize GridWild on iNaturalist to submit your own observations. Your connection will be remembered with your GridWild account."}
       </div>
 
       <div class="gw-obs-actions">
         <button class="gw-obs-btn" id="gwINatCancelBtn">Cancel</button>
-        <button class="gw-obs-btn" id="gwINatDisconnectBtn">${connected ? "Disconnect" : "Clear"}</button>
-        <button class="gw-obs-btn primary" id="gwINatSaveBtn">Save</button>
+        ${connected ? '<button class="gw-obs-btn" id="gwINatDisconnectBtn">Disconnect</button>' : ""}
+        <button class="gw-obs-btn primary" id="gwINatSaveBtn">${connected ? "Reconnect iNaturalist" : "Connect iNaturalist"}</button>
       </div>
     </div>
   `;
@@ -421,24 +418,24 @@ window.__gwUser = window.__gwUser || {
 
     modal.querySelector("#gwINatCancelBtn").onclick = () => modal.remove();
 
-    modal.querySelector("#gwINatDisconnectBtn").onclick = () => {
-      window.GridWildINatAuth?.disconnect?.();
-      modal.remove();
-      window.initGridWildMobilePanels?.();
-    };
+    modal.querySelector("#gwINatDisconnectBtn")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await window.GridWildINatAuth.disconnect();
+        modal.remove();
+        window.initGridWildMobilePanels?.();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    });
 
     modal.querySelector("#gwINatSaveBtn").onclick = async () => {
-      const u = modal.querySelector("#gwINatUsernameInput").value;
-      const t = modal.querySelector("#gwINatTokenInput").value;
-
-      window.GridWildINatAuth?.setUsername?.(u);
-      if (t.trim()) window.GridWildINatAuth?.setToken?.(t);
-
       try {
-        await window.GridWildINatAuth?.testToken?.();
-        alert("iNaturalist connection works.");
+        await window.GridWildINatAuth.connect();
       } catch (err) {
-        alert(`Saved, but token test failed: ${err.message}`);
+        alert(err.message);
       }
 
       modal.remove();
@@ -476,6 +473,10 @@ window.__gwUser = window.__gwUser || {
     return "";
   }
 
+  const selectedINatDrafts = new Set();
+  let inatBatchRunning = false;
+  let inatBatchProgress = "";
+
   function renderDraftObservationsList() {
     const el = document.getElementById("gwDraftObservationsList");
     if (!el) return;
@@ -488,6 +489,10 @@ window.__gwUser = window.__gwUser || {
     }
 
     el.innerHTML = `
+    <div style="margin-bottom:10px;">
+      <button class="gw-mini-btn" id="gwUploadSelectedINat" ${inatBatchRunning || !selectedINatDrafts.size ? "disabled" : ""}>${inatBatchRunning ? "Uploading…" : "Submit selected to iNaturalist"}</button>
+      <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(inatBatchProgress)}</div>
+    </div>
     <div class="gw-list">
       ${drafts
         .map((d) => {
@@ -495,6 +500,7 @@ window.__gwUser = window.__gwUser || {
 
           return `
           <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;">
+            ${d.status !== "uploaded" ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning ? "disabled" : ""}>` : ""}
             <span style="display:flex;align-items:center;gap:10px;min-width:0;">
               <span style="
                 width:42px;height:42px;border-radius:10px;overflow:hidden;
@@ -509,7 +515,7 @@ window.__gwUser = window.__gwUser || {
 
               <span style="min-width:0; flex:1 1 0;">
                 <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                  Draft observation
+                  ${d.status === "uploaded" ? "Uploaded observation" : d.handoff?.inatObservationId ? "Upload incomplete — retry to resume" : "Draft observation"}
                 </span>
                   <span class="gw-muted" style="font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                     ${formatDraftObservedAt(d)} · ${d.photos.length} photo${d.photos.length === 1 ? "" : "s"}
@@ -526,10 +532,60 @@ window.__gwUser = window.__gwUser || {
   `;
 
     el.querySelectorAll(".gw-draft-obs-row").forEach((row) => {
-      row.addEventListener("click", () => {
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("input")) return;
         window.GridWildObservationEditor?.open?.(row.dataset.draftId);
       });
     });
+
+    el.querySelectorAll(".gw-select-inat-draft").forEach((input) => {
+      input.onchange = () => {
+        if (input.checked) selectedINatDrafts.add(input.value);
+        else selectedINatDrafts.delete(input.value);
+        el.querySelector("#gwUploadSelectedINat").disabled =
+          inatBatchRunning || !selectedINatDrafts.size;
+      };
+    });
+    el.querySelector("#gwUploadSelectedINat").onclick = async () => {
+      if (inatBatchRunning) return;
+      const ids = [...selectedINatDrafts].filter((id) =>
+        drafts.some((draft) => draft.id === id && draft.status !== "uploaded")
+      );
+      try {
+        const connection = await window.GridWildINatAuth.refresh();
+        if (!connection) {
+          await window.GridWildINatAuth.connect();
+          return;
+        }
+        if (
+          !ids.length ||
+          !confirm(
+            `Submit ${ids.length} reviewed observation(s), with their photos, to iNaturalist as @${connection.user.login}?`
+          )
+        )
+          return;
+        inatBatchRunning = true;
+        inatBatchProgress = `Uploading 0 of ${ids.length} observations…`;
+        renderDraftObservationsList();
+        const results = await window.GridWildDraftObservations.uploadDraftsToINaturalist(
+          ids,
+          ({ completed, total }) => {
+            inatBatchProgress = `Processed ${completed} of ${total} observations…`;
+            renderDraftObservationsList();
+          }
+        );
+        const uploaded = results.filter((result) => result.ok);
+        uploaded.forEach((result) => selectedINatDrafts.delete(result.draftId));
+        const failed = results.filter((result) => !result.ok);
+        inatBatchProgress = `${uploaded.length} uploaded; ${ids.length - uploaded.length} remaining.`;
+        if (failed.length) alert(failed.map((result) => result.error).join("\n"));
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        inatBatchRunning = false;
+        renderDraftObservationsList();
+      }
+    };
   }
 
   if (!window.__gwDraftObsListenerBound) {
@@ -537,6 +593,9 @@ window.__gwUser = window.__gwUser || {
 
     window.addEventListener("gwDraftObservationsChanged", () => {
       renderDraftObservationsList();
+    });
+    window.addEventListener("gwINatAuthChanged", () => {
+      bindINatOAuthButton();
     });
   }
 
@@ -1767,9 +1826,17 @@ window.__gwUser = window.__gwUser || {
   }
 
   function bindINatOAuthButton() {
-    document.getElementById("gw-connect-inat-btn")?.addEventListener("click", () => {
-      window.location.href = "/.netlify/functions/inat-oauth-start";
-    });
+    const button = document.getElementById("gw-connect-inat-btn");
+    if (!button) return;
+    button.textContent = window.GridWildINatAuth?.isConnected?.()
+      ? `iNaturalist: @${window.GridWildINatAuth.getUsername()}`
+      : "Connect iNaturalist";
+    button.onclick = openINatAccountModal;
+    const status = document.getElementById("gwINatConnectionStatus");
+    if (status)
+      status.textContent = window.GridWildINatAuth?.isConnected?.()
+        ? "Your iNaturalist connection is saved with your GridWild account."
+        : "Connect your account to submit observations.";
   }
 
   async function loadINatUserProfile() {

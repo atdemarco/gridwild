@@ -74,19 +74,27 @@
     childLoading: false,
     showMutedChildTaxa: false,
     loading: false,
+    submitting: false,
     error: "",
     toast: "",
     lastFetchAt: null,
     radiusKm: DEFAULT_RADIUS_KM,
     selectedConfidence: "coarse",
     actionCount: 0,
-    sourceKey: ""
+    sourceKey: "",
+    page: 0,
+    hasMore: false,
+    searchQuery: "",
+    searchResults: []
   };
 
   let activeModal = null;
   let activeQuest = null;
   let accountGatePromise = null;
   const embeddedMounts = new Set();
+  let fetchSequence = 0;
+  let searchSequence = 0;
+  let searchTimer = null;
 
   function esc(s) {
     return String(s ?? "")
@@ -163,9 +171,8 @@
 
   function linkedAccountLabel() {
     if (!isLinkedAccount()) return "Not linked";
-    const token = window.GridWildINatAuth?.getToken?.() || "";
     const user = window.GridWildINatAuth?.getUsername?.() || "iNaturalist";
-    return token.startsWith("mock:") ? `Mock linked: ${user}` : `Linked: ${user}`;
+    return `Connected: @${user}`;
   }
 
   function getGpsFix() {
@@ -219,6 +226,9 @@
       place: obs.place_guess || "",
       user: obs.user?.login || "",
       description: obs.description || "",
+      taxon: obs.taxon || null,
+      userId: obs.user?.id || null,
+      identifications: obs.identifications || [],
       lat: Number.isFinite(lat) ? lat : null,
       lng: Number.isFinite(lng) ? lng : null
     };
@@ -258,12 +268,19 @@
   }
 
   function sourceKeyForQuest(quest, options = {}) {
+    const recipe = quest?.recipe || quest || {};
+    const filterKey = JSON.stringify([
+      window.GridWildAPI?.getPlayerId?.() || "",
+      recipe.iconicTaxon || "Any",
+      recipe.target?.taxonId || "",
+      recipe.target?.observationIds || []
+    ]);
     const target = patchPolygonTargetForQuest(quest);
     if (target) {
-      return `patch:${target.patchId || ""}:${target.generatedAt || ""}:${target.rings.map((ring) => ring.length).join(".")}`;
+      return `patch:${target.patchId || ""}:${target.generatedAt || ""}:${target.rings.map((ring) => ring.length).join(".")}:${filterKey}`;
     }
     const fix = options.fix || getGpsFix();
-    return `nearby:${Number(fix.lat).toFixed(5)},${Number(fix.lng).toFixed(5)}:${options.radiusKm || deck.radiusKm || DEFAULT_RADIUS_KM}`;
+    return `nearby:${Number(fix.lat).toFixed(5)},${Number(fix.lng).toFixed(5)}:${options.radiusKm || deck.radiusKm || DEFAULT_RADIUS_KM}:${filterKey}`;
   }
 
   function shouldFetchForQuest(quest, options = {}) {
@@ -288,6 +305,7 @@
     url.searchParams.set("order_by", "created_at");
     url.searchParams.set("order", "desc");
     url.searchParams.set("per_page", String(options.perPage || DEFAULT_PER_PAGE));
+    url.searchParams.set("page", String(options.page || 1));
     url.searchParams.set("lat", String(fix.lat));
     url.searchParams.set("lng", String(fix.lng));
     const radiusKm = target
@@ -298,17 +316,24 @@
     url.searchParams.set("taxon_geoprivacy", "open");
     if (recipe.iconicTaxon && recipe.iconicTaxon !== "Any") {
       url.searchParams.set("iconic_taxa", recipe.iconicTaxon);
+    } else if (!recipe.target?.taxonId) {
+      url.searchParams.set("iconic_taxa", "unknown");
     }
     if (recipe.target?.taxonId) {
       url.searchParams.set("taxon_id", String(recipe.target.taxonId));
     }
+    if (recipe.target?.observationIds?.length)
+      url.searchParams.set("id", recipe.target.observationIds.join(","));
 
     return url;
   }
 
   async function fetchUnknownObservations(options = {}) {
+    if (deck.submitting) return deck.observations;
     const quest = options.quest || activeQuest || null;
     const sourceKey = sourceKeyForQuest(quest, options);
+    const sequence = ++fetchSequence;
+    const page = options.nextPage && deck.sourceKey === sourceKey ? deck.page + 1 : 1;
     deck.loading = true;
     deck.error = "";
     deck.toast = "";
@@ -316,16 +341,36 @@
     rerenderQuestSheetPanel();
 
     try {
-      const url = buildUnknownsUrl(options);
+      const url = buildUnknownsUrl({ ...options, page });
       const resp = await fetch(url.toString());
       if (!resp.ok) throw new Error(`iNaturalist unknowns request failed: HTTP ${resp.status}`);
 
       const data = await resp.json();
+      if (sequence !== fetchSequence) return deck.observations;
       const results = Array.isArray(data?.results) ? data.results : [];
+      const userId = window.GridWildINatAuth?.getUser?.()?.id;
+      const handled = new Set(
+        loadClaims()
+          .filter(
+            (claim) => !claim.mocked && claim.externalId && (claim.serverSynced || !claim.questId)
+          )
+          .map((claim) => String(claim.observationId))
+      );
+      const skipped = new Set(loadSkips().map((row) => String(row.observationId)));
       deck.observations = results
         .map(normalizeUnknownObservation)
+        .filter(Boolean)
         .filter((obs) => unknownMatchesQuestSource(obs, quest))
-        .filter(Boolean);
+        .filter((obs) => !handled.has(obs.id) && !skipped.has(obs.id))
+        .filter(
+          (obs) =>
+            !userId ||
+            !obs.identifications.some(
+              (id) => Number(id.user?.id) === Number(userId) && id.current !== false
+            )
+        );
+      deck.page = page;
+      deck.hasMore = page * (options.perPage || DEFAULT_PER_PAGE) < Number(data.total_results || 0);
       deck.index = 0;
       deck.selectedTaxon = null;
       deck.childTaxa = [];
@@ -342,12 +387,15 @@
           : "No nearby unknowns came back for this area.";
       }
     } catch (err) {
+      if (sequence !== fetchSequence) return deck.observations;
       console.warn("Could not load unknown observations:", err);
       deck.error = err.message || "Could not load nearby unknowns.";
     } finally {
-      deck.loading = false;
-      rerenderActiveModal();
-      rerenderQuestSheetPanel();
+      if (sequence === fetchSequence) {
+        deck.loading = false;
+        rerenderActiveModal();
+        rerenderQuestSheetPanel();
+      }
     }
 
     return deck.observations;
@@ -366,6 +414,12 @@
   }
 
   function selectTaxon(taxon) {
+    if (deck.submitting) return;
+    window.clearTimeout(searchTimer);
+    searchSequence++;
+    deck.searchQuery = "";
+    deck.searchResults = [];
+    deck.childLoading = false;
     deck.selectedTaxon = {
       key: taxon.key || taxon.name || String(taxon.id),
       id: Number(taxon.id),
@@ -389,9 +443,14 @@
     rerenderActiveModal();
   }
 
-  function advanceDeck() {
+  function advanceDeck(quest = activeQuest) {
+    window.clearTimeout(searchTimer);
+    searchSequence++;
+    deck.searchQuery = "";
+    deck.searchResults = [];
     if (deck.observations.length) {
-      deck.index = (deck.index + 1) % deck.observations.length;
+      deck.observations.splice(deck.index, 1);
+      if (deck.index >= deck.observations.length) deck.index = 0;
     }
     deck.selectedTaxon = null;
     deck.childTaxa = [];
@@ -400,14 +459,17 @@
     deck.toast = "";
     deck.actionCount += 1;
     rerenderActiveModal();
+    if (!deck.observations.length && deck.hasMore)
+      fetchUnknownObservations({ quest, nextPage: true });
   }
 
-  function skipCurrentObservation(reason = "uncertain") {
+  function skipCurrentObservation(reason = "uncertain", quest = activeQuest) {
+    if (deck.submitting) return;
     const obs = currentObservation();
     if (obs) {
       skipObservation(obs, reason);
     }
-    advanceDeck();
+    advanceDeck(quest);
     deck.toast = "Skipped for now.";
     rerenderActiveModal();
     rerenderQuestSheetPanel();
@@ -424,6 +486,7 @@
   }
 
   async function loadChildTaxa() {
+    if (deck.submitting) return [];
     const parent = deck.selectedTaxon;
     if (!parent?.id) {
       deck.toast = "Pick a kingdom first.";
@@ -440,6 +503,7 @@
       if (!resp.ok) throw new Error(`Taxonomy request failed: HTTP ${resp.status}`);
 
       const data = await resp.json();
+      if (deck.selectedTaxon?.id !== parent.id) return [];
       const rows = Array.isArray(data?.results) ? data.results : [];
       deck.childTaxa = rows
         .map((t) => ({
@@ -481,44 +545,21 @@
     );
   }
 
-  function addOptimisticQuestEvidence(quest, claim) {
-    const qid = questKey(quest);
-    if (!qid || !claim?.observationId) return;
-
-    window.__gwState = window.__gwState || {};
-    const evidence = window.__gwState.questEvidence || [];
-    const already = evidence.some(
-      (e) =>
-        String(e.quest_id) === qid &&
-        String(e.obs_id) === String(claim.observationId) &&
-        e.source === "identification" &&
-        isClaimedStatus(e.status)
-    );
-
-    if (already) return;
-
-    window.__gwState.questEvidence = [
-      ...evidence,
-      {
-        quest_id: qid,
-        obs_id: String(claim.observationId),
-        source: "identification",
-        status: "claimed",
-        claimed_at: claim.claimedAt,
-        taxon_id: claim.taxonId,
-        taxon_name: claim.taxonName
-      }
-    ];
-  }
-
   async function completeQuestIfReady(quest) {
     if (!quest || !(quest.source === "db" || quest.dbId)) return false;
+    const owner = window.GridWildAPI.getPlayerId();
+    const session = window.GridWildAPI.getSessionToken();
     const progress = getQuestProgress(quest);
     if (progress.claimed < progress.target) return false;
 
     try {
       const result = await window.GridWildAPI?.completeQuest?.(quest.dbId || quest.id);
       if (!result) return false;
+      if (
+        owner !== window.GridWildAPI.getPlayerId() ||
+        session !== window.GridWildAPI.getSessionToken()
+      )
+        return false;
 
       window.__gwState = window.__gwState || {};
       window.__gwState.player = result.player || window.__gwState.player;
@@ -528,6 +569,25 @@
 
       quest.status = "completed";
       quest.completedAt = result.player_quest?.completed_at || nowISO();
+      const questId = questKey(quest);
+      const stored = (window.__gwState.quests || []).find((row) => String(row.id) === questId);
+      if (stored) {
+        const playerId = window.GridWildAPI.getPlayerId();
+        stored.player_quests = [
+          {
+            ...(result.player_quest || {}),
+            player_id: playerId,
+            quest_id: questId,
+            status: "completed",
+            completed_at: quest.completedAt
+          },
+          ...(stored.player_quests || []).filter((row) => row.player_id !== playerId)
+        ];
+      }
+      if (questKey(activeQuest) === questId) activeQuest = null;
+      embeddedMounts.forEach((mount) => {
+        if (questKey(mount.__gwIdentifyQuest) === questId) mount.__gwIdentifyQuest = null;
+      });
 
       window.GridWildPlayerUI?.refreshPlayerUI?.();
       window.GridWildQuestLayer?.completeQuest?.(quest);
@@ -535,7 +595,7 @@
       window.refreshQuestBadge?.();
       deck.toast = result.already_rewarded
         ? "Quest already completed."
-        : `Quest complete: +${formatNum(result.reward || 0)} XP`;
+        : `Quest complete: +${formatNum(result.reward || 0)} Wildpoints`;
       return true;
     } catch (err) {
       console.warn("Could not complete identification quest:", err);
@@ -545,6 +605,9 @@
   }
 
   async function submitIdentificationClaim(quest = activeQuest) {
+    if (["completed", "complete"].includes(quest?.status)) quest = null;
+    if (deck.submitting)
+      return { ok: false, reason: "An identification is already being submitted." };
     const obs = currentObservation();
     if (!obs) {
       deck.toast = "Load unknown observations first.";
@@ -558,52 +621,92 @@
       return { ok: false, reason: deck.toast };
     }
 
-    const linked = await ensureLinkedAccount({ reason: "submit" });
-    if (!linked) {
-      deck.toast = "Identification not submitted.";
-      rerenderActiveModal();
-      return { ok: false, reason: "iNaturalist account is not linked." };
-    }
-
-    const claims = loadClaims();
-    if (quest && claimExists(claims, quest, obs)) {
-      deck.toast = "Already claimed for this quest.";
-      advanceDeck();
-      return { ok: false, reason: deck.toast };
-    }
-
-    const claimed = await window.GridWildIdentifyService?.claimIdentification?.({
+    const input = {
       observation: obs,
-      taxon: deck.selectedTaxon,
+      taxon: { ...deck.selectedTaxon },
       confidence: deck.selectedConfidence,
       quest
-    });
-
-    if (!claimed?.ok) {
-      deck.toast = claimed?.reason || "Identification was not claimed.";
-      rerenderActiveModal();
-      return { ok: false, reason: deck.toast };
-    }
-
-    const claim = claimed.claim;
-    addOptimisticQuestEvidence(quest, claim);
-
-    window.dispatchEvent(
-      new CustomEvent("gwIdentificationClaimed", {
-        detail: { claim, quest, observation: obs }
-      })
-    );
-
-    const claimMessage = claimed.submission?.pendingRealSubmit
-      ? `Local ID claim saved: ${claim.taxonCommonName || claim.taxonName}`
-      : `ID claimed: ${claim.taxonCommonName || claim.taxonName}`;
-    await completeQuestIfReady(quest);
-    advanceDeck();
-    deck.toast = claimMessage;
+    };
+    deck.submitting = true;
+    deck.toast = "Submitting to iNaturalist…";
     rerenderActiveModal();
-    rerenderQuestSheetPanel();
+    try {
+      if (!(await ensureLinkedAccount({ reason: "submit" }))) {
+        deck.toast = "Connect iNaturalist to submit.";
+        return { ok: false, reason: deck.toast };
+      }
+      if (quest && claimExists(loadClaims(), quest, obs)) {
+        deck.toast = "Already credited for this quest.";
+        await completeQuestIfReady(quest);
+        return { ok: false, reason: deck.toast };
+      }
+      let claimed = await window.GridWildIdentifyService.claimIdentification(input);
+      if (
+        claimed?.needsReplacementConfirmation &&
+        confirm(
+          `Replace your existing iNaturalist ID (${claimed.existingTaxon}) with ${input.taxon.label || input.taxon.scientificName}?`
+        )
+      ) {
+        claimed = await window.GridWildIdentifyService.claimIdentification({
+          ...input,
+          replaceExisting: true
+        });
+      }
+      if (!claimed?.ok) {
+        deck.toast =
+          claimed?.reason || "iNaturalist did not confirm the identification. Retry when ready.";
+        return { ok: false, reason: deck.toast };
+      }
+      const claim = claimed.claim;
+      window.dispatchEvent(
+        new CustomEvent("gwIdentificationClaimed", { detail: { claim, quest, observation: obs } })
+      );
+      deck.toast = "";
+      await completeQuestIfReady(quest);
+      const completion = deck.toast;
+      deck.submitting = false;
+      if (currentObservation()?.id === obs.id)
+        advanceDeck(quest?.status === "completed" ? null : quest);
+      deck.toast = `Submitted to iNaturalist: ${claim.taxonCommonName || claim.taxonName}.${completion ? ` ${completion}` : quest ? " Quest progress credited immediately." : ""}`;
+      return { ok: true, claim };
+    } catch (error) {
+      deck.toast = error.message || "Identification could not be submitted.";
+      return { ok: false, reason: deck.toast };
+    } finally {
+      deck.submitting = false;
+      rerenderActiveModal();
+      rerenderQuestSheetPanel();
+    }
+  }
 
-    return { ok: true, claim };
+  async function retryQuestCredit(claimId) {
+    if (deck.submitting) return;
+    const claim = loadClaims().find((row) => row.id === claimId);
+    if (!claim?.questId) return;
+    const quest = findQuestById(claim.questId);
+    if (!quest) {
+      deck.toast = "Load the quest in your quest list, then retry its credit.";
+      rerenderActiveModal();
+      return;
+    }
+    deck.submitting = true;
+    rerenderActiveModal();
+    try {
+      const result = await window.GridWildIdentifyService.claimIdentification({
+        observation: { id: claim.observationId, uri: claim.observationUri },
+        taxon: { id: claim.taxonId, name: claim.taxonName, label: claim.taxonCommonName },
+        confidence: claim.confidence,
+        quest
+      });
+      deck.toast = result.ok ? "Quest progress credited." : result.reason;
+      if (result.ok) await completeQuestIfReady(quest);
+    } catch (error) {
+      deck.toast = error.message;
+    } finally {
+      deck.submitting = false;
+      rerenderActiveModal();
+      rerenderQuestSheetPanel();
+    }
   }
 
   function findQuestById(id) {
@@ -773,6 +876,65 @@
     `;
   }
 
+  function searchResultsHtml() {
+    return deck.searchResults
+      .map(
+        (taxon) =>
+          `<button class="gw-identify-child" type="button" data-gw-identify-search-taxon="${taxon.id}"><span><b>${esc(taxon.preferred_common_name || taxon.name)}</b><small>${esc(taxon.name)} · ${esc(taxon.rank || "")}</small></span></button>`
+      )
+      .join("");
+  }
+
+  function bindSearchResults(root) {
+    root.querySelectorAll("[data-gw-identify-search-taxon]").forEach((button) => {
+      button.onclick = () => {
+        const taxon = deck.searchResults.find(
+          (row) => String(row.id) === button.dataset.gwIdentifySearchTaxon
+        );
+        if (taxon) selectTaxon(taxon);
+      };
+    });
+  }
+
+  async function searchTaxa(query) {
+    const sequence = ++searchSequence;
+    const clean = String(query || "")
+      .trim()
+      .slice(0, 120);
+    deck.searchQuery = clean;
+    deck.searchResults = [];
+    let message = clean.length < 2 ? "" : "Searching taxa…";
+    function paint() {
+      document.querySelectorAll("[data-gw-identify-search-results]").forEach((element) => {
+        element.innerHTML = message
+          ? `<div class="gw-muted">${esc(message)}</div>`
+          : searchResultsHtml();
+        bindSearchResults(element);
+      });
+    }
+    paint();
+    if (clean.length < 2) return [];
+    try {
+      const url = new URL("https://api.inaturalist.org/v1/taxa/autocomplete");
+      url.searchParams.set("q", clean);
+      url.searchParams.set("is_active", "true");
+      url.searchParams.set("per_page", "8");
+      const response = await fetch(url.toString());
+      if (!response.ok) throw new Error("Could not search iNaturalist taxa. Try again.");
+      const data = await response.json();
+      if (sequence !== searchSequence) return [];
+      deck.searchResults = (data.results || []).filter(
+        (taxon) => Number.isSafeInteger(taxon.id) && taxon.id > 0
+      );
+      message = deck.searchResults.length ? "" : "No matching taxa found.";
+    } catch (error) {
+      if (sequence !== searchSequence) return [];
+      message = error.message;
+    }
+    paint();
+    return deck.searchResults;
+  }
+
   function renderIdentifyBody(quest = activeQuest, options = {}) {
     const embedded = options.embedded === true;
     const obs = currentObservation();
@@ -785,7 +947,7 @@
           <div class="gw-identify-kicker">iNaturalist Identify</div>
           <div class="gw-identify-title">${quest ? esc(quest.title || "Identify Quest") : "Identify Unknowns"}</div>
           <div class="gw-identify-sub">
-            ${progress ? `${progress.claimed} / ${progress.target} IDs claimed` : `${formatNum(deck.observations.length)} nearby unknowns`}
+            ${progress ? `${progress.claimed} / ${progress.target} IDs credited` : `${formatNum(deck.observations.length)} nearby unknowns`}
             <span>${esc(linkedAccountLabel())}</span>
           </div>
         </div>
@@ -806,6 +968,7 @@
                     </div>
                     <div class="gw-identify-obs-meta">
                       <span>Unknown observation</span>
+                      ${obs.taxon ? `<span>Current ID: ${esc(obs.taxon.preferred_common_name || obs.taxon.name)}</span>` : ""}
                       ${skipped ? `<span>Previously skipped</span>` : ""}
                       <span>${esc(compactDate(obs.observedOn || obs.createdAt))}</span>
                       ${obs.user ? `<span>@${esc(obs.user)}</span>` : ""}
@@ -818,15 +981,21 @@
         </section>
 
         <section class="gw-identify-controls">
+          <label class="gw-identify-search-label">Search for an identification
+            <input type="search" data-gw-identify-taxon-search value="${esc(deck.searchQuery)}" placeholder="Common or scientific name" autocomplete="off" ${deck.submitting ? "disabled" : ""}>
+          </label>
+          <div class="gw-identify-child-grid" data-gw-identify-search-results>${searchResultsHtml()}</div>
           <div class="gw-identify-kingdom-grid">
             ${TOP_LEVEL_KINGDOMS.map(kingdomButtonHtml).join("")}
           </div>
 
           <div class="gw-identify-actions">
-            <button class="gw-identify-action secondary" type="button" data-gw-identify-skip>Skip</button>
-            <button class="gw-identify-action secondary" type="button" data-gw-identify-more>More Specific</button>
-            <button class="gw-identify-action primary" type="button" data-gw-identify-submit>Submit</button>
+            <button class="gw-identify-action secondary" type="button" data-gw-identify-skip ${deck.submitting ? "disabled" : ""}>Skip</button>
+            <button class="gw-identify-action secondary" type="button" data-gw-identify-more ${deck.submitting || !deck.selectedTaxon ? "disabled" : ""}>More Specific</button>
+            <button class="gw-identify-action primary" type="button" data-gw-identify-submit ${deck.submitting || deck.loading || !deck.selectedTaxon || !obs ? "disabled" : ""}>${deck.submitting ? "Submitting…" : "Submit to iNaturalist"}</button>
           </div>
+
+          <div class="gw-muted" style="font-size:12px;">${deck.selectedTaxon ? `Selected: <b>${esc(deck.selectedTaxon.label)}</b>. ` : ""}Submit an ID you can support, or choose Skip. ${quest ? "Qualifying submissions earn quest credit immediately; no Research Grade wait." : "Your ID will be posted under your connected iNaturalist account."}</div>
 
           ${deck.toast ? `<div class="gw-identify-toast">${esc(deck.toast)}</div>` : ""}
         </section>
@@ -837,9 +1006,10 @@
       </div>
 
       <div class="gw-identify-foot">
-        <button class="gw-identify-foot-btn" type="button" data-gw-identify-refresh>
+        <button class="gw-identify-foot-btn" type="button" data-gw-identify-refresh ${deck.submitting || deck.loading ? "disabled" : ""}>
           Refresh Unknowns
         </button>
+        ${deck.hasMore ? `<button class="gw-identify-foot-btn" type="button" data-gw-identify-next-page ${deck.submitting || deck.loading ? "disabled" : ""}>Load more unknowns</button>` : ""}
         ${
           embedded
             ? ""
@@ -863,6 +1033,17 @@
   }
 
   function bindIdentifyModal(root, quest, options = {}) {
+    root.querySelector("[data-gw-identify-taxon-search]")?.addEventListener("input", (event) => {
+      const query = event.target.value;
+      deck.searchQuery = query;
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => searchTaxa(query), 300);
+    });
+    bindSearchResults(root);
+    root.querySelector("[data-gw-identify-next-page]")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      fetchUnknownObservations({ quest, nextPage: true });
+    });
     if (options.embedded !== true) {
       root.querySelector(".gw-identify-close")?.addEventListener("click", () => root.remove());
       root.onclick = (evt) => {
@@ -904,7 +1085,7 @@
 
     root.querySelector("[data-gw-identify-skip]")?.addEventListener("click", (evt) => {
       evt.stopPropagation();
-      skipCurrentObservation();
+      skipCurrentObservation("uncertain", quest);
     });
 
     root.querySelector("[data-gw-identify-submit]")?.addEventListener("click", (evt) => {
@@ -962,7 +1143,7 @@
     mount.innerHTML = renderIdentifyBody(mount.__gwIdentifyQuest, { embedded: true });
     bindIdentifyModal(mount, mount.__gwIdentifyQuest, { embedded: true });
 
-    if (options.fetch !== false && !deck.loading && shouldFetchForQuest(mount.__gwIdentifyQuest)) {
+    if (options.fetch !== false && shouldFetchForQuest(mount.__gwIdentifyQuest)) {
       fetchUnknownObservations({ quest: mount.__gwIdentifyQuest });
     }
 
@@ -975,6 +1156,7 @@
   }
 
   function openIdentifyDialog(quest = null) {
+    if (deck.submitting) return;
     activeQuest = quest || null;
     document.querySelectorAll(".gw-identify-backdrop").forEach((el) => el.remove());
 
@@ -990,13 +1172,14 @@
     document.body.appendChild(root);
     bindIdentifyModal(root, activeQuest);
 
-    if (!deck.loading && shouldFetchForQuest(activeQuest)) {
+    if (shouldFetchForQuest(activeQuest)) {
       fetchUnknownObservations({ quest: activeQuest });
     }
   }
 
   function renderQuestSheetPanel() {
-    const claims = loadClaims();
+    const claims = loadClaims().filter((claim) => !claim.mocked && claim.externalId);
+    const pending = claims.filter((claim) => claim.questId && !claim.serverSynced);
     const skips = loadSkips();
     const linked = isLinkedAccount();
     const count = deck.observations.length;
@@ -1019,7 +1202,7 @@
         <div class="gw-identify-sheet-stats">
           <span>
             <b>${formatNum(claims.length)}</b>
-            <small>Mock IDs</small>
+            <small>IDs submitted</small>
           </span>
           <span>
             <b>${formatNum(skips.length)}</b>
@@ -1058,6 +1241,17 @@
             Refresh Unknowns
           </button>
         </div>
+        ${
+          pending.length
+            ? `<div class="gw-identify-latest" role="status">${pending.length} submitted ID(s) awaiting quest credit.${pending
+                .slice(0, 3)
+                .map(
+                  (claim) =>
+                    `<div><button class="gw-mini-btn" type="button" data-gw-identify-retry-claim="${esc(claim.id)}" ${deck.submitting ? "disabled" : ""}>Retry credit: ${esc(claim.taxonCommonName || claim.taxonName)}</button></div>`
+                )
+                .join("")}</div>`
+            : ""
+        }
       </div>
     `;
   }
@@ -1078,7 +1272,7 @@
           <div>
             <div class="gw-identify-evidence-title">Identification Evidence</div>
             <div class="gw-muted" style="font-size:11px;">
-              ${progress.claimed} / ${progress.target} IDs claimed
+              ${progress.claimed} / ${progress.target} IDs credited · no Research Grade wait
             </div>
           </div>
           <button
@@ -1126,7 +1320,6 @@
   function openAccountGateDialog(resolve, options = {}) {
     document.querySelectorAll(".gw-identify-account-backdrop").forEach((el) => el.remove());
 
-    const username = window.GridWildINatAuth?.getUsername?.() || "gridwild-identifier";
     const root = document.createElement("div");
     root.className = "gw-identify-account-backdrop";
     root.innerHTML = `
@@ -1136,14 +1329,9 @@
         <div class="gw-identify-account-copy">
           Identification quests need an iNaturalist account before they can be accepted or completed.
         </div>
-        <label class="gw-identify-account-label">
-          Username
-          <input id="gwIdentifyMockUsername" type="text" value="${esc(username)}" autocomplete="username">
-        </label>
         <div class="gw-identify-account-actions">
           <a class="gw-identify-foot-btn" href="https://www.inaturalist.org/signup" target="_blank" rel="noopener">Create</a>
-          <a class="gw-identify-foot-btn" href="/.netlify/functions/inat-oauth-start">Login</a>
-          <button class="gw-identify-action primary" type="button" data-gw-identify-mock-link>Use Mock Link</button>
+          <button class="gw-identify-action primary" type="button" data-gw-identify-connect>Connect iNaturalist</button>
           <button class="gw-identify-action secondary" type="button" data-gw-identify-cancel-link>Cancel</button>
         </div>
       </div>
@@ -1157,15 +1345,12 @@
       rerenderQuestSheetPanel();
     };
 
-    root.querySelector("[data-gw-identify-mock-link]")?.addEventListener("click", () => {
-      const input = root.querySelector("#gwIdentifyMockUsername");
-      const clean =
-        String(input?.value || "gridwild-identifier")
-          .trim()
-          .replace(/^@+/, "") || "gridwild-identifier";
-      window.GridWildINatAuth?.setUsername?.(clean);
-      window.GridWildINatAuth?.setToken?.(`mock:${clean}:${Date.now()}`);
-      finish(true);
+    root.querySelector("[data-gw-identify-connect]")?.addEventListener("click", async () => {
+      try {
+        await window.GridWildINatAuth.connect();
+      } catch (error) {
+        alert(error.message);
+      }
     });
 
     root
@@ -1178,11 +1363,16 @@
     document.body.appendChild(root);
 
     if (options.reason === "accept") {
-      root.querySelector("#gwIdentifyMockUsername")?.focus();
+      root.querySelector("[data-gw-identify-connect]")?.focus();
     }
   }
 
-  function ensureLinkedAccount(options = {}) {
+  async function ensureLinkedAccount(options = {}) {
+    try {
+      await window.GridWildINatAuth?.refresh?.();
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
     if (isLinkedAccount()) return Promise.resolve(true);
     if (accountGatePromise) return accountGatePromise;
 
@@ -1199,6 +1389,9 @@
     const style = document.createElement("style");
     style.id = "gwIdentifyStyles";
     style.textContent = `
+      .gw-identify-search-label { display:block; font-size:12px; margin-bottom:10px; }
+      .gw-identify-search-label input { display:block; box-sizing:border-box; width:100%; padding:9px; margin-top:5px; border-radius:8px; border:1px solid rgba(215,183,116,0.4); background:rgba(0,0,0,0.2); color:inherit; }
+      .gw-identify-action:disabled, .gw-identify-foot-btn:disabled { opacity:0.5; cursor:default; }
       .gw-identify-sheet-card,
       .gw-identify-evidence-panel {
         border-color: rgba(118, 231, 191, 0.28);
@@ -1462,7 +1655,10 @@
 
       .gw-identify-controls {
         display: grid;
-        grid-template-rows: minmax(0, 1fr) auto auto;
+        grid-template-rows: none;
+        grid-auto-rows: max-content;
+        align-content: start;
+        overflow-y: auto;
         gap: 10px;
         padding: 10px;
       }
@@ -1966,6 +2162,13 @@
   }
 
   document.addEventListener("click", (evt) => {
+    const retryButton = evt.target.closest("[data-gw-identify-retry-claim]");
+    if (retryButton) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      retryQuestCredit(retryButton.dataset.gwIdentifyRetryClaim);
+      return;
+    }
     const openBtn = evt.target.closest("[data-gw-identify-open]");
     if (openBtn) {
       evt.preventDefault();
@@ -2027,6 +2230,24 @@
     rerenderQuestSheetPanel();
   });
 
+  window.addEventListener("gwAccountChanged", () => {
+    activeQuest = null;
+    fetchSequence++;
+    searchSequence++;
+    window.clearTimeout(searchTimer);
+    deck.observations = [];
+    deck.sourceKey = "";
+    deck.loading = false;
+    deck.selectedTaxon = null;
+    deck.searchQuery = "";
+    deck.searchResults = [];
+    embeddedMounts.forEach((mount) => {
+      mount.__gwIdentifyQuest = null;
+    });
+    rerenderActiveModal();
+    rerenderQuestSheetPanel();
+  });
+
   window.addEventListener("gwIdentificationSkipsChanged", () => {
     rerenderActiveModal();
     rerenderQuestSheetPanel();
@@ -2044,6 +2265,8 @@
     TOP_LEVEL_KINGDOMS,
     CONFIDENCE_LEVELS,
     fetchUnknownObservations,
+    searchTaxa,
+    selectTaxon,
     openIdentifyDialog,
     mountEmbeddedPane,
     ensureLinkedAccount,
