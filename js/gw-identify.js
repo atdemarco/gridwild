@@ -77,6 +77,7 @@
     submitting: false,
     error: "",
     toast: "",
+    queueError: "",
     lastFetchAt: null,
     radiusKm: DEFAULT_RADIUS_KM,
     selectedConfidence: "coarse",
@@ -358,11 +359,16 @@
           .map((claim) => String(claim.observationId))
       );
       const skipped = new Set(loadSkips().map((row) => String(row.observationId)));
+      const queued = new Set(
+        (window.GridWildIdentifyService?.getQueue?.() || []).map((job) =>
+          String(job.input.observation.id)
+        )
+      );
       deck.observations = results
         .map(normalizeUnknownObservation)
         .filter(Boolean)
         .filter((obs) => unknownMatchesQuestSource(obs, quest))
-        .filter((obs) => !handled.has(obs.id) && !skipped.has(obs.id))
+        .filter((obs) => !handled.has(obs.id) && !skipped.has(obs.id) && !queued.has(obs.id))
         .filter(
           (obs) =>
             !userId ||
@@ -632,48 +638,32 @@
       confidence: deck.selectedConfidence,
       quest
     };
+    const playerId = window.GridWildAPI?.getPlayerId?.();
+    const sessionToken = window.GridWildAPI?.getSessionToken?.();
+    const sameAccount = () =>
+      playerId === window.GridWildAPI?.getPlayerId?.() &&
+      sessionToken === window.GridWildAPI?.getSessionToken?.();
     deck.submitting = true;
-    deck.toast = "Submitting to iNaturalist…";
+    deck.toast = "Saving to submission queue…";
     rerenderActiveModal();
     try {
-      if (!(await ensureLinkedAccount({ reason: "submit" }))) {
+      if (!isLinkedAccount() && !(await ensureLinkedAccount({ reason: "submit" }))) {
         deck.toast = "Connect iNaturalist to submit.";
         return { ok: false, reason: deck.toast };
       }
+      if (!sameAccount())
+        return { ok: false, reason: "Account changed. Please choose the identification again." };
       if (quest && claimExists(loadClaims(), quest, obs)) {
         deck.toast = "Already credited for this quest.";
         await completeQuestIfReady(quest);
         return { ok: false, reason: deck.toast };
       }
-      let claimed = await window.GridWildIdentifyService.claimIdentification(input);
-      if (
-        claimed?.needsReplacementConfirmation &&
-        confirm(
-          `Replace your existing iNaturalist ID (${claimed.existingTaxon}) with ${input.taxon.label || input.taxon.scientificName}?`
-        )
-      ) {
-        claimed = await window.GridWildIdentifyService.claimIdentification({
-          ...input,
-          replaceExisting: true
-        });
-      }
-      if (!claimed?.ok) {
-        deck.toast =
-          claimed?.reason || "iNaturalist did not confirm the identification. Retry when ready.";
-        return { ok: false, reason: deck.toast };
-      }
-      const claim = claimed.claim;
-      window.dispatchEvent(
-        new CustomEvent("gwIdentificationClaimed", { detail: { claim, quest, observation: obs } })
-      );
-      deck.toast = "";
-      await completeQuestIfReady(quest);
-      const completion = deck.toast;
+      const queued = await window.GridWildIdentifyService.enqueueIdentification(input);
+      if (!sameAccount()) return queued;
       deck.submitting = false;
-      if (currentObservation()?.id === obs.id)
-        advanceDeck(quest?.status === "completed" ? null : quest);
-      deck.toast = `Submitted to iNaturalist: ${claim.taxonCommonName || claim.taxonName}.${completion ? ` ${completion}` : quest ? " Quest progress credited immediately." : ""}`;
-      return { ok: true, claim };
+      if (currentObservation()?.id === obs.id) advanceDeck(quest);
+      deck.toast = `Queued: ${input.taxon.label || input.taxon.name}. Submitting in the background.`;
+      return queued;
     } catch (error) {
       deck.toast = error.message || "Identification could not be submitted.";
       return { ok: false, reason: deck.toast };
@@ -694,21 +684,25 @@
       rerenderActiveModal();
       return;
     }
-    deck.submitting = true;
-    rerenderActiveModal();
     try {
-      const result = await window.GridWildIdentifyService.claimIdentification({
+      const service = window.GridWildIdentifyService;
+      const pending = service
+        .getQueue()
+        .find((job) => String(job.input.observation.id) === String(claim.observationId));
+      if (pending) {
+        await service.retryQueuedIdentification(pending.id);
+        return;
+      }
+      await service.enqueueIdentification({
         observation: { id: claim.observationId, uri: claim.observationUri },
         taxon: { id: claim.taxonId, name: claim.taxonName, label: claim.taxonCommonName },
         confidence: claim.confidence,
         quest
       });
-      deck.toast = result.ok ? "Quest progress credited." : result.reason;
-      if (result.ok) await completeQuestIfReady(quest);
+      deck.toast = "Quest credit queued for retry.";
     } catch (error) {
       deck.toast = error.message;
     } finally {
-      deck.submitting = false;
       rerenderActiveModal();
       rerenderQuestSheetPanel();
     }
@@ -723,6 +717,90 @@
       [...visible, ...local].find((q) => String(q.id) === key || String(q.dbId || "") === key) ||
       null
     );
+  }
+
+  function isQueuedQuestFinished(quest) {
+    if (!quest) return false;
+    const current = findQuestById(questKey(quest));
+    const stored = (window.__gwState?.quests || []).find(
+      (row) => String(row.id) === questKey(quest)
+    );
+    const player = window.GridWildAPI?.getPlayerId?.();
+    return (
+      ["complete", "completed"].includes((current || quest).status) ||
+      stored?.player_quests?.some(
+        (row) => row.player_id === player && row.status === "completed"
+      ) ||
+      getQuestProgress(quest).claimed >= getQuestProgress(quest).target
+    );
+  }
+
+  async function handleQueuedResult(input, result) {
+    const owner = input.owner;
+    const sameAccount = () =>
+      owner.playerId === window.GridWildAPI?.getPlayerId?.() &&
+      owner.sessionToken === window.GridWildAPI?.getSessionToken?.() &&
+      Number(owner.inatUserId) === Number(window.GridWildINatAuth?.getUser?.()?.id);
+    if (!sameAccount()) return;
+    window.dispatchEvent(
+      new CustomEvent("gwIdentificationClaimed", {
+        detail: { claim: result.claim, quest: input.quest, observation: input.observation }
+      })
+    );
+    // The worker awaits reward processing before it takes another job from this quest.
+    const awaitingReward =
+      input.quest && getQuestProgress(input.quest).claimed >= getQuestProgress(input.quest).target;
+    const completed = await completeQuestIfReady(input.quest);
+    if (!sameAccount()) return;
+    if (!completed && !awaitingReward)
+      deck.toast = `Submitted to iNaturalist: ${result.claim.taxonCommonName || result.claim.taxonName}.`;
+    rerenderActiveModal();
+    rerenderQuestSheetPanel();
+  }
+
+  function queueSummary() {
+    const jobs = window.GridWildIdentifyService?.getQueue?.() || [];
+    return {
+      jobs,
+      pending: jobs.filter((job) => ["queued", "processing"].includes(job.status)).length,
+      failed: jobs.filter((job) => !["queued", "processing"].includes(job.status)).length
+    };
+  }
+
+  function queuePanelHtml() {
+    const { jobs } = queueSummary();
+    if (!jobs.length) return "";
+    return `<div class="gw-identify-queue" aria-label="Submission queue"><b>Submission queue</b>
+      <p class="gw-muted">Keep GridWild open while queued IDs submit. Saved IDs resume when you return with the same account.</p>
+      ${jobs
+        .map(
+          (job) => `<div class="gw-identify-queue-item">
+        <a href="https://www.inaturalist.org/observations/${esc(job.input.observation.id)}" target="_blank" rel="noopener">Observation ${esc(job.input.observation.id)}</a>
+        <span>${esc(job.input.taxon.label || job.input.taxon.name)} · ${esc(job.status === "processing" ? "Submitting…" : job.status === "queued" ? "Queued" : "Needs attention")}</span>
+        ${job.error ? `<span>${esc(job.error)}</span>` : ""}
+        ${!["queued", "processing"].includes(job.status) ? `<button class="gw-identify-foot-btn" type="button" data-gw-identify-retry-job="${esc(job.id)}">${job.status === "needs_confirmation" ? "Review replacement" : "Retry submission / credit"}</button>` : ""}
+      </div>`
+        )
+        .join("")}</div>`;
+  }
+
+  async function retryQueueJob(id) {
+    const job = window.GridWildIdentifyService.getQueue().find((row) => row.id === id);
+    if (!job) return;
+    const replacing = job.status === "needs_confirmation";
+    if (
+      replacing &&
+      !confirm(
+        `Replace your existing iNaturalist ID (${job.existingTaxon}) with ${job.input.taxon.label || job.input.taxon.name}?`
+      )
+    )
+      return;
+    try {
+      await window.GridWildIdentifyService.retryQueuedIdentification(id, replacing);
+    } catch (error) {
+      deck.toast = error.message || "Could not save the retry. Please try again.";
+      rerenderActiveModal();
+    }
   }
 
   function observationImageHtml(obs) {
@@ -945,6 +1023,7 @@
     const obs = currentObservation();
     const progress = quest && isIdentificationQuest(quest) ? getQuestProgress(quest) : null;
     const skipped = obs && window.GridWildIdentificationEvidence?.hasSkippedObservation?.(obs);
+    const queue = queueSummary();
 
     return `
       <div class="gw-identify-head">
@@ -992,17 +1071,18 @@
 
           <div class="gw-identify-actions">
             <button class="gw-identify-action secondary" type="button" data-gw-identify-skip ${deck.submitting ? "disabled" : ""}>Skip</button>
-            <button class="gw-identify-action primary" type="button" data-gw-identify-submit ${deck.submitting || deck.loading || !deck.selectedTaxon || !obs ? "disabled" : ""}>${deck.submitting ? "Submitting…" : "Submit to iNaturalist"}</button>
+            <button class="gw-identify-action primary" type="button" data-gw-identify-submit ${deck.submitting || deck.loading || !deck.selectedTaxon || !obs ? "disabled" : ""}>${deck.submitting ? "Saving…" : "Submit to iNaturalist"}</button>
           </div>
 
           <div class="gw-identify-selection" role="status">${deck.selectedTaxon ? `Selected: <b>${esc(deck.selectedTaxon.label)}</b>` : "Choose a group or search for an ID."}</div>
           <div class="gw-identify-guidance gw-muted">Submit an ID you can support, or choose Skip. ${quest ? "Qualifying submissions earn quest credit immediately; no Research Grade wait." : "Your ID will be posted under your connected iNaturalist account."}</div>
           <button class="gw-identify-options-toggle gw-identify-action secondary" type="button" data-gw-identify-options aria-expanded="${deck.optionsOpen}">${deck.optionsOpen ? "Back to photo" : "Search & more options"}</button>
 
-          ${deck.toast ? `<div class="gw-identify-toast">${esc(deck.toast)}</div>` : ""}
+          <div class="gw-identify-toast" role="status" aria-live="polite"><span>${esc(deck.queueError || (queue.failed ? `${queue.failed} submission${queue.failed === 1 ? "" : "s"} need attention.` : queue.pending ? `${queue.pending} queued / submitting in background.` : deck.toast))}</span>${queue.jobs.length ? `<button type="button" class="gw-identify-queue-link" data-gw-identify-review>Review</button>` : ""}</div>
         </section>
 
         <section class="gw-identify-options-pane" aria-label="Identification options">
+          ${queuePanelHtml()}
           <label class="gw-identify-search-label">Search for an identification
             <input type="search" data-gw-identify-taxon-search value="${esc(deck.searchQuery)}" placeholder="Common or scientific name" autocomplete="off" ${deck.submitting ? "disabled" : ""}>
           </label>
@@ -1039,6 +1119,16 @@
   }
 
   function bindIdentifyModal(root, quest, options = {}) {
+    root.querySelector("[data-gw-identify-review]")?.addEventListener("click", () => {
+      deck.optionsOpen = true;
+      rerenderActiveModal();
+      root.querySelector(".gw-identify-queue")?.scrollIntoView({ block: "nearest" });
+    });
+    root
+      .querySelectorAll("[data-gw-identify-retry-job]")
+      .forEach((button) =>
+        button.addEventListener("click", () => retryQueueJob(button.dataset.gwIdentifyRetryJob))
+      );
     root.querySelector("[data-gw-identify-options]")?.addEventListener("click", () => {
       deck.optionsOpen = !deck.optionsOpen;
       rerenderActiveModal();
@@ -1128,6 +1218,11 @@
   }
 
   function rerenderActiveModal() {
+    const search = document.activeElement?.matches?.("[data-gw-identify-taxon-search]")
+      ? document.activeElement
+      : null;
+    const searchRoot = search?.closest(".gw-identify-modal, .gw-identify-embed-mount");
+    const selection = search ? [search.selectionStart, search.selectionEnd] : null;
     if (activeModal?.isConnected) {
       const card = activeModal.querySelector(".gw-identify-modal");
       if (card) {
@@ -1136,6 +1231,12 @@
       }
     }
     rerenderEmbeddedPanes();
+    if (searchRoot && selection) {
+      const replacement = searchRoot.querySelector("[data-gw-identify-taxon-search]");
+      replacement?.focus({ preventScroll: true });
+      // Search inputs do not support setSelectionRange in every browser.
+      if (selection[0] !== null) replacement?.setSelectionRange?.(...selection);
+    }
   }
 
   function mountEmbeddedPane(target, options = {}) {
@@ -1815,8 +1916,12 @@
       }
 
       .gw-identify-toast {
-        min-height: 28px;
+        height: 48px;
+        min-height: 48px;
+        box-sizing: border-box;
+        overflow-y: auto;
         display: flex;
+        gap: 8px;
         align-items: center;
         padding: 7px 9px;
         border-radius: 8px;
@@ -1826,6 +1931,10 @@
         font-size: 12px;
         font-weight: 850;
       }
+
+      .gw-identify-toast > span { flex: 1; min-width: 0; }
+      .gw-identify-queue-link { flex: 0 0 auto; color: inherit; border: 1px solid currentColor; border-radius: 6px; background: transparent; padding: 4px 6px; cursor: pointer; }
+      .gw-identify-queue-item { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid #ffffff26; font-size: 12px; }
 
       .gw-identify-key-pane {
         flex: 1 0 auto;
@@ -2140,7 +2249,8 @@
         }
 
         .gw-identify-toast {
-          min-height: 0;
+          height: 42px;
+          min-height: 42px;
           max-height: 48px;
           overflow-y: auto;
           box-sizing: border-box;
@@ -2293,6 +2403,7 @@
     deck.loading = false;
     deck.optionsOpen = false;
     deck.selectedTaxon = null;
+    deck.toast = "";
     deck.searchQuery = "";
     deck.searchResults = [];
     embeddedMounts.forEach((mount) => {
@@ -2312,6 +2423,12 @@
     rerenderQuestSheetPanel();
   });
 
+  window.addEventListener("gwIdentificationQueueChanged", (event) => {
+    deck.queueError = event.detail?.error || "";
+    rerenderActiveModal();
+    rerenderQuestSheetPanel();
+  });
+
   injectStyles();
 
   window.GridWildIdentify = {
@@ -2325,6 +2442,8 @@
     mountEmbeddedPane,
     ensureLinkedAccount,
     submitIdentificationClaim,
+    handleQueuedResult,
+    isQueuedQuestFinished,
     renderQuestSheetPanel,
     renderQuestEvidencePanel,
     getClaimedForQuest,

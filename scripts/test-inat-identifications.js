@@ -33,7 +33,7 @@ const input = () => ({
 
 function harness(options = {}) {
   const activeQuest = JSON.parse(JSON.stringify(quest));
-  const store = new Map();
+  const store = options.store || new Map();
   const events = [];
   const requests = [];
   const claims = [];
@@ -62,16 +62,18 @@ function harness(options = {}) {
     body: { appendChild() {} }
   };
   const window = {
+    navigator: options.navigator,
     __gwState: {
       quests: [{ id: quest.id, player_quests: [{ player_id: "explorer-a", status: "active" }] }]
     },
     addEventListener() {},
     dispatchEvent: (event) => events.push(event),
-    setTimeout: (fn) => {
-      fn();
-      return 1;
+    setTimeout: (fn, delay) => {
+      const timer = setTimeout(fn, delay);
+      timer.unref();
+      return timer;
     },
-    clearTimeout() {},
+    clearTimeout,
     GridWildAPI: {
       getPlayerId: () => actor.playerId,
       getSessionToken: () => actor.token,
@@ -119,6 +121,7 @@ function harness(options = {}) {
       isConnected: () => !!actor.token,
       async apiFetch(url, request = {}) {
         requests.push({ url, request });
+        await options.beforeRequest?.(url, request);
         if (request.method === "POST") {
           writes++;
           const body = JSON.parse(request.body).identification;
@@ -130,7 +133,8 @@ function harness(options = {}) {
             current: true,
             created_at: new Date().toISOString()
           };
-          if (options.postError) return response({ error: "ID rejected" }, 422);
+          if (options.postError || options.postStatus)
+            return response({ error: "ID rejected" }, options.postStatus || 422);
           currentIds.set(body.observation_id, [identification]);
           if (loseResponse) {
             loseResponse = false;
@@ -153,7 +157,10 @@ function harness(options = {}) {
     document,
     localStorage: {
       getItem: (key) => store.get(key) || null,
-      setItem: (key, value) => store.set(key, String(value))
+      setItem: (key, value) => {
+        if (options.storageError?.()) throw new Error("Storage full");
+        store.set(key, String(value));
+      }
     },
     CustomEvent: class {
       constructor(type, data) {
@@ -303,6 +310,7 @@ test("Identify Unknowns loads actual unknown taxa, searches names, posts the cho
   assert.equal((await ui.searchTaxa("plants"))[0].id, plants.id);
   ui.selectTaxon(plants);
   assert.equal((await ui.submitIdentificationClaim(app.quest)).ok, true);
+  await app.service.processQueue();
   assert.equal(app.writes(), 1);
   assert.equal(app.completeCalls(), 1);
   assert.equal(ui.getDeck().observations.length, 0);
@@ -310,7 +318,7 @@ test("Identify Unknowns loads actual unknown taxa, searches names, posts the cho
   assert.doesNotMatch(ui.renderQuestSheetPanel(), /Mock IDs/);
 });
 
-test("Identify Unknowns keeps the current observation after a failed credit claim and guards double-clicks", async () => {
+test("Identify Unknowns advances immediately and preserves failed credit in its queue, guarding double-clicks", async () => {
   const app = harness({ ui: true });
   const ui = app.window.GridWildIdentify;
   await ui.fetchUnknownObservations({ quest: app.quest });
@@ -319,10 +327,12 @@ test("Identify Unknowns keeps the current observation after a failed credit clai
   const first = ui.submitIdentificationClaim(app.quest);
   const duplicate = await ui.submitIdentificationClaim(app.quest);
   assert.equal(duplicate.ok, false);
-  assert.equal((await first).ok, false);
-  assert.equal(ui.getDeck().observations.length, 1);
+  assert.equal((await first).queued, true);
+  assert.equal(ui.getDeck().observations.length, 0);
   assert.equal(ui.getDeck().submitting, false);
+  await app.service.processQueue();
   assert.equal(app.writes(), 1);
+  assert.equal(app.service.getQueue()[0].status, "failed");
   assert.match(ui.renderQuestSheetPanel(), /Retry credit/);
 });
 
@@ -332,9 +342,12 @@ test("after completing an identification quest, further IDs are submitted withou
   await ui.fetchUnknownObservations({ quest: app.quest });
   ui.selectTaxon(plants);
   assert.equal((await ui.submitIdentificationClaim(app.quest)).ok, true);
+  await app.service.processQueue();
   assert.equal(app.window.__gwState.quests[0].player_quests[0].status, "completed");
   ui.selectTaxon(plants);
   assert.equal((await ui.submitIdentificationClaim(app.quest)).ok, true);
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  await app.service.processQueue();
   assert.equal(app.claims[1].quest_id, null);
   assert.equal(app.writes(), 2);
   assert.equal(app.completeCalls(), 1);
@@ -351,6 +364,7 @@ test("a late quest reward response cannot replace the newly signed-in explorer's
   await ui.fetchUnknownObservations({ quest: app.quest });
   ui.selectTaxon(plants);
   await ui.submitIdentificationClaim(app.quest);
+  await app.service.processQueue();
   assert.equal(app.window.__gwState.player.id, "explorer-b");
 });
 
@@ -369,6 +383,262 @@ test("taxon-specific quests retain their search filter and pin assignment observ
   assert.equal(url.searchParams.get("iconic_taxa"), "Plantae");
   assert.equal(url.searchParams.get("taxon_id"), "47126");
   assert.equal(url.searchParams.get("id"), "100");
+});
+
+test("a slow background request does not block the next card or change its selected ID", async () => {
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  const app = harness({
+    ui: true,
+    observations: [{ id: 100 }, { id: 101 }],
+    beforeRequest: async (_url, request) => {
+      if (request.method === "POST") await blocked;
+    }
+  });
+  const ui = app.window.GridWildIdentify;
+  await ui.fetchUnknownObservations({ quest: app.quest });
+  ui.selectTaxon(plants);
+  const queued = await ui.submitIdentificationClaim(app.quest);
+  assert.equal(queued.queued, true);
+  assert.equal(ui.getDeck().observations[0].id, "101");
+  assert.equal(ui.getDeck().submitting, false);
+  assert.equal(app.evidence.getClaimedForQuest(app.quest).length, 0);
+  const worker = app.service.processQueue();
+  ui.selectTaxon({ id: 1, name: "Animalia", label: "Animals" });
+  release();
+  await worker;
+  assert.equal(app.claims[0].taxon_id, plants.id);
+  assert.equal(ui.getDeck().selectedTaxon.id, 1);
+  assert.equal(ui.getDeck().observations[0].id, "101");
+});
+
+test("queued IDs are immutable, deduplicated, durable, and contain no session credentials", async () => {
+  const app = harness();
+  const chosen = { ...input(), taxon: { ...plants } };
+  const accepted = await app.service.enqueueIdentification(chosen);
+  chosen.taxon.name = "Changed later";
+  assert.notEqual(accepted.job.input.taxon.name, chosen.taxon.name);
+  assert.equal((await app.service.enqueueIdentification(input())).job.id, accepted.job.id);
+  assert.equal(app.service.getQueue().length, 1);
+  const stored = app.store.get("gw_identification_queue_v1");
+  assert.doesNotMatch(stored, /session-a|sessionToken|jwt|access_token/);
+  // Simulate closing the page after the request started but before its response.
+  const rows = JSON.parse(stored);
+  rows[0].status = "processing";
+  const resumed = harness({
+    store: new Map([["gw_identification_queue_v1", JSON.stringify(rows)]])
+  });
+  await resumed.service.processQueue();
+  assert.equal(resumed.writes(), 1);
+  assert.equal(resumed.service.getQueue().length, 0);
+  await app.service.processQueue();
+});
+
+test("rapidly queued IDs submit serially and excess IDs become standalone after the quest is filled", async () => {
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  const seen = [];
+  const app = harness({
+    ui: true,
+    observations: [{ id: 100 }, { id: 101 }],
+    beforeRequest: async (url, request) => {
+      if (request.method === "POST") {
+        seen.push(JSON.parse(request.body).identification.observation_id);
+        if (seen.length === 1) await blocked;
+      }
+    }
+  });
+  const ui = app.window.GridWildIdentify;
+  await ui.fetchUnknownObservations({ quest: app.quest });
+  ui.selectTaxon(plants);
+  await ui.submitIdentificationClaim(app.quest);
+  const worker = app.service.processQueue();
+  ui.selectTaxon(plants);
+  await ui.submitIdentificationClaim(app.quest);
+  assert.equal(app.service.getQueue().length, 2);
+  release();
+  await worker;
+  assert.deepEqual(seen, [100]);
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  await app.service.processQueue();
+  assert.deepEqual(seen, [100, 101]);
+  assert.equal(app.claims[0].quest_id, quest.id);
+  assert.equal(app.claims[1].quest_id, null);
+  assert.equal(app.completeCalls(), 1);
+});
+
+test("a queued lost response retries safely and failed jobs do not halt later IDs", async () => {
+  const app = harness();
+  app.loseNextResponse();
+  const first = await app.service.enqueueIdentification(input());
+  await app.service.enqueueIdentification({ ...input(), observation: { id: "101" } });
+  await app.service.processQueue();
+  assert.equal(app.service.getQueue()[0].status, "failed");
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  await app.service.processQueue();
+  assert.equal(app.writes(), 2);
+  assert.equal(app.service.getQueue().length, 1);
+  await app.service.retryQueuedIdentification(first.job.id);
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  await app.service.processQueue();
+  assert.equal(app.service.getQueue().length, 0);
+  assert.equal(app.writes(), 2);
+});
+
+test("existing IDs needing replacement pause for explicit review without a background prompt", async () => {
+  const app = harness();
+  app.setIds([{ id: 500, user: { id: 42 }, taxon: { id: 1, name: "Animals" }, current: true }]);
+  const { job } = await app.service.enqueueIdentification(input());
+  await app.service.processQueue();
+  assert.equal(app.service.getQueue()[0].status, "needs_confirmation");
+  assert.equal(app.writes(), 0);
+  await app.service.retryQueuedIdentification(job.id);
+  assert.equal(app.service.getQueue()[0].status, "needs_confirmation");
+  await app.service.retryQueuedIdentification(job.id, true);
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  await app.service.processQueue();
+  assert.equal(app.writes(), 1);
+  assert.equal(app.service.getQueue().length, 0);
+});
+
+test("queue ownership survives account switches without submitting another user's choices", async () => {
+  const app = harness();
+  await app.service.enqueueIdentification(input());
+  app.setActor({ playerId: "explorer-b", token: "session-b", id: 99, login: "other" });
+  assert.equal(app.service.getQueue().length, 0);
+  await app.service.processQueue();
+  assert.equal(app.writes(), 0);
+  app.setActor({ playerId: "explorer-a", token: "session-a", id: 42, login: "naturalist" });
+  await app.service.processQueue();
+  assert.equal(app.writes(), 1);
+});
+
+test("storage failure retains the current card and never accepts an unsaved ID", async () => {
+  const app = harness({ ui: true, storageError: () => true });
+  const ui = app.window.GridWildIdentify;
+  await ui.fetchUnknownObservations({ quest: app.quest });
+  ui.selectTaxon(plants);
+  const result = await ui.submitIdentificationClaim(app.quest);
+  assert.equal(result.ok, false);
+  assert.equal(ui.getDeck().observations[0].id, "100");
+  assert.equal(ui.getDeck().selectedTaxon.id, plants.id);
+  assert.equal(app.writes(), 0);
+  assert.match(result.reason, /Storage full/);
+});
+
+test("rate limiting pauses the whole queue instead of immediately trying another observation", async () => {
+  const app = harness({ postStatus: 429 });
+  await app.service.enqueueIdentification(input());
+  await app.service.enqueueIdentification({ ...input(), observation: { id: "101" } });
+  await app.service.processQueue();
+  assert.equal(app.writes(), 1);
+  const jobs = app.service.getQueue();
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[0].status, "queued");
+  assert(jobs[0].nextAttemptAt > Date.now() + 59000);
+  await app.service.processQueue();
+  assert.equal(app.writes(), 1);
+});
+
+test("offline queues stay saved until connectivity returns", async () => {
+  const navigator = { onLine: false };
+  const app = harness({ navigator });
+  await app.service.enqueueIdentification(input());
+  await app.service.processQueue();
+  assert.equal(app.writes(), 0);
+  assert.equal(app.service.getQueue()[0].status, "queued");
+  navigator.onLine = true;
+  await app.service.processQueue();
+  assert.equal(app.writes(), 1);
+  assert.equal(app.service.getQueue().length, 0);
+});
+
+test("retrying a queued credit failure claims the receipt and completes the quest without another iNat write", async () => {
+  const app = harness({ ui: true });
+  app.setClaimFailure(true);
+  const { job } = await app.service.enqueueIdentification(input());
+  await app.service.processQueue();
+  assert.equal(app.service.getQueue()[0].status, "failed");
+  assert.equal(app.completeCalls(), 0);
+  app.setClaimFailure(false);
+  await app.service.retryQueuedIdentification(job.id);
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  await app.service.processQueue();
+  assert.equal(app.writes(), 1);
+  assert.equal(app.completeCalls(), 1);
+  assert.equal(app.service.getQueue().length, 0);
+});
+
+test("the browser worker lock prevents two tabs from submitting the same queued observation", async () => {
+  const held = new Map();
+  const locks = {
+    async request(name, options, callback) {
+      if (typeof options === "function") {
+        callback = options;
+        options = {};
+      }
+      if (options.ifAvailable && held.has(name)) return callback(null);
+      while (held.has(name)) await held.get(name);
+      let release;
+      held.set(
+        name,
+        new Promise((resolve) => {
+          release = resolve;
+        })
+      );
+      try {
+        return await callback({ name });
+      } finally {
+        held.delete(name);
+        release();
+      }
+    }
+  };
+  let releaseRequest;
+  const gate = new Promise((resolve) => {
+    releaseRequest = resolve;
+  });
+  const navigator = { locks, onLine: true };
+  const app = harness({
+    navigator,
+    beforeRequest: async (_url, request) => {
+      if (request.method === "POST") await gate;
+    }
+  });
+  await app.service.enqueueIdentification(input());
+  const other = harness({ navigator, store: app.store });
+  const worker = app.service.processQueue();
+  await other.service.processQueue();
+  assert.equal(other.writes(), 0);
+  releaseRequest();
+  await worker;
+  await other.service.processQueue();
+  assert.equal(app.writes() + other.writes(), 1);
+  assert.equal(other.service.getQueue().length, 0);
+});
+
+test("restoring an interrupted reward completes the saved quest receipt without another identification", async () => {
+  const app = harness({ ui: true });
+  await app.service.enqueueIdentification(input());
+  await app.service.claimIdentification(input());
+  const restored = harness({ ui: true, store: new Map(app.store) });
+  await restored.service.processQueue();
+  assert.equal(restored.writes(), 0);
+  assert.equal(restored.completeCalls(), 1);
+  assert.equal(restored.service.getQueue().length, 0);
+  await app.service.processQueue();
+});
+
+test("pending and failed queued observations do not reappear on deck refresh", async () => {
+  const app = harness({ ui: true });
+  await app.service.enqueueIdentification(input());
+  await app.window.GridWildIdentify.fetchUnknownObservations({ quest: app.quest });
+  assert.equal(app.window.GridWildIdentify.getDeck().observations.length, 0);
+  await app.service.processQueue();
 });
 
 test("the unknowns deck ignores malformed observations and can fetch later pages", async () => {

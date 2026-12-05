@@ -6,8 +6,13 @@
 (function () {
   const CLAIM_STORAGE_KEY = "gw_identification_claims_v1";
   const SKIP_STORAGE_KEY = "gw_identification_skips_v1";
+  const QUEUE_STORAGE_KEY = "gw_identification_queue_v1";
   const submissions = new Map();
   const claimRequests = new Map();
+  let queueWorker = null;
+  let queueMutation = Promise.resolve();
+  let queueTimer = null;
+  let lastQueueAttempt = 0;
 
   function currentPlayerId() {
     return window.GridWildAPI?.getPlayerId?.() || "";
@@ -308,20 +313,26 @@
       const detail = data?.error || data?.errors;
       const text =
         typeof detail === "string" ? detail : Array.isArray(detail) ? detail.flat().join("; ") : "";
-      throw new Error(
+      const error = new Error(
         text ||
           `iNaturalist request failed (HTTP ${response.status}). Retry to check whether the ID was received.`
       );
+      error.status = response.status;
+      throw error;
     }
     return Array.isArray(data) ? data[0] : data?.results?.[0] || data;
   }
 
   async function performSubmission(input, sessionToken) {
     const auth = window.GridWildINatAuth;
+    const owner = input.owner || {
+      playerId: currentPlayerId(),
+      sessionToken,
+      inatUserId: auth?.getUser?.()?.id
+    };
     const connected = await auth?.refresh?.();
     if (!connected || !auth.apiFetch)
       throw new Error("Connect iNaturalist before submitting an identification.");
-    const owner = { playerId: currentPlayerId(), sessionToken, inatUserId: auth.getUser()?.id };
     assertSameAccount(owner);
     const obsId = observationId(input.observation);
     const taxonId = Number(input.taxon?.id);
@@ -397,7 +408,7 @@
     );
     if (claimRequests.has(key)) return claimRequests.get(key);
     const operation = performClaim(input)
-      .catch((error) => ({ ok: false, reason: error.message }))
+      .catch((error) => ({ ok: false, reason: error.message, status: error.status }))
       .finally(() => claimRequests.delete(key));
     claimRequests.set(key, operation);
     return operation;
@@ -502,6 +513,205 @@
     };
   }
 
+  function queueOwner() {
+    return { playerId: currentPlayerId(), inatUserId: window.GridWildINatAuth?.getUser?.()?.id };
+  }
+
+  function ownsJob(job, owner = queueOwner()) {
+    return (
+      !!owner.playerId &&
+      !!owner.inatUserId &&
+      job.playerId === owner.playerId &&
+      Number(job.inatUserId) === Number(owner.inatUserId)
+    );
+  }
+
+  function getQueue() {
+    return readArray(QUEUE_STORAGE_KEY).filter((job) => ownsJob(job));
+  }
+
+  // Store mutations are short; a separate worker lock protects network writes across tabs.
+  function mutateQueue(change) {
+    const update = () => {
+      const rows = readArray(QUEUE_STORAGE_KEY);
+      const result = change(rows);
+      writeArray(QUEUE_STORAGE_KEY, rows);
+      window.dispatchEvent(new CustomEvent("gwIdentificationQueueChanged"));
+      return result;
+    };
+    const locks = window.navigator?.locks;
+    if (locks) return locks.request("gw-identify-queue-store", update);
+    const operation = queueMutation.then(update);
+    queueMutation = operation.catch(() => {});
+    return operation;
+  }
+
+  function scheduleQueue(delay = 0) {
+    window.clearTimeout(queueTimer);
+    queueTimer = window.setTimeout(() => {
+      queueTimer = null;
+      if (!window.GridWildIdentify && document.readyState === "loading") return;
+      processQueue().catch((error) => {
+        console.warn("Identification queue paused:", error);
+        window.dispatchEvent(
+          new CustomEvent("gwIdentificationQueueChanged", {
+            detail: {
+              error: "Could not save the submission queue. Free browser storage, then retry."
+            }
+          })
+        );
+      });
+    }, delay);
+  }
+
+  async function enqueueIdentification(input) {
+    const owner = queueOwner();
+    if (!owner.playerId || !owner.inatUserId || !window.GridWildINatAuth?.isConnected?.())
+      throw new Error("Connect iNaturalist before queuing an identification.");
+    const obsId = observationId(input.observation);
+    if (
+      !/^[1-9][0-9]*$/.test(obsId) ||
+      !Number.isSafeInteger(Number(input.taxon?.id)) ||
+      Number(input.taxon?.id) <= 0
+    )
+      throw new Error("Choose a valid observation and taxon first.");
+    // Explicit fields keep session tokens and credentials out of persistent storage.
+    const snapshot = JSON.parse(
+      JSON.stringify({
+        observation: input.observation,
+        taxon: input.taxon,
+        confidence: input.confidence,
+        quest: input.quest || null
+      })
+    );
+    const job = await mutateQueue((rows) => {
+      const existing = rows.find(
+        (row) => ownsJob(row, owner) && observationId(row.input.observation) === obsId
+      );
+      if (existing) return existing;
+      const next = {
+        id: `id_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+        ...owner,
+        input: snapshot,
+        status: "queued",
+        queuedAt: nowISO(),
+        error: ""
+      };
+      rows.push(next);
+      return next;
+    });
+    scheduleQueue();
+    return { ok: true, queued: true, job };
+  }
+
+  async function retryQueuedIdentification(id, replaceExisting = false) {
+    await mutateQueue((rows) => {
+      const job = rows.find((row) => row.id === id && ownsJob(row));
+      if (!job || ["queued", "processing"].includes(job.status)) return;
+      if (job.status === "needs_confirmation" && !replaceExisting) return;
+      job.input.replaceExisting = replaceExisting;
+      job.status = "queued";
+      job.error = "";
+      job.nextAttemptAt = 0;
+    });
+    scheduleQueue();
+  }
+
+  async function runQueue() {
+    // A reload may have interrupted an in-flight request; preflight recovers its receipt.
+    if (getQueue().some((job) => job.status === "processing"))
+      await mutateQueue((rows) =>
+        rows.forEach((job) => {
+          if (ownsJob(job) && job.status === "processing") job.status = "queued";
+        })
+      );
+    while (window.GridWildINatAuth?.isConnected?.() && window.navigator?.onLine !== false) {
+      const job = getQueue().find((row) => row.status === "queued");
+      if (!job) break;
+      const delay = Math.max(
+        (job.nextAttemptAt || 0) - Date.now(),
+        1100 - (Date.now() - lastQueueAttempt)
+      );
+      if (delay > 0) {
+        scheduleQueue(delay);
+        break;
+      }
+      const owner = {
+        ...queueOwner(),
+        sessionToken: window.GridWildAPI?.getSessionToken?.() || ""
+      };
+      await mutateQueue((rows) => {
+        const stored = rows.find((row) => row.id === job.id);
+        if (stored) stored.status = "processing";
+      });
+      let result;
+      let input;
+      try {
+        assertSameAccount(owner);
+        input = { ...job.input, owner };
+        const quest = input.quest;
+        const completed = window.GridWildIdentify?.isQueuedQuestFinished?.(quest);
+        lastQueueAttempt = Date.now();
+        // A prior tab/reload may have already synced the claim before clearing the job.
+        const existing =
+          input.quest &&
+          getClaimedForQuest(input.quest).find(
+            (claim) => claim.observationId === observationId(input.observation)
+          );
+        // Keep the original quest for a saved receipt whose reward was interrupted.
+        if (completed && !existing) input.quest = null;
+        result = existing ? { ok: true, claim: existing } : await claimIdentification(input);
+        assertSameAccount(owner);
+        if (result.ok) await window.GridWildIdentify?.handleQueuedResult?.(input, result);
+      } catch (error) {
+        result = { ok: false, reason: error.message, status: error.status };
+      }
+      await mutateQueue((rows) => {
+        const index = rows.findIndex((row) => row.id === job.id);
+        if (index < 0) return;
+        if (result.ok) {
+          rows.splice(index, 1);
+          return;
+        }
+        const stored = rows[index];
+        stored.status = result.needsReplacementConfirmation ? "needs_confirmation" : "failed";
+        stored.error = result.reason || "Submission failed. Retry when ready.";
+        stored.existingTaxon = result.existingTaxon || "";
+        if (result.status === 429) {
+          stored.status = "queued";
+          stored.nextAttemptAt = Date.now() + 60000;
+          stored.error = "iNaturalist is busy. Retrying in a minute.";
+        }
+      });
+      if (!ownsJob(job)) break;
+    }
+  }
+
+  function processQueue() {
+    if (queueWorker) return queueWorker;
+    const locks = window.navigator?.locks;
+    queueWorker = (
+      locks
+        ? locks.request("gw-identify-queue-worker", { ifAvailable: true }, (lock) =>
+            lock ? runQueue() : undefined
+          )
+        : runQueue()
+    ).finally(() => {
+      queueWorker = null;
+    });
+    return queueWorker;
+  }
+
+  ["online", "focus", "DOMContentLoaded", "gwINatAuthChanged", "gwAccountChanged"].forEach(
+    (event) => window.addEventListener(event, () => scheduleQueue())
+  );
+  window.addEventListener("storage", (event) => {
+    if (event.key !== QUEUE_STORAGE_KEY) return;
+    window.dispatchEvent(new CustomEvent("gwIdentificationQueueChanged"));
+    scheduleQueue();
+  });
+  // Auth's startup refresh wakes restored jobs once the connected identity is known.
+
   function getStats() {
     return {
       claims: loadClaims().length,
@@ -526,6 +736,10 @@
 
   window.GridWildIdentifyService = {
     submitIdentification,
-    claimIdentification
+    claimIdentification,
+    enqueueIdentification,
+    getQueue,
+    processQueue,
+    retryQueuedIdentification
   };
 })();
