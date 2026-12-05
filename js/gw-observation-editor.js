@@ -1,662 +1,717 @@
-// -----------------------------------------------------------------------------
-// GridWild Observation Editor
-// Draft editor + simple crop/rotate/lighten-darken copy mechanism.
-// -----------------------------------------------------------------------------
-
+// GridWild Observation Editor: staged drafts and gesture-based photo editing.
 (function () {
-  let currentDraftId = null;
-  let selectedPhotoId = null;
+  let session = null;
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const neutral = () => ({ zoom: 1, panX: 0, panY: 0, rotation: 0, exposure: 0 });
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const angle = (degrees) => ((((degrees + 180) % 360) + 360) % 360) - 180;
+  const esc = (value) =>
+    String(value ?? "").replace(
+      /[&<>"']/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" })[c]
+    );
+  const store = () => window.GridWildDraftObservations;
 
-  function esc(s) {
-    return String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
-  }
-
-  function isoToDatetimeLocalValue(iso) {
+  function localTime(iso) {
     const d = iso ? new Date(iso) : new Date();
     if (Number.isNaN(d.getTime())) return "";
-
     const pad = (n) => String(n).padStart(2, "0");
-
-    return (
-      [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join("-") +
-      "T" +
-      [pad(d.getHours()), pad(d.getMinutes())].join(":")
-    );
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  function datetimeLocalValueToISO(value) {
-    if (!value) return new Date().toISOString();
-
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return new Date().toISOString();
-
-    return d.toISOString();
+  function notify(message) {
+    if (session) {
+      session.message = message;
+      const status = session.root.querySelector(".gw-obs-status");
+      if (status) status.textContent = message;
+    }
+    window.showGridWildToast?.(message);
   }
 
   function injectStyles() {
     if (document.getElementById("gwObservationEditorStyles")) return;
-
     const style = document.createElement("style");
     style.id = "gwObservationEditorStyles";
     style.textContent = `
-      .gw-obs-backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: 99997;
-        background: rgba(8,12,10,0.72);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 14px;
-        box-sizing: border-box;
-      }
-
-      .gw-obs-editor {
-        width: min(900px, 96vw);
-        max-height: 92vh;
-        overflow: auto;
-        border-radius: 24px;
-        background: linear-gradient(180deg, rgba(47,40,33,0.99), rgba(20,17,15,0.99));
-        color: #efe6d3;
-        border: 2px solid rgba(215,183,116,0.58);
-        box-shadow: 0 24px 80px rgba(0,0,0,0.55);
-        padding: 14px;
-        box-sizing: border-box;
-      }
-
-      .gw-obs-title {
-        font-size: 20px;
-        font-weight: 950;
-        color: #f0d18a;
-        margin-bottom: 4px;
-      }
-
-      .gw-obs-sub {
-        font-size: 12px;
-        color: rgba(239,230,211,0.66);
-        margin-bottom: 12px;
-      }
-
-      .gw-obs-grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.65fr);
-        gap: 12px;
-      }
-
-      .gw-obs-mainimg {
-        height: min(62vh, 520px);
-        min-height: 280px;
-        border-radius: 18px;
-        background: rgba(0,0,0,0.24);
-        border: 1px solid rgba(215,183,116,0.24);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-      }
-
-        .gw-obs-mainimg img {
-        width: 100%;
-        height: 100%;
-        max-width: none;
-        max-height: none;
-        object-fit: contain;
-        display: block;
-        will-change: transform, filter;
-        }
-
-      .gw-obs-thumbs {
-        display: flex;
-        gap: 8px;
-        overflow-x: auto;
-        margin-top: 10px;
-        padding-bottom: 3px;
-      }
-
-      .gw-obs-thumb {
-        width: 68px;
-        height: 68px;
-        flex: 0 0 auto;
-        border-radius: 12px;
-        overflow: hidden;
-        border: 2px solid transparent;
-        background: rgba(255,255,255,0.08);
-        cursor: pointer;
-        position: relative;
-      }
-
-      .gw-obs-thumb.active {
-        border-color: #ffe082;
-      }
-
-      .gw-obs-thumb img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-      }
-
-      .gw-obs-copytag {
-        position: absolute;
-        left: 3px;
-        bottom: 3px;
-        font-size: 9px;
-        padding: 2px 4px;
-        border-radius: 999px;
-        background: rgba(0,0,0,0.68);
-        color: #ffe082;
-      }
-
-      .gw-obs-panel {
-        border-radius: 18px;
-        background: rgba(255,255,255,0.07);
-        border: 1px solid rgba(215,183,116,0.18);
-        padding: 12px;
-        margin-bottom: 10px;
-      }
-
-      .gw-obs-label {
-        display: block;
-        font-size: 10px;
-        font-weight: 950;
-        letter-spacing: 0.09em;
-        text-transform: uppercase;
-        color: #d7b774;
-        margin-bottom: 5px;
-      }
-
-      .gw-obs-panel input,
-      .gw-obs-panel textarea,
-      .gw-obs-panel select {
-        width: 100%;
-        box-sizing: border-box;
-        border-radius: 12px;
-        border: 1px solid rgba(215,183,116,0.30);
-        background: rgba(20,17,15,0.88);
-        color: #efe6d3;
-        padding: 9px;
-      }
-
-      .gw-obs-actions {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-      }
-
-      .gw-obs-btn {
-        border: 0;
-        border-radius: 999px;
-        padding: 11px 12px;
-        font-weight: 900;
-        cursor: pointer;
-        background: rgba(255,255,255,0.12);
-        color: #efe6d3;
-      }
-
-      .gw-obs-btn.primary {
-        background: #ffe082;
-        color: #21301f;
-      }
-
-      .gw-obs-btn.danger {
-        background: rgba(160,50,40,0.30);
-        color: #ffd9d3;
-      }
-
-      .gw-obs-edit-controls {
-        display: grid;
-        gap: 8px;
-      }
-
-      @media (max-width: 760px) {
-        .gw-obs-grid {
-          grid-template-columns: 1fr;
-        }
-      }
-
-      .gw-obs-party-chip {
-        margin: 8px 0 12px 0;
-        padding: 10px 12px;
-        border-radius: 16px;
-        border: 1px solid rgba(215,183,116,0.22);
-        background: rgba(255,255,255,0.06);
-      }
-
-      .gw-obs-party-chip-title {
-        font-size: 12px;
-        font-weight: 950;
-        color: #fff2c8;
-      }
-
-      .gw-obs-party-chip-sub {
-        margin-top: 4px;
-        font-size: 11px;
-        line-height: 1.35;
-        color: rgba(239,230,211,0.68);
-      }
-
-      .gw-obs-party-chip.counted {
-        border-color: rgba(100,220,150,0.38);
-        background: rgba(80,220,140,0.10);
-      }
-
-      .gw-obs-party-chip.will-count {
-        border-color: rgba(240,209,138,0.48);
-        background: rgba(240,209,138,0.10);
-      }
-
-      .gw-obs-party-chip.blocked {
-        border-color: rgba(255,170,90,0.38);
-        background: rgba(255,150,80,0.09);
-      }
-
-      .gw-obs-party-chip.muted {
-        opacity: 0.74;
+      .gw-obs-backdrop { position:fixed; inset:0; z-index:99997; background:rgba(8,12,10,.72); display:flex; align-items:center; justify-content:center; padding:14px; box-sizing:border-box; }
+      .gw-obs-editor { width:min(960px,96vw); height:min(860px,94vh); height:min(860px,94dvh); min-height:0; display:grid; grid-template-rows:auto auto minmax(0,1fr) auto auto; gap:8px; border-radius:24px; background:linear-gradient(180deg,#2f2821,#14110f); color:#efe6d3; border:2px solid #d7b77494; box-shadow:0 24px 80px #0009; padding:14px; box-sizing:border-box; overflow:hidden; }
+      .gw-obs-title { font-size:20px; font-weight:950; color:#f0d18a; margin:0; }
+      .gw-obs-sub { font-size:11px; color:#efe6d3aa; }
+      .gw-obs-tabs { display:none; }
+      .gw-obs-body { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(260px,.8fr); min-height:0; gap:12px; }
+      .gw-obs-photo-pane { min-height:0; min-width:0; display:grid; grid-template-rows:minmax(80px,1fr) auto auto auto auto; gap:6px; }
+      .gw-obs-mainimg { min-height:0; min-width:0; border-radius:14px; background:#14110f; border:1px solid #d7b77444; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+      .gw-obs-viewport { position:relative; flex:none; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab; outline-offset:-3px; background:#14110f; }
+      .gw-obs-viewport:active { cursor:grabbing; }
+      .gw-obs-viewport:focus-visible { outline:2px solid #ffe082; }
+      .gw-obs-viewport img { width:100%; height:100%; max-width:none; display:block; pointer-events:none; transform-origin:center; will-change:transform,filter; }
+      .gw-obs-gesture-hint { font-size:11px; text-align:center; color:#efe6d3aa; line-height:15px; }
+      .gw-obs-thumbs { display:flex; gap:6px; overflow-x:auto; min-width:0; }
+      .gw-obs-thumb { width:48px; height:48px; flex:0 0 auto; padding:0; border-radius:9px; overflow:hidden; border:2px solid transparent; background:#ffffff14; cursor:pointer; position:relative; }
+      .gw-obs-thumb.active { border-color:#ffe082; }
+      .gw-obs-thumb img { width:100%; height:100%; object-fit:cover; }
+      .gw-obs-copytag { position:absolute; bottom:0; left:0; right:0; background:#000b; color:#ffe082; font-size:9px; }
+      .gw-obs-tools { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
+      .gw-obs-photo-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+      .gw-obs-btn { border:1px solid #d7b77444; border-radius:10px; padding:8px; min-height:42px; font:inherit; font-size:12px; font-weight:850; cursor:pointer; background:#ffffff12; color:#efe6d3; text-align:center; text-decoration:none; box-sizing:border-box; }
+      .gw-obs-btn.primary { background:#ffe082; color:#21301f; }
+      .gw-obs-btn.danger { background:#a032284d; color:#ffd9d3; }
+      .gw-obs-btn:disabled { opacity:.45; cursor:default; }
+      .gw-obs-btn:focus-visible { outline:2px solid #ffe082; outline-offset:1px; }
+      .gw-obs-details { min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+      .gw-obs-panel { border-radius:14px; background:#ffffff0d; border:1px solid #d7b77430; padding:10px; margin-bottom:8px; }
+      .gw-obs-label { display:block; font-size:11px; font-weight:850; color:#d7b774; margin-bottom:5px; }
+      .gw-obs-panel input,.gw-obs-panel textarea,.gw-obs-panel select { width:100%; min-width:0; box-sizing:border-box; border-radius:10px; border:1px solid #d7b7744d; background:#14110fe0; color:#efe6d3; padding:9px; font:inherit; font-size:16px; }
+      .gw-obs-footer { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+      .gw-obs-submit { grid-column:1/-1; }
+      .gw-obs-status { height:30px; min-height:30px; overflow:auto; font-size:11px; line-height:15px; color:#9ff0ce; }
+      .gw-obs-party-chip { padding:8px; margin-bottom:8px; border:1px solid #d7b77444; border-radius:10px; font-size:12px; }
+      .gw-obs-party-chip-sub { font-size:11px; color:#efe6d3aa; }
+      @media(max-width:760px) {
+        .gw-obs-backdrop { padding:0; }
+        .gw-obs-editor { width:100vw; height:100vh; height:100dvh; border-radius:0; padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); gap:6px; }
+        .gw-obs-title { font-size:18px; }
+        .gw-obs-tabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+        .gw-obs-tabs .gw-obs-btn { min-height:34px; padding:5px; }
+        .gw-obs-tabs [aria-selected=true] { color:#ffe082; border-color:#ffe082; background:#ffe08216; }
+        .gw-obs-body { display:block; min-height:0; overflow:hidden; }
+        .gw-obs-photo-pane { height:100%; }
+        .gw-obs-details { height:100%; display:none; }
+        .gw-obs-editor[data-tab=details] .gw-obs-photo-pane { display:none; }
+        .gw-obs-editor[data-tab=details] .gw-obs-details { display:block; }
+        .gw-obs-tools .gw-obs-btn { min-height:38px; padding:5px; }
+        .gw-obs-photo-actions .gw-obs-btn { min-height:38px; padding:5px; }
       }
     `;
-
     document.head.appendChild(style);
   }
 
-  function getDraft() {
-    return window.GridWildDraftObservations?.getDraft?.(currentDraftId);
+  function getSelectedPhoto(s = session) {
+    return (
+      s?.working.photos.find((p) => p.id === s.selectedPhotoId) || s?.working.photos[0] || null
+    );
   }
 
-  function getSelectedPhoto(draft) {
-    return draft?.photos?.find((p) => p.id === selectedPhotoId) || draft?.photos?.[0] || null;
+  function transformFor(photoId) {
+    return session.transforms.get(photoId) || neutral();
+  }
+  function isEdited(t) {
+    return (
+      Math.abs(t.zoom - 1) > 0.001 ||
+      Math.abs(t.panX) > 0.001 ||
+      Math.abs(t.panY) > 0.001 ||
+      Math.abs(t.rotation) > 0.05 ||
+      Math.abs(t.exposure) > 0.1
+    );
   }
 
-  function open(draftId) {
-    injectStyles();
+  function readFields(s = session) {
+    if (!s) return;
+    const card = s.root;
+    const kingdom = card.querySelector("#gwObsKingdom")?.value;
+    if (kingdom !== undefined && kingdom !== (s.working.suggestedId?.kingdom || "Unknown"))
+      s.working.suggestedId = {
+        kingdom,
+        iconicTaxon: kingdom,
+        taxonName: "",
+        confidence: null,
+        source: "manual_group"
+      };
+    const time = card.querySelector("#gwObsObservedAt")?.value;
+    if (time && time !== localTime(s.working.observedAt || s.working.createdAt)) {
+      const date = new Date(time);
+      if (!Number.isNaN(date.getTime())) s.working.observedAt = date.toISOString();
+    }
+    const notes = card.querySelector("#gwObsNotes");
+    if (notes) s.working.notes = notes.value;
+    const wild = card.querySelector("#gwObsCaptive");
+    if (wild) s.working.captiveCultivated = wild.value;
+  }
 
-    currentDraftId = draftId;
-    const draft = getDraft();
+  function draftContent(draft) {
+    return JSON.stringify({
+      photos: draft.photos,
+      primaryPhotoId: draft.primaryPhotoId,
+      notes: draft.notes || "",
+      observedAt: draft.observedAt,
+      suggestedId: draft.suggestedId,
+      captiveCultivated: draft.captiveCultivated || "unsure",
+      handoff: draft.handoff,
+      status: draft.status
+    });
+  }
+
+  function isDirty(s) {
+    return (
+      draftContent(s.working) !== draftContent(s.baseline) ||
+      [...s.transforms.values()].some(isEdited)
+    );
+  }
+
+  async function ask(options, s = session) {
+    if (s?.confirming) return false;
+    const dialog = window.GridWildQuests?.openQuestConfirmDialog;
+    if (!dialog) {
+      notify("Dialogs are still loading. Please try again.");
+      return false;
+    }
+    const focused = document.activeElement;
+    if (s) {
+      s.confirming = true;
+      s.root.querySelector(".gw-obs-editor").inert = true;
+    }
+    try {
+      return await dialog(options);
+    } finally {
+      if (s) {
+        s.confirming = false;
+        s.root.querySelector(".gw-obs-editor").inert = false;
+      }
+      if (focused?.isConnected) focused.focus({ preventScroll: true });
+    }
+  }
+
+  function close(s) {
+    s.resizeObserver?.disconnect();
+    s.root.remove();
+    if (session === s) session = null;
+    if (s.previousFocus?.isConnected) s.previousFocus.focus({ preventScroll: true });
+    window.initGridWildMobilePanels?.();
+  }
+
+  async function requestCancel() {
+    const s = session;
+    if (!s || s.busy || s.confirming) return false;
+    readFields(s);
+    const neverSaved = s.baseline.editorSavedAt === null && !s.baseline.handoff?.inatObservationId;
+    if (neverSaved || isDirty(s)) {
+      const discard = await ask(
+        {
+          title: neverSaved ? "Discard this observation?" : "Discard unsaved edits?",
+          message: neverSaved
+            ? "This observation has never been saved. Its photos and notes will be discarded."
+            : "Your last saved draft will stay intact. Only changes made since that save will be discarded.",
+          confirmLabel: neverSaved ? "Discard observation" : "Discard edits",
+          cancelLabel: "Keep editing",
+          danger: true
+        },
+        s
+      );
+      if (!discard || session !== s) return false;
+    }
+    try {
+      const latest = store().getDraft(s.working.id);
+      if (neverSaved && latest?.editorSavedAt === null && !latest.handoff?.inatObservationId) {
+        store().deleteDraft(s.working.id);
+        if (store().getActiveDraftId?.() === s.working.id) store().setActiveDraftId(null);
+      }
+      close(s);
+      return true;
+    } catch (error) {
+      notify(error.message || "Could not discard the observation.");
+      return false;
+    }
+  }
+
+  async function open(draftId) {
+    if (session?.working.id === draftId) return;
+    if (session && !(await requestCancel())) return;
+    const draft = store()?.getDraft?.(draftId);
     if (!draft) return;
-
-    selectedPhotoId = draft.primaryPhotoId || draft.photos[0]?.id || null;
-
-    document.querySelectorAll(".gw-obs-backdrop").forEach((el) => el.remove());
-
+    injectStyles();
     const root = document.createElement("div");
     root.className = "gw-obs-backdrop";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-labelledby", "gwObsEditorTitle");
     root.innerHTML = `<div class="gw-obs-editor" id="gwObsEditorCard"></div>`;
+    session = {
+      root,
+      baseline: clone(draft),
+      working: clone(draft),
+      selectedPhotoId: draft.primaryPhotoId || draft.photos[0]?.id,
+      transforms: new Map(),
+      tab: "photo",
+      busy: false,
+      confirming: false,
+      message: "Edits save as copies; your original photos stay in the draft.",
+      previousFocus: document.activeElement
+    };
     document.body.appendChild(root);
-
-    root.addEventListener("click", (evt) => {
-      if (evt.target === root) root.remove();
+    root.addEventListener("click", (e) => {
+      if (e.target === root) requestCancel();
     });
-
-    render(root);
-  }
-
-  function openActiveDraft() {
-    const id = window.GridWildDraftObservations?.getActiveDraftId?.();
-    if (id) open(id);
-  }
-
-  function renderPartyChipForDraft(draft) {
-    if (window.GridWildParty?.renderDraftPartyChipHtml) {
-      return window.GridWildParty.renderDraftPartyChipHtml(draft);
-    }
-
-    return "";
-  }
-
-  function render(root = document) {
-    const draft = getDraft();
-    if (!draft) return;
-
-    const photo = getSelectedPhoto(draft);
-    const card =
-      root.querySelector("#gwObsEditorCard") || document.getElementById("gwObsEditorCard");
-    if (!card) return;
-
-    card.innerHTML = `
-      <div class="gw-obs-title">Observation Editor</div>
-      <div class="gw-obs-sub">
-        One draft observation · ${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} ·
-        ${esc(draft.location?.cellKey || "no cell")}
-      </div>
-
-      ${renderPartyChipForDraft(draft)}
-
-      <div class="gw-obs-grid">
-        <div>
-          <div class="gw-obs-mainimg">
-            ${photo ? `<img id="gwObsMainImage" src="${photo.dataUrl}" alt="">` : `<div>No photo yet.</div>`}
-          </div>
-
-          <div class="gw-obs-thumbs">
-            ${draft.photos
-              .map(
-                (p) => `
-              <button class="gw-obs-thumb ${p.id === photo?.id ? "active" : ""}" data-photo-id="${esc(p.id)}">
-                <img src="${p.dataUrl}" alt="">
-                ${p.kind === "derived" ? `<span class="gw-obs-copytag">copy</span>` : ""}
-              </button>
-            `
-              )
-              .join("")}
-          </div>
-
-          <div class="gw-obs-panel" style="margin-top:10px;">
-            <div class="gw-obs-label">Photo edit copy</div>
-            <div class="gw-obs-edit-controls">
-              <label>Zoom crop
-                <input id="gwObsCropZoom" type="range" min="1" max="3" step="0.05" value="1">
-              </label>
-              <label>Pan left / right
-            <input id="gwObsPanX" type="range" min="-100" max="100" step="1" value="0">
-            </label>
-            <label>Pan up / down
-            <input id="gwObsPanY" type="range" min="-100" max="100" step="1" value="0">
-            </label>
-              <label>Rotate / straighten
-                <input id="gwObsRotate" type="range" min="-20" max="20" step="1" value="0">
-              </label>
-              <label>Lighten / darken
-                <input id="gwObsExposure" type="range" min="-60" max="60" step="1" value="0">
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <div class="gw-obs-panel">
-            <label class="gw-obs-label" for="gwObsObservedAt">Observation date / time</label>
-            <input
-              id="gwObsObservedAt"
-              type="datetime-local"
-              value="${esc(isoToDatetimeLocalValue(draft.observedAt || draft.createdAt))}"
-            >
-            <div class="gw-obs-sub" style="margin-top:8px;">
-              This is the observation timestamp that will eventually be sent to iNaturalist.
-            </div>
-          </div>
-          <div class="gw-obs-panel">
-            <label class="gw-obs-label">Suggested ID placeholder</label>
-            <select id="gwObsKingdom">
-              ${["Unknown", "Plantae", "Animalia", "Fungi", "Insecta", "Aves", "Mammalia"]
-                .map(
-                  (k) =>
-                    `<option value="${k}" ${draft.suggestedId?.kingdom === k ? "selected" : ""}>${k}</option>`
-                )
-                .join("")}
-            </select>
-            <div class="gw-obs-sub" style="margin-top:8px;">
-              Classifier not enabled yet. This is a placeholder for broad ID.
-            </div>
-          </div>
-
-          <div class="gw-obs-panel">
-            <label class="gw-obs-label">Wild status</label>
-            <select id="gwObsCaptive">
-              <option value="unsure" ${draft.captiveCultivated === "unsure" ? "selected" : ""}>Unsure</option>
-              <option value="wild" ${draft.captiveCultivated === "wild" ? "selected" : ""}>Wild / naturalized</option>
-              <option value="captive_cultivated" ${draft.captiveCultivated === "captive_cultivated" ? "selected" : ""}>Captive / cultivated</option>
-            </select>
-          </div>
-
-          <div class="gw-obs-panel">
-            <label class="gw-obs-label">Notes</label>
-            <textarea id="gwObsNotes" rows="4" placeholder="Field notes, microhabitat, behavior...">${esc(draft.notes || "")}</textarea>
-          </div>
-
-          <div class="gw-obs-panel">
-            <div class="gw-obs-label">Location health</div>
-            <div>
-              GPS ±${Math.round(Number(draft.location?.accuracyMeters) || 0)} m<br>
-              Cell: ${esc(draft.location?.cellKey || "unknown")}
-            </div>
-          </div>
-
-          <div class="gw-obs-actions">
-            <button class="gw-obs-btn" id="gwObsAddPhotoBtn">Add Photo</button>
-            <button class="gw-obs-btn" id="gwObsSetPrimaryBtn">Set Primary</button>
-            <button class="gw-obs-btn" id="gwObsSaveCopyBtn">Save Edit Copy</button>
-            <button class="gw-obs-btn danger" id="gwObsDeletePhotoBtn">Delete Photo</button>
-            <button class="gw-obs-btn" id="gwObsCloseBtn">Close</button>
-            <button class="gw-obs-btn primary" id="gwObsSendBtn" ${draft.status === "uploaded" ? "disabled" : ""}>${draft.status === "uploaded" ? "Uploaded to iNaturalist" : draft.handoff?.inatObservationId ? "Resume iNaturalist upload" : "Submit to iNaturalist"}</button>
-            ${draft.handoff?.inatObservationId ? `<a class="gw-obs-btn" href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}
-          </div>
-        </div>
-      </div>
-    `;
-
-    bind(card);
-  }
-
-  function updateEditPreview() {
-    const img = document.getElementById("gwObsMainImage");
-    if (!img) return;
-
-    const zoom = Number(document.getElementById("gwObsCropZoom")?.value || 1);
-    const panX = Number(document.getElementById("gwObsPanX")?.value || 0);
-    const panY = Number(document.getElementById("gwObsPanY")?.value || 0);
-    const rotate = Number(document.getElementById("gwObsRotate")?.value || 0);
-    const exposure = Number(document.getElementById("gwObsExposure")?.value || 0);
-
-    img.style.transformOrigin = "center center";
-    img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom}) rotate(${rotate}deg)`;
-    img.style.filter = `brightness(${100 + exposure}%)`;
-  }
-
-  function openINaturalistHandoffModal(fieldPacket, draft) {
-    const text = JSON.stringify(fieldPacket, null, 2);
-
-    const modal = document.createElement("div");
-    modal.className = "gw-obs-backdrop";
-    modal.innerHTML = `
-    <div class="gw-obs-editor" style="max-width:720px;">
-      <div class="gw-obs-title">Prepare for iNaturalist</div>
-      <div class="gw-obs-sub">
-        Phase 1 manual handoff. Nothing has been uploaded yet.
-      </div>
-
-      <div class="gw-obs-panel">
-        <div class="gw-obs-label">Copy these fields into iNaturalist</div>
-        <textarea id="gwINatHandoffText" rows="14" readonly>${esc(text)}</textarea>
-      </div>
-
-      <div class="gw-obs-panel">
-        <div class="gw-obs-label">Photos</div>
-        <div>${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} attached in GridWild.</div>
-        <div class="gw-obs-sub" style="margin-top:6px;">
-          For now, manually add the saved/captured photos to iNaturalist.
-        </div>
-      </div>
-
-      <div class="gw-obs-actions">
-        <button class="gw-obs-btn" id="gwINatCopyBtn">Copy Fields</button>
-        <button class="gw-obs-btn" id="gwINatOpenBtn">Open iNaturalist</button>
-        <button class="gw-obs-btn primary" id="gwINatDoneBtn">Done</button>
-      </div>
-    </div>
-  `;
-
-    document.body.appendChild(modal);
-
-    modal.querySelector("#gwINatCopyBtn").onclick = async () => {
-      await navigator.clipboard.writeText(text);
-      alert("Copied iNaturalist handoff fields.");
-    };
-
-    modal.querySelector("#gwINatOpenBtn").onclick = () => {
-      window.open(
-        "https://www.inaturalist.org/observations/upload",
-        "_blank",
-        "noopener,noreferrer"
-      );
-    };
-
-    modal.querySelector("#gwINatDoneBtn").onclick = () => {
-      modal.remove();
-      render();
-      window.initGridWildMobilePanels?.();
-    };
-
-    modal.addEventListener("click", (evt) => {
-      if (evt.target === modal) modal.remove();
-    });
-  }
-
-  function bind(card) {
-    ["gwObsCropZoom", "gwObsPanX", "gwObsPanY", "gwObsRotate", "gwObsExposure"].forEach((id) => {
-      const el = card.querySelector(`#${id}`);
-      if (!el) return;
-      el.addEventListener("input", updateEditPreview);
-    });
-
-    updateEditPreview();
-
-    card.querySelectorAll(".gw-obs-thumb").forEach((btn) => {
-      btn.onclick = () => {
-        selectedPhotoId = btn.dataset.photoId;
-        render();
-      };
-    });
-
-    card.querySelector("#gwObsAddPhotoBtn").onclick = () => {
-      saveFields();
-      window.GridWildDraftObservations?.addPhotoToExistingDraft?.(currentDraftId);
-    };
-
-    card.querySelector("#gwObsSetPrimaryBtn").onclick = () => {
-      if (!selectedPhotoId) return;
-      window.GridWildDraftObservations?.setPrimaryPhoto?.(currentDraftId, selectedPhotoId);
-      render();
-    };
-
-    card.querySelector("#gwObsDeletePhotoBtn").onclick = () => {
-      if (!selectedPhotoId) return;
-      if (!confirm("Delete this photo from the draft observation?")) return;
-      window.GridWildDraftObservations?.removePhoto?.(currentDraftId, selectedPhotoId);
-      selectedPhotoId = null;
-      render();
-    };
-
-    card.querySelector("#gwObsSaveCopyBtn").onclick = async () => {
-      await saveEditCopy();
-      render();
-    };
-
-    card.querySelector("#gwObsCloseBtn").onclick = () => {
-      saveFields();
-      document.querySelector(".gw-obs-backdrop")?.remove();
-      window.initGridWildMobilePanels?.();
-    };
-
-    card.querySelector("#gwObsSendBtn").onclick = async (event) => {
-      saveFields();
-      const button = event.currentTarget;
-      const draftId = currentDraftId;
-      button.disabled = true;
-      try {
-        const connection = await window.GridWildINatAuth.refresh();
-        if (!connection) {
-          await window.GridWildINatAuth.connect();
-          return;
-        }
-        if (
-          !confirm(
-            `Submit this observation and its photos to iNaturalist as @${connection.user.login}?`
-          )
-        )
-          return;
-        button.textContent = "Uploading…";
-        await window.GridWildDraftObservations.uploadToINaturalist(draftId);
-        alert("Uploaded to iNaturalist.");
-        render();
-        window.initGridWildMobilePanels?.();
-      } catch (err) {
-        alert(err.message);
-      } finally {
-        button.disabled = false;
-        if (document.contains(button)) render();
+    root.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        requestCancel();
       }
-    };
-  }
-
-  function saveFields() {
-    const kingdom = document.getElementById("gwObsKingdom")?.value || "Unknown";
-    const captiveCultivated = document.getElementById("gwObsCaptive")?.value || "unsure";
-    const notes = document.getElementById("gwObsNotes")?.value || "";
-    const observedAtLocal = document.getElementById("gwObsObservedAt")?.value || "";
-
-    const draft = getDraft();
-    if (!draft) return;
-
-    draft.observedAt = datetimeLocalValueToISO(observedAtLocal);
-
-    draft.suggestedId = {
-      ...(draft.suggestedId || {}),
-      kingdom,
-      iconicTaxon: kingdom,
-      source: "placeholder"
-    };
-    draft.captiveCultivated = captiveCultivated;
-    draft.notes = notes;
-
-    window.GridWildDraftObservations?.upsertDraft?.(draft);
-  }
-
-  async function saveEditCopy() {
-    const draft = getDraft();
-    const photo = getSelectedPhoto(draft);
-    if (!photo) return;
-
-    const zoom = Number(document.getElementById("gwObsCropZoom")?.value || 1);
-    const panX = Number(document.getElementById("gwObsPanX")?.value || 0);
-    const panY = Number(document.getElementById("gwObsPanY")?.value || 0);
-    const rotate = Number(document.getElementById("gwObsRotate")?.value || 0);
-    const exposure = Number(document.getElementById("gwObsExposure")?.value || 0);
-
-    const img = await loadImage(photo.dataUrl);
-
-    const canvas = document.createElement("canvas");
-    const size = Math.min(img.width, img.height);
-    canvas.width = size;
-    canvas.height = size;
-
-    const ctx = canvas.getContext("2d");
-    ctx.save();
-
-    ctx.filter = `brightness(${100 + exposure}%)`;
-    ctx.translate(size / 2, size / 2);
-    ctx.rotate((rotate * Math.PI) / 180);
-    ctx.scale(zoom, zoom);
-    ctx.drawImage(img, -img.width / 2 + panX, -img.height / 2 + panY);
-    ctx.restore();
-
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
-
-    window.GridWildDraftObservations?.addDerivedPhoto?.(currentDraftId, photo.id, dataUrl, {
-      cropMode: "center_square",
-      zoom,
-      panX,
-      panY,
-      rotationDeg: rotate,
-      exposureDelta: exposure,
-      outputWidth: canvas.width,
-      outputHeight: canvas.height
     });
+    render();
+    root.querySelector(".gw-obs-viewport, #gwObsCancelBtn")?.focus({ preventScroll: true });
+  }
+
+  function render() {
+    const s = session;
+    if (!s) return;
+    s.resizeObserver?.disconnect();
+    const draft = s.working,
+      photo = getSelectedPhoto(s);
+    const card = s.root.querySelector("#gwObsEditorCard");
+    card.dataset.tab = s.tab;
+    card.innerHTML = `
+      <header><h2 class="gw-obs-title" id="gwObsEditorTitle">Observation Editor</h2><div class="gw-obs-sub">${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} · ${esc(draft.location?.cellKey || "no cell")}${draft.handoff?.inatObservationId ? ` · <a href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}</div></header>
+      <div class="gw-obs-tabs" role="tablist" aria-label="Observation editor sections"><button class="gw-obs-btn" type="button" role="tab" id="gwObsPhotoTab" aria-controls="gwObsPhotoPane" aria-selected="${s.tab === "photo"}" data-obs-tab="photo">Photo</button><button class="gw-obs-btn" type="button" role="tab" id="gwObsDetailsTab" aria-controls="gwObsDetailsPane" aria-selected="${s.tab === "details"}" data-obs-tab="details">Details & notes</button></div>
+      <div class="gw-obs-body">
+        <section class="gw-obs-photo-pane" id="gwObsPhotoPane" aria-label="Photo editor">
+          <div class="gw-obs-mainimg">${photo ? `<div class="gw-obs-viewport" tabindex="0" aria-label="Photo: drag to pan, pinch to zoom, twist to rotate. Keyboard: arrows to pan, plus or minus to zoom, brackets to rotate, zero to reset."><img id="gwObsMainImage" src="${esc(photo.dataUrl)}" alt="Selected observation photo" draggable="false"></div>` : "<span>No photo yet. Add a photo below.</span>"}</div>
+          <div class="gw-obs-gesture-hint">Drag to pan · Pinch to zoom · Twist to rotate<br>Mouse: drag / scroll · Keyboard: arrows, + −, [ ]</div>
+          <div class="gw-obs-thumbs">${draft.photos.length > 1 ? draft.photos.map((p, i) => `<button class="gw-obs-thumb ${p.id === photo?.id ? "active" : ""}" type="button" data-photo-id="${esc(p.id)}" aria-label="Photo ${i + 1}${p.kind === "derived" ? ", edited copy" : ""}${p.id === draft.primaryPhotoId ? ", primary" : ""}" aria-pressed="${p.id === photo?.id}"><img src="${esc(p.dataUrl)}" alt=""><span class="gw-obs-copytag">${p.id === draft.primaryPhotoId ? "Primary" : p.kind === "derived" ? "Copy" : ""}</span></button>`).join("") : ""}</div>
+          <div class="gw-obs-tools" aria-label="Photo adjustments"><button class="gw-obs-btn" type="button" data-photo-tool="left" aria-label="Rotate photo left 15 degrees">↶</button><button class="gw-obs-btn" type="button" data-photo-tool="right" aria-label="Rotate photo right 15 degrees">↷</button><button class="gw-obs-btn" type="button" data-photo-tool="darker">Darker</button><button class="gw-obs-btn" type="button" data-photo-tool="lighter">Lighter</button><button class="gw-obs-btn" type="button" data-photo-tool="reset">Reset</button></div>
+          <div class="gw-obs-photo-actions"><button class="gw-obs-btn" id="gwObsAddPhotoBtn" type="button">Add photo</button><button class="gw-obs-btn" id="gwObsSetPrimaryBtn" type="button" ${!photo || photo.id === draft.primaryPhotoId ? "disabled" : ""}>Set primary</button><button class="gw-obs-btn danger" id="gwObsDeletePhotoBtn" type="button" ${!photo ? "disabled" : ""}>Delete photo</button><input id="gwObsPhotoInput" type="file" accept="image/*" capture="environment" multiple hidden></div>
+        </section>
+        <section class="gw-obs-details" id="gwObsDetailsPane" aria-label="Observation details">
+          ${window.GridWildParty?.renderDraftPartyChipHtml?.(draft) || ""}
+          <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsObservedAt">Observation date / time</label><input id="gwObsObservedAt" type="datetime-local" value="${esc(localTime(draft.observedAt || draft.createdAt))}"></div>
+          <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsKingdom">Suggested identification</label><select id="gwObsKingdom">${["Unknown", "Plantae", "Animalia", "Fungi", "Insecta", "Aves", "Mammalia"].map((k) => `<option value="${k}" ${(draft.suggestedId?.kingdom || "Unknown") === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+          <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsCaptive">Wild status</label><select id="gwObsCaptive">${[
+            ["unsure", "Unsure"],
+            ["wild", "Wild / naturalized"],
+            ["captive_cultivated", "Captive / cultivated"]
+          ]
+            .map(
+              ([value, label]) =>
+                `<option value="${value}" ${(draft.captiveCultivated || "unsure") === value ? "selected" : ""}>${label}</option>`
+            )
+            .join("")}</select></div>
+          <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsNotes">Notes</label><textarea id="gwObsNotes" rows="4" placeholder="Field notes, microhabitat, behavior...">${esc(draft.notes || "")}</textarea></div>
+          <div class="gw-obs-panel"><div class="gw-obs-label">Location</div>GPS ${draft.location?.accuracyMeters == null ? "accuracy unavailable" : `±${Math.round(Number(draft.location.accuracyMeters))} m`}<br>Cell: ${esc(draft.location?.cellKey || "unknown")}</div>
+        </section>
+      </div>
+      <div class="gw-obs-status" role="status" aria-live="polite">${esc(s.message)}</div>
+      <footer class="gw-obs-footer"><button class="gw-obs-btn" id="gwObsCancelBtn" type="button">Cancel</button><button class="gw-obs-btn primary" id="gwObsSaveBtn" type="button">Save draft</button><button class="gw-obs-btn gw-obs-submit" id="gwObsSendBtn" type="button" ${draft.status === "uploaded" || !draft.photos.length ? "disabled" : ""}>${draft.status === "uploaded" ? "Uploaded to iNaturalist" : draft.handoff?.inatObservationId ? "Resume iNaturalist upload" : "Submit to iNaturalist"}</button></footer>`;
+    bind(card, s);
+  }
+
+  function updatePreview() {
+    const photo = getSelectedPhoto();
+    const img = session?.root.querySelector("#gwObsMainImage");
+    if (!photo || !img) return;
+    const t = transformFor(photo.id),
+      frame = img.parentElement;
+    img.style.transform = `translate(${t.panX * frame.clientWidth}px,${t.panY * frame.clientHeight}px) rotate(${t.rotation}deg) scale(${t.zoom})`;
+    img.style.filter = `brightness(${100 + t.exposure}%)`;
+  }
+
+  function editPhoto(change) {
+    const s = session,
+      photo = getSelectedPhoto();
+    if (!s || !photo || s.busy || s.confirming) return;
+    const t = { ...transformFor(photo.id) };
+    change(t);
+    t.zoom = clamp(t.zoom, 1, 6);
+    t.panX = clamp(t.panX, -1.5, 1.5);
+    t.panY = clamp(t.panY, -1.5, 1.5);
+    t.rotation = angle(t.rotation);
+    t.exposure = clamp(t.exposure, -60, 60);
+    if (isEdited(t)) s.transforms.set(photo.id, t);
+    else s.transforms.delete(photo.id);
+    updatePreview();
+  }
+
+  // Keep the photo under the two-finger midpoint fixed as zoom and angle change.
+  function gestureTransform(base, start, current, rect) {
+    const t = { ...base };
+    if (start.length < 2 || current.length < 2) {
+      t.panX += (current[0].x - start[0].x) / rect.width;
+      t.panY += (current[0].y - start[0].y) / rect.height;
+      return t;
+    }
+    const mid = (points) => ({
+      x: (points[0].x + points[1].x) / 2,
+      y: (points[0].y + points[1].y) / 2
+    });
+    const distance = (points) => Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+    const bearing = (points) =>
+      (Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x) * 180) / Math.PI;
+    const delta = angle(bearing(current) - bearing(start));
+    t.zoom = clamp((base.zoom * distance(current)) / Math.max(1, distance(start)), 1, 6);
+    t.rotation = angle(base.rotation + delta);
+    const a = mid(start),
+      b = mid(current),
+      ratio = t.zoom / base.zoom,
+      radians = (delta * Math.PI) / 180;
+    const x = a.x - (rect.left + rect.width / 2) - base.panX * rect.width;
+    const y = a.y - (rect.top + rect.height / 2) - base.panY * rect.height;
+    t.panX =
+      (b.x -
+        (rect.left + rect.width / 2) -
+        ratio * (x * Math.cos(radians) - y * Math.sin(radians))) /
+      rect.width;
+    t.panY =
+      (b.y -
+        (rect.top + rect.height / 2) -
+        ratio * (x * Math.sin(radians) + y * Math.cos(radians))) /
+      rect.height;
+    return t;
+  }
+
+  function bindGestures(card, s) {
+    const frame = card.querySelector(".gw-obs-viewport"),
+      img = card.querySelector("#gwObsMainImage");
+    if (!frame || !img) return;
+    const fit = () => {
+      const stage = card.querySelector(".gw-obs-mainimg");
+      if (!img.naturalWidth || !stage.clientHeight) return;
+      const scale = Math.min(
+        (stage.clientWidth - 2) / img.naturalWidth,
+        (stage.clientHeight - 2) / img.naturalHeight
+      );
+      frame.style.width = `${Math.max(1, img.naturalWidth * scale)}px`;
+      frame.style.height = `${Math.max(1, img.naturalHeight * scale)}px`;
+      updatePreview();
+    };
+    if (window.ResizeObserver) {
+      s.resizeObserver = new window.ResizeObserver(fit);
+      s.resizeObserver.observe(card.querySelector(".gw-obs-mainimg"));
+    }
+    img.addEventListener("load", fit);
+    if (img.complete) fit();
+    const pointers = new Map();
+    let baseline = null;
+    const rebase = () => {
+      baseline = pointers.size
+        ? {
+            points: [...pointers.values()].slice(0, 2).map((p) => ({ ...p })),
+            transform: { ...transformFor(getSelectedPhoto(s).id) },
+            rect: frame.getBoundingClientRect()
+          }
+        : null;
+    };
+    frame.addEventListener("pointerdown", (e) => {
+      if (s.busy || s.confirming || (e.pointerType === "mouse" && e.button !== 0)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      frame.focus({ preventScroll: true });
+      frame.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      rebase();
+    });
+    frame.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId) || !baseline || s !== session) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const next = gestureTransform(
+        baseline.transform,
+        baseline.points,
+        [...pointers.values()].slice(0, 2),
+        baseline.rect
+      );
+      editPhoto((t) => Object.assign(t, next));
+    });
+    const end = (e) => {
+      if (pointers.delete(e.pointerId)) rebase();
+    };
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach((type) =>
+      frame.addEventListener(type, end)
+    );
+    frame.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        editPhoto((t) => {
+          t.zoom *= Math.exp(-e.deltaY * 0.002);
+        });
+      },
+      { passive: false }
+    );
+    frame.addEventListener("keydown", (e) => {
+      if (
+        !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "[", "]", "0"].includes(
+          e.key
+        )
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      editPhoto((t) => {
+        if (e.key === "0") Object.assign(t, neutral());
+        else if (e.key === "ArrowLeft") t.panX -= 0.02;
+        else if (e.key === "ArrowRight") t.panX += 0.02;
+        else if (e.key === "ArrowUp") t.panY -= 0.02;
+        else if (e.key === "ArrowDown") t.panY += 0.02;
+        else if (e.key === "[") t.rotation -= 5;
+        else if (e.key === "]") t.rotation += 5;
+        else t.zoom *= e.key === "-" ? 1 / 1.1 : 1.1;
+      });
+    });
+  }
+
+  function setBusy(s, busy) {
+    s.busy = busy;
+    s.root.querySelectorAll("button,input,select,textarea").forEach((el) => {
+      el.disabled = busy;
+    });
+    if (!busy) render();
+  }
+
+  async function addFiles(fileList) {
+    const s = session;
+    if (!s || s.busy || s.confirming) return;
+    readFields(s);
+    setBusy(s, true);
+    const count = s.working.photos.length;
+    try {
+      await store().addFilesToWorkingDraft(s.working, fileList);
+      s.selectedPhotoId = s.working.photos[count]?.id || s.selectedPhotoId;
+      s.message = "Photo added. Save draft to keep it.";
+    } catch (error) {
+      notify(error.message || "Could not add this photo.");
+    } finally {
+      if (session === s) setBusy(s, false);
+    }
+  }
+
+  function bind(card, s) {
+    card.querySelectorAll("[data-obs-tab]").forEach(
+      (button) =>
+        (button.onclick = () => {
+          readFields(s);
+          s.tab = button.dataset.obsTab;
+          render();
+          s.root.querySelector(`[data-obs-tab="${s.tab}"]`).focus();
+        })
+    );
+    card.querySelectorAll(".gw-obs-thumb").forEach(
+      (button) =>
+        (button.onclick = () => {
+          readFields(s);
+          s.selectedPhotoId = button.dataset.photoId;
+          render();
+        })
+    );
+    card.querySelectorAll("[data-photo-tool]").forEach(
+      (button) =>
+        (button.onclick = () =>
+          editPhoto((t) => {
+            switch (button.dataset.photoTool) {
+              case "left":
+                t.rotation -= 15;
+                break;
+              case "right":
+                t.rotation += 15;
+                break;
+              case "darker":
+                t.exposure -= 10;
+                break;
+              case "lighter":
+                t.exposure += 10;
+                break;
+              case "reset":
+                Object.assign(t, neutral());
+            }
+          }))
+    );
+    card.querySelector("#gwObsAddPhotoBtn").onclick = () =>
+      card.querySelector("#gwObsPhotoInput").click();
+    card.querySelector("#gwObsPhotoInput").onchange = (e) => addFiles(e.target.files);
+    card.querySelector("#gwObsSetPrimaryBtn").onclick = () => {
+      readFields(s);
+      s.working.primaryPhotoId = getSelectedPhoto(s)?.id;
+      render();
+    };
+    card.querySelector("#gwObsDeletePhotoBtn").onclick = async () => {
+      const photo = getSelectedPhoto(s);
+      if (!photo || s.busy) return;
+      if (
+        !(await ask(
+          {
+            title: "Delete this photo?",
+            message: "Cancel can undo this change until you save the draft.",
+            confirmLabel: "Delete photo",
+            cancelLabel: "Keep photo",
+            danger: true
+          },
+          s
+        )) ||
+        session !== s
+      )
+        return;
+      readFields(s);
+      s.working.photos = s.working.photos.filter((p) => p.id !== photo.id);
+      s.transforms.delete(photo.id);
+      if (s.working.primaryPhotoId === photo.id)
+        s.working.primaryPhotoId = s.working.photos[0]?.id || null;
+      s.selectedPhotoId = s.working.primaryPhotoId;
+      render();
+    };
+    card.querySelector("#gwObsCancelBtn").onclick = requestCancel;
+    card.querySelector("#gwObsSaveBtn").onclick = save;
+    card.querySelector("#gwObsSendBtn").onclick = submit;
+    bindGestures(card, s);
   }
 
   function loadImage(src) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = reject;
+      img.onerror = () => reject(new Error("Could not load the photo for saving."));
       img.src = src;
     });
   }
 
+  async function bakeEdits(s) {
+    for (const [photoId, t] of [...s.transforms]) {
+      if (!isEdited(t)) continue;
+      const photo = s.working.photos.find((p) => p.id === photoId);
+      if (!photo) continue;
+      const img = await loadImage(photo.dataUrl),
+        scale = Math.min(1, 1000 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext("2d"),
+        w = canvas.width,
+        h = canvas.height;
+      ctx.fillStyle = "#14110f";
+      ctx.fillRect(0, 0, w, h);
+      ctx.save();
+      ctx.filter = `brightness(${100 + t.exposure}%)`;
+      ctx.translate(w / 2 + t.panX * w, h / 2 + t.panY * h);
+      ctx.rotate((t.rotation * Math.PI) / 180);
+      ctx.scale(t.zoom, t.zoom);
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.restore();
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      const id = `photo_copy_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+      s.working.photos.push({
+        ...photo,
+        id,
+        kind: "derived",
+        sourcePhotoId: photo.id,
+        name: `${photo.name || "photo"} edited copy`,
+        mimeType: "image/jpeg",
+        dataUrl,
+        storedSizeBytes: Math.round(((dataUrl.split(",")[1] || "").length * 3) / 4),
+        createdAt: new Date().toISOString(),
+        storedWidth: w,
+        storedHeight: h,
+        role: "detail_copy",
+        quality: { ...(photo.quality || {}), qualityLabel: "edited" },
+        transforms: {
+          ...t,
+          panXFraction: t.panX,
+          panYFraction: t.panY,
+          outputWidth: w,
+          outputHeight: h
+        }
+      });
+      if (s.working.primaryPhotoId === photo.id) s.working.primaryPhotoId = id;
+      if (s.selectedPhotoId === photo.id) s.selectedPhotoId = id;
+      s.transforms.delete(photoId);
+    }
+  }
+
+  async function persist(s) {
+    readFields(s);
+    await bakeEdits(s);
+    if (session !== s) throw new Error("The editor was closed before saving.");
+    const latest = store().getDraft(s.working.id);
+    if (!latest || draftContent(latest) !== draftContent(s.baseline))
+      throw new Error("This draft changed elsewhere. Cancel and reopen it before saving.");
+    const next = { ...latest, ...s.working, editorSavedAt: new Date().toISOString() };
+    store().upsertDraft(next);
+    s.working = clone(next);
+    s.baseline = clone(next);
+    window.initGridWildMobilePanels?.();
+  }
+
+  async function save() {
+    const s = session;
+    if (!s || s.busy || s.confirming) return false;
+    setBusy(s, true);
+    try {
+      await persist(s);
+      close(s);
+      notify("Observation draft saved.");
+      return true;
+    } catch (error) {
+      notify(error.message || "Could not save the draft.");
+      return false;
+    } finally {
+      if (session === s) setBusy(s, false);
+    }
+  }
+
+  async function submit() {
+    const s = session;
+    if (!s || s.busy || s.confirming || s.working.status === "uploaded") return;
+    let savedForUpload = false;
+    readFields(s);
+    setBusy(s, true);
+    try {
+      const connection = await window.GridWildINatAuth.refresh();
+      if (session !== s) return;
+      if (!connection) {
+        await persist(s);
+        savedForUpload = true;
+        notify("Draft saved. Connecting to iNaturalist…");
+        await window.GridWildINatAuth.connect();
+        return;
+      }
+      const confirmed = await ask(
+        {
+          title: "Submit to iNaturalist?",
+          message: `Submit this observation and its photos as @${connection.user.login}? Your draft will be saved first.`,
+          confirmLabel: "Submit observation",
+          cancelLabel: "Keep editing"
+        },
+        s
+      );
+      if (!confirmed || session !== s) return;
+      await persist(s);
+      savedForUpload = true;
+      notify("Submitting observation and photos to iNaturalist…");
+      await store().uploadToINaturalist(s.working.id);
+      if (session !== s) return;
+      s.working = clone(store().getDraft(s.working.id));
+      s.baseline = clone(s.working);
+      notify("Observation submitted to iNaturalist.");
+    } catch (error) {
+      if (session !== s) return;
+      const latest = store().getDraft(s.working.id);
+      if (
+        savedForUpload &&
+        (latest?.handoff?.inatObservationId || latest?.handoff?.observationUUID)
+      ) {
+        s.working = clone(latest);
+        s.baseline = clone(latest);
+      }
+      notify(
+        error.message || "Could not submit the observation. Your saved draft is ready to retry."
+      );
+    } finally {
+      if (session === s) setBusy(s, false);
+    }
+  }
+
+  window.addEventListener("gwAccountChanged", () => {
+    if (session) {
+      close(session);
+      notify("Account changed. Reopen the observation to continue editing.");
+    }
+  });
   window.GridWildObservationEditor = {
     open,
-    openActiveDraft
+    openActiveDraft: () => {
+      const id = store()?.getActiveDraftId?.();
+      if (id) return open(id);
+    },
+    save,
+    requestCancel,
+    addFiles,
+    notify
   };
 })();

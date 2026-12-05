@@ -7,6 +7,16 @@
   const QUEST_STORAGE_KEY = "gw_quests_v1";
   const LINK_STORAGE_KEY = "gw_quest_evidence_links_v1";
   const MAX_GPS_ACCURACY_M = 20;
+  const pendingClaims = new Set();
+  const claimErrors = new Map();
+  let questRefreshSequence = 0;
+  const currentOwner = () =>
+    [
+      window.GridWildAPI?.getPlayerId?.(),
+      window.GridWildAPI?.getSessionToken?.(),
+      window.GridWildINatAuth?.getUser?.()?.id
+    ].join(":");
+  const notify = (message) => window.showGridWildToast?.(message);
 
   function esc(s) {
     return String(s ?? "")
@@ -74,13 +84,21 @@
     return CLAIMED_STATUSES.has(String(status || "").toLowerCase());
   }
 
+  function isOwnEvidence(row) {
+    return !row.player_id || String(row.player_id) === String(window.GridWildAPI?.getPlayerId?.());
+  }
+
   function getAllEvidenceObservations() {
     // Reward evidence must exist on iNaturalist before the server can verify it.
-    return window.GridWildRecentINat?.getRecentObservations?.() || [];
+    return (
+      window.GridWildQuestObservations?.getObservations?.() ||
+      window.GridWildRecentINat?.getRecentObservations?.() ||
+      []
+    );
   }
 
   function syncQuestStateFromData(data) {
-    if (!data) return;
+    if (!Array.isArray(data?.quests)) return;
 
     window.__gwState = window.__gwState || {};
     window.__gwState.quests = data.quests || [];
@@ -92,9 +110,12 @@
   }
 
   function refreshQuestStateFromApi() {
+    const owner = currentOwner();
+    const sequence = ++questRefreshSequence;
     return window.GridWildAPI?.getQuests?.()
       .then((data) => {
-        syncQuestStateFromData(data);
+        if (owner === currentOwner() && sequence === questRefreshSequence)
+          syncQuestStateFromData(data);
         return data;
       })
       .catch((err) => {
@@ -125,7 +146,8 @@
           quest_id: dbQuestId,
           obs_id: id,
           source: obs.source || "observation",
-          status: "claimed",
+          status: "pending_verification",
+          player_id: window.GridWildAPI?.getPlayerId?.(),
           claimed_at: new Date().toISOString(),
           payload: {
             lat: Number.isFinite(Number(obs?.lat)) ? Number(obs.lat) : null,
@@ -148,7 +170,7 @@
         !(
           String(e.quest_id) === String(dbQuestId) &&
           String(e.obs_id) === id &&
-          e.status === "claimed"
+          e.status === "pending_verification"
         )
     );
     window.dispatchEvent(new CustomEvent("gwQuestEvidenceChanged"));
@@ -162,6 +184,7 @@
 
   function isEvidenceMatch(obs, quest) {
     const ev = quest?.recipe?.evidence || "";
+    if (["photo", "photo_gps20"].includes(ev) && obs?.hasPhoto === false) return false;
     if (ev !== "photo_gps20") return true;
 
     if (obs?.source === "draft" && !(obs?._draft?.photos || []).length) {
@@ -175,13 +198,15 @@
   function isTimeMatch(obs, quest) {
     const timeframe = quest?.recipe?.timeframe || "today";
     const d = obs?.observed_on ? new Date(obs.observed_on) : null;
-    if (!d || Number.isNaN(d.getTime())) return true;
+    if (!d || Number.isNaN(d.getTime())) return false;
 
     const now = new Date();
     const ageMs = now.getTime() - d.getTime();
     const dayMs = 24 * 60 * 60 * 1000;
 
-    if (timeframe === "now" || timeframe === "today") return ageMs <= 1.5 * dayMs;
+    if (ageMs < -6 * 60 * 60 * 1000) return false;
+    if (timeframe === "now") return ageMs <= 6 * 60 * 60 * 1000;
+    if (timeframe === "today") return ageMs <= 1.5 * dayMs;
     if (timeframe === "week") return ageMs <= 8 * dayMs;
     if (timeframe === "weekend") return ageMs <= 4 * dayMs;
 
@@ -192,11 +217,45 @@
     const target = quest?.recipe?.target || null;
     const mode = quest?.recipe?.targetLocation || target?.mode || "anywhere";
 
-    if (!target || mode === "anywhere") return true;
-    if (!Number.isFinite(Number(obs?.lat)) || !Number.isFinite(Number(obs?.lng))) return false;
-    if (typeof window.getCellKeyForLatLng !== "function") return true;
-
-    const key = window.getCellKeyForLatLng(obs.lat, obs.lng);
+    if (mode === "anywhere") return true;
+    if (
+      !target ||
+      obs?.lat == null ||
+      obs?.lng == null ||
+      !Number.isFinite(Number(obs.lat)) ||
+      !Number.isFinite(Number(obs.lng))
+    )
+      return false;
+    if (mode === "patch_polygon") {
+      return (target.rings || []).some((ring) => {
+        let inside = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const a = ring[i],
+            b = ring[j];
+          if (
+            a.lat > obs.lat !== b.lat > obs.lat &&
+            obs.lng < ((b.lng - a.lng) * (obs.lat - a.lat)) / (b.lat - a.lat) + a.lng
+          )
+            inside = !inside;
+        }
+        return inside;
+      });
+    }
+    if (
+      mode !== "target_set" &&
+      target.lat != null &&
+      target.lng != null &&
+      Number.isFinite(Number(target.radiusMeters))
+    ) {
+      const rad = (value) => (value * Math.PI) / 180;
+      const a =
+        Math.sin(rad(obs.lat - target.lat) / 2) ** 2 +
+        Math.cos(rad(obs.lat)) *
+          Math.cos(rad(target.lat)) *
+          Math.sin(rad(obs.lng - target.lng) / 2) ** 2;
+      return 2 * 6371000 * Math.asin(Math.sqrt(Math.min(1, a))) <= Number(target.radiusMeters);
+    }
+    const key = cellKeyFromLatLng(obs.lat, obs.lng);
     const [ix, iy] = key.split(",").map(Number);
 
     if (!Number.isFinite(ix) || !Number.isFinite(iy)) return false;
@@ -204,7 +263,13 @@
       const cells = Array.isArray(target.cells) ? target.cells : [];
       return cells.some((cell) => `${Number(cell?.ix)},${Number(cell?.iy)}` === key);
     }
-    if (!Number.isFinite(Number(target.ix)) || !Number.isFinite(Number(target.iy))) return true;
+    if (
+      target.ix == null ||
+      target.iy == null ||
+      !Number.isFinite(Number(target.ix)) ||
+      !Number.isFinite(Number(target.iy))
+    )
+      return false;
 
     const radius = Number(target.radiusCells ?? 0);
     return Math.abs(ix - Number(target.ix)) <= radius && Math.abs(iy - Number(target.iy)) <= radius;
@@ -238,6 +303,7 @@
   }
 
   function cellKeyFromLatLng(lat, lng) {
+    if (lat == null || lng == null || lat === "" || lng === "") return "";
     const latNum = Number(lat);
     const lngNum = Number(lng);
     if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return "";
@@ -276,6 +342,7 @@
 
   function qualifies(obs, quest) {
     return (
+      !obs?.evidencePending &&
       isTaxonMatch(obs, quest) &&
       isEvidenceMatch(obs, quest) &&
       isTimeMatch(obs, quest) &&
@@ -285,7 +352,9 @@
 
   function criterionDetails(obs, quest) {
     const accuracy = Number(obs?.accuracy);
-    const hasPhoto = obs?.source !== "draft" || (obs?._draft?.photos || []).length > 0;
+    const hasPhoto =
+      obs?.hasPhoto !== false &&
+      (obs?.source !== "draft" || (obs?._draft?.photos || []).length > 0);
     const needsPreciseGps = (quest?.recipe?.evidence || "") === "photo_gps20";
 
     return {
@@ -297,8 +366,12 @@
       gps: {
         ok: isEvidenceMatch(obs, quest),
         label: needsPreciseGps
-          ? `${hasPhoto ? "Photo" : "No photo"} · ±${Number.isFinite(accuracy) ? Math.round(accuracy) : "?"}m`
-          : "Not required"
+          ? `${hasPhoto ? "Photo" : "No photo"} · ±${Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : "?"}m`
+          : quest?.recipe?.evidence === "photo"
+            ? hasPhoto
+              ? "Photo"
+              : "No photo"
+            : "Not required"
       },
       time: {
         ok: isTimeMatch(obs, quest),
@@ -324,7 +397,7 @@
     return getAllEvidenceObservations()
       .map((obs) => {
         const checks = criterionDetails(obs, quest);
-        const ok = Object.values(checks).every((check) => check.ok);
+        const ok = !obs.evidencePending && Object.values(checks).every((check) => check.ok);
         const channel = getChannelForQuest(quest);
         const lockedTo = claimedQuestForObservationChannel(obs, channel);
         const already = isObservationClaimedForQuest(obs, quest);
@@ -339,6 +412,8 @@
           checks,
           ok,
           already,
+          pending: pendingClaims.has(`${currentOwner()}:${quest.dbId || quest.id}:${obsId(obs)}`),
+          error: claimErrors.get(`${currentOwner()}:${quest.dbId || quest.id}:${obsId(obs)}`) || "",
           blocked: (!!lockedTo && lockedTo !== quest.id) || targetCellClaimed,
           blockedLabel: targetCellClaimed ? "Cell credited" : "Used"
         };
@@ -363,7 +438,7 @@
     const quests = window.GridWildQuests?.getVisibleQuests?.() || [];
 
     for (const e of evidence) {
-      if (String(e.obs_id) !== id || !isClaimedStatus(e.status)) continue;
+      if (!isOwnEvidence(e) || String(e.obs_id) !== id || !isClaimedStatus(e.status)) continue;
 
       const q = quests.find((x) => String(x.dbId || x.id) === String(e.quest_id));
 
@@ -388,6 +463,7 @@
         (e) =>
           String(e.quest_id) === String(dbQuestId) &&
           String(e.obs_id) === String(id) &&
+          isOwnEvidence(e) &&
           isClaimedStatus(e.status)
       )
     ) {
@@ -422,29 +498,67 @@
     }
 
     const id = obsId(obs);
+    const owner = currentOwner();
+    const requestKey = `${owner}:${quest.dbId || quest.id}:${id}`;
+    if (pendingClaims.has(requestKey))
+      return { ok: false, pending: true, reason: "This observation is being verified." };
+    if (!window.GridWildAPI?.claimQuestEvidence)
+      return { ok: false, reason: "Sign in to verify quest evidence." };
+    pendingClaims.add(requestKey);
+    claimErrors.delete(requestKey);
     addOptimisticEvidence(quest, obs);
 
-    window.GridWildAPI?.claimQuestEvidence?.(
-      quest.dbId || quest.id,
-      id,
-      obs.source || "observation"
-    )
+    Promise.resolve()
       .then(() => {
+        if (owner !== currentOwner()) throw new Error("Account changed before verification.");
+        return window.GridWildAPI.claimQuestEvidence(
+          quest.dbId || quest.id,
+          id,
+          obs.source || "observation"
+        );
+      })
+      .then((result) => {
+        if (owner !== currentOwner()) return;
+        const evidence = result?.evidence;
+        if (
+          !evidence ||
+          String(evidence.player_id) !== String(window.GridWildAPI.getPlayerId()) ||
+          String(evidence.obs_id) !== id ||
+          String(evidence.quest_id) !== String(quest.dbId || quest.id) ||
+          !["verified", "counted"].includes(evidence.status)
+        )
+          throw new Error("The server did not verify this observation.");
+        window.__gwState = window.__gwState || {};
+        window.__gwState.questEvidence = [
+          ...(window.__gwState.questEvidence || []).filter(
+            (e) => !(String(e.quest_id) === String(evidence.quest_id) && String(e.obs_id) === id)
+          ),
+          evidence
+        ];
+        window.dispatchEvent(new CustomEvent("gwQuestEvidenceChanged"));
         return refreshQuestStateFromApi();
       })
       .then(() => {
-        if (options.autoComplete !== false) completeQuestIfReady(quest);
+        if (owner === currentOwner() && options.autoComplete !== false) completeQuestIfReady(quest);
       })
       .catch((err) => {
+        if (owner !== currentOwner()) return;
         removeOptimisticEvidence(quest, obs);
+        claimErrors.set(requestKey, err.message || "Verification failed. Please try again.");
         console.warn("Could not sync quest evidence claim:", err);
         if (options.notifyError !== false) {
-          alert(`Could not verify quest evidence: ${err?.message || "Unknown error"}`);
+          notify(`Could not verify quest evidence: ${err?.message || "Unknown error"}`);
         }
+      })
+      .finally(() => {
+        pendingClaims.delete(requestKey);
+        if (owner === currentOwner())
+          window.dispatchEvent(new CustomEvent("gwQuestEvidenceChanged"));
       });
 
     return {
       ok: true,
+      pending: true,
       link: {
         questId: quest.id,
         obsId: id,
@@ -523,8 +637,23 @@
     const byId = new Map(obs.map((o) => [obsId(o), o]));
 
     return evidence
-      .filter((e) => String(e.quest_id) === String(dbQuestId) && isClaimedStatus(e.status))
-      .map((e) => byId.get(String(e.obs_id)))
+      .filter(
+        (e) =>
+          String(e.quest_id) === String(dbQuestId) && isClaimedStatus(e.status) && isOwnEvidence(e)
+      )
+      .map(
+        (e) =>
+          byId.get(String(e.obs_id)) ||
+          (["verified", "counted"].includes(e.status)
+            ? {
+                id: String(e.obs_id),
+                source: e.source,
+                lat: e.payload?.lat ?? null,
+                lng: e.payload?.lng ?? null,
+                taxon: e.payload?.taxon_name || "Verified observation"
+              }
+            : null)
+      )
       .filter(Boolean);
   }
 
@@ -540,7 +669,10 @@
     const claimed = new Set();
 
     evidence
-      .filter((e) => String(e.quest_id) === String(dbQuestId) && isClaimedStatus(e.status))
+      .filter(
+        (e) =>
+          String(e.quest_id) === String(dbQuestId) && isClaimedStatus(e.status) && isOwnEvidence(e)
+      )
       .forEach((e) => {
         const key = evidenceTargetCellKey(e, byId);
         if (targetKeys.has(key)) claimed.add(key);
@@ -602,6 +734,8 @@
 
   function renderEvidenceSelectorBody(quest) {
     const rows = getEvidenceRowsForQuest(quest);
+    const sync = window.GridWildQuestObservations?.getState?.() || {};
+    const user = window.GridWildINatAuth?.getUser?.();
     const progress = getQuestProgress(quest);
     const completeReady = progress.claimed >= progress.target;
 
@@ -617,6 +751,11 @@
 
       <div class="gw-quest-progressbar">
         <div style="width:${Math.min(100, (100 * progress.claimed) / Math.max(1, progress.target))}%;"></div>
+      </div>
+
+      <div class="gw-evidence-sync">
+        <div role="status">${esc(sync.loading ? "Checking your observations on iNaturalist…" : sync.error || (user ? `@${user.login} · ${rows.length} observations loaded. Each row shows the quest's checks.` : "Connect iNaturalist to load your observations."))}</div>
+        <div class="gw-evidence-sync-actions"><button type="button" class="gw-mini-btn" data-evidence-refresh ${sync.loading ? "disabled" : ""}>Refresh observations</button>${sync.hasMore ? `<button type="button" class="gw-mini-btn" data-evidence-more ${sync.loading ? "disabled" : ""}>Load older</button>` : ""}${user?.id ? `<a href="https://www.inaturalist.org/observations?user_id=${encodeURIComponent(user.id)}&order_by=created_at&order=desc" target="_blank" rel="noopener">View your iNaturalist uploads</a>` : ""}</div>
       </div>
 
       <div class="gw-evidence-selector-listbox" role="listbox" aria-label="Possible quest evidence">
@@ -641,6 +780,7 @@
                 <tr class="${row.already ? "is-linked" : row.ok ? "is-qualified" : "is-unqualified"}">
                   <td>
                     <b>${esc(evidenceObsName(row.obs))}</b>
+                    <small><a href="https://www.inaturalist.org/observations/${encodeURIComponent(obsId(row.obs))}" target="_blank" rel="noopener">iNaturalist #${esc(obsId(row.obs))}</a></small>
                     <small>${row.obs.source === "draft" ? "Draft" : "Observation"} · ${esc(row.obs.iconic_taxon_name || "Unknown")} · ${esc(row.obs.observed_on || "unknown date")}</small>
                   </td>
                   ${criterionCell(row.checks.taxon)}
@@ -649,13 +789,17 @@
                   ${criterionCell(row.checks.location)}
                   <td>
                     ${
-                      row.already
-                        ? `<span class="gw-evidence-badge claimed">Linked</span>`
-                        : row.blocked
-                          ? `<span class="gw-evidence-badge blocked">${esc(row.blockedLabel || "Used")}</span>`
-                          : row.ok
-                            ? `<button class="gw-mini-btn gw-evidence-selector-claim" type="button" data-evidence-key="${esc(evidenceRowKey(row))}">Claim</button>`
-                            : `<span class="gw-evidence-badge blocked">Not enough</span>`
+                      row.obs.evidencePending
+                        ? `<span class="gw-evidence-badge blocked">Check iNaturalist details</span>`
+                        : row.pending
+                          ? `<span class="gw-evidence-badge blocked">Verifying…</span>`
+                          : row.already
+                            ? `<span class="gw-evidence-badge claimed">Linked</span>`
+                            : row.blocked
+                              ? `<span class="gw-evidence-badge blocked">${esc(row.blockedLabel || "Used")}</span>`
+                              : row.ok
+                                ? `${row.error ? `<small>${esc(row.error)}</small>` : ""}<button class="gw-mini-btn gw-evidence-selector-claim" type="button" data-evidence-key="${esc(evidenceRowKey(row))}">${row.error ? "Retry claim" : "Claim"}</button>`
+                                : `<span class="gw-evidence-badge blocked">Not enough</span>`
                     }
                   </td>
                 </tr>
@@ -665,7 +809,7 @@
                   : `
                 <tr>
                   <td colspan="6">
-                    <div class="gw-evidence-selector-empty">No draft or recent observations are available yet.</div>
+                    <div class="gw-evidence-selector-empty">${sync.loading ? "Loading your observations…" : "No iNaturalist observations are loaded yet. Try Refresh observations above."}</div>
                   </td>
                 </tr>
               `
@@ -703,6 +847,15 @@
         nextScroller.scrollLeft = scrollLeft;
       }
     };
+    root.__gwEvidenceRefresh = refresh;
+    root
+      .querySelector("[data-evidence-refresh]")
+      ?.addEventListener("click", () => window.GridWildQuestObservations?.refresh?.());
+    root
+      .querySelector("[data-evidence-more]")
+      ?.addEventListener("click", () =>
+        window.GridWildQuestObservations?.refresh?.({ nextPage: true })
+      );
 
     root.querySelector(".gw-evidence-selector-close")?.addEventListener("click", close);
     root.querySelector(".gw-evidence-selector-dismiss")?.addEventListener("click", close);
@@ -721,11 +874,11 @@
         const result = claimObservationForQuest(obs, quest, { autoComplete: false });
 
         if (!result.ok) {
-          alert(result.reason || "Could not claim this observation.");
+          notify(result.reason || "Could not claim this observation.");
           return;
         }
 
-        animateEvidenceClaim(btn);
+        if (!result.pending) animateEvidenceClaim(btn);
         refresh();
       });
     });
@@ -753,6 +906,13 @@
 
     document.body.appendChild(root);
     bindEvidenceSelector(root, quest);
+    window.GridWildQuestObservations?.refresh?.();
+  }
+
+  function refreshOpenSelectors() {
+    document
+      .querySelectorAll(".gw-evidence-selector-backdrop")
+      .forEach((root) => root.__gwEvidenceRefresh?.());
   }
 
   const completingQuestIds = new Set();
@@ -761,6 +921,7 @@
     if (!quest || !(quest.source === "db" || quest.dbId)) return false;
 
     const progress = getQuestProgress(quest);
+    const owner = currentOwner();
     if (progress.claimed < progress.target) return false;
 
     const questId = quest.dbId || quest.id;
@@ -770,7 +931,7 @@
 
     try {
       const result = await window.GridWildAPI?.completeQuest?.(questId);
-      if (!result) return false;
+      if (!result || owner !== currentOwner()) return false;
 
       window.__gwState = window.__gwState || {};
       window.__gwState.player = result.player || window.__gwState.player;
@@ -928,11 +1089,11 @@
 
         const result = claimObservationForQuest(obs, quest);
         if (!result.ok) {
-          alert(result.reason || "Could not claim this observation.");
+          notify(result.reason || "Could not claim this observation.");
           return;
         }
 
-        animateEvidenceClaim(btn);
+        if (!result.pending) animateEvidenceClaim(btn);
         refreshPanel();
       });
     });
@@ -942,7 +1103,7 @@
       const n = autoClaimForQuest(quest);
       animateEvidenceClaim(evt.currentTarget);
       refreshPanel();
-      if (!n) alert("No additional eligible observations could be claimed.");
+      if (!n) notify("No additional eligible observations could be claimed.");
     });
   }
 
@@ -1061,7 +1222,7 @@
         height:min(620px, 88vh);
         overflow:hidden;
         display:grid;
-        grid-template-rows:auto auto minmax(0, 1fr) auto;
+        grid-template-rows:auto auto auto minmax(0, 1fr) auto;
         gap:12px;
         border-radius:20px;
         padding:14px;
@@ -1081,6 +1242,14 @@
         justify-content:space-between;
         gap:10px;
       }
+
+      .gw-evidence-sync { font-size:12px; color:#efe6d3c2; }
+      .gw-evidence-sync-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:6px; }
+      .gw-evidence-sync a { color:#9ff0ce; }
+      .gw-evidence-selector-table a { color:#9ff0ce; }
+      .gw-evidence-selector-table td:last-child, .gw-evidence-selector-table th:last-child { position:sticky; right:0; z-index:1; background:#201c17; white-space:normal; }
+      .gw-evidence-selector-table td:last-child small { white-space:normal; overflow:visible; }
+      .gw-evidence-selector-table th:last-child { z-index:3; }
 
       .gw-evidence-selector-kicker {
         font-size:10px;
@@ -1147,7 +1316,7 @@
       .gw-evidence-selector-table th {
         position:sticky;
         top:0;
-        z-index:1;
+        z-index:2;
         background:rgba(31,26,22,0.98);
         color:rgba(240,209,138,0.9);
         font-size:10px;
@@ -1234,10 +1403,27 @@
 
   window.addEventListener("gwDraftObservationsChanged", () => {
     autoClaimDraftsForActiveQuest();
+    refreshOpenSelectors();
+  });
+
+  ["gwQuestObservationsUpdated", "gwRecentINatUpdated", "gwQuestEvidenceChanged"].forEach((event) =>
+    window.addEventListener(event, refreshOpenSelectors)
+  );
+  window.addEventListener("gwINatAuthChanged", () => {
+    refreshOpenSelectors();
+    if (document.querySelector(".gw-evidence-selector-backdrop"))
+      window.GridWildQuestObservations?.refresh?.();
   });
 
   window.addEventListener("gwQuestEmbarked", () => {
     autoClaimDraftsForActiveQuest();
+  });
+
+  window.addEventListener("gwAccountChanged", () => {
+    questRefreshSequence++;
+    pendingClaims.clear();
+    claimErrors.clear();
+    document.querySelectorAll(".gw-evidence-selector-backdrop").forEach((root) => root.remove());
   });
 
   window.GridWildQuestEvidence = {

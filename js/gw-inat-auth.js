@@ -188,17 +188,18 @@
         "",
         `${window.location.pathname}${params.size ? `?${params}` : ""}${window.location.hash}`
       );
-      if (result === "error") alert(message || "Could not connect iNaturalist. Please try again.");
+      if (result === "error")
+        window.showGridWildToast?.(message || "Could not connect iNaturalist. Please try again.");
     }
     try {
       if (result === "connect") await connect();
       else {
         const current = await refresh();
         if (result === "connected" && current)
-          alert(`Connected to iNaturalist as @${current.user.login}.`);
+          window.showGridWildToast?.(`Connected to iNaturalist as @${current.user.login}.`);
       }
     } catch (error) {
-      if (result) alert(error.message);
+      if (result) window.showGridWildToast?.(error.message);
     }
   });
 })();

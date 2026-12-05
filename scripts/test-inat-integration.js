@@ -391,6 +391,39 @@ async function uploader(apiFetch, drafts = [draft()]) {
   return { ...b, api: b.window.GridWildDraftObservations };
 }
 
+test("a reviewed broad ID is sent as a taxon ID, while Unknown stays unidentified", async () => {
+  const chosen = draft();
+  chosen.suggestedId = { kingdom: "Plantae", iconicTaxon: "Plantae" };
+  let payload;
+  const app = await uploader(
+    async (url, options) => {
+      if (url.endsWith("/observations")) {
+        payload = JSON.parse(options.body).observation;
+        return response({ id: 901 });
+      }
+      return response({ id: 1 });
+    },
+    [chosen]
+  );
+  await app.api.uploadToINaturalist(chosen.id);
+  assert.equal(payload.taxon_id, 47126);
+  assert.equal(payload.species_guess, "Plantae");
+  const unknown = draft("unknown");
+  unknown.suggestedId = { kingdom: "Unknown" };
+  const other = await uploader(
+    async (url, options) => {
+      if (url.endsWith("/observations")) {
+        payload = JSON.parse(options.body).observation;
+        return response({ id: 902 });
+      }
+      return response({ id: 2 });
+    },
+    [unknown]
+  );
+  await other.api.uploadToINaturalist(unknown.id);
+  assert.equal("taxon_id" in payload, false);
+});
+
 test("partial photo failure resumes the same observation, skips completed photos, and serializes duplicate clicks", async () => {
   let creates = 0;
   let photos = 0;

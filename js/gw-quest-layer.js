@@ -304,7 +304,8 @@
         top: calc(max(12px, env(safe-area-inset-top)) + 54px);
         width: min(520px, calc(100vw - 128px));
         transform: translateX(-50%);
-        z-index: 1410;
+        /* Above the mailbox (1418), below sheets and dialogs (1425+). */
+        z-index: 1420;
         pointer-events: auto;
 
         display: flex;

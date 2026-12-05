@@ -2139,7 +2139,9 @@ cameraInput.addEventListener("change", async () => {
     window.GridWildObservationEditor?.openActiveDraft?.();
   } catch (err) {
     console.warn("Draft photo capture failed:", err);
-    alert(`Could not add photo: ${err.message}`);
+    (window.GridWildObservationEditor?.notify || window.showGridWildToast)?.(
+      `Could not add photo: ${err.message}`
+    );
   }
 });
 

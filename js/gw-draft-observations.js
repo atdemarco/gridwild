@@ -147,6 +147,7 @@
     return {
       id: `draft_obs_${Date.now()}_${Math.random().toString(16).slice(2)}`,
       status: "draft",
+      editorSavedAt: null,
       createdAt: nowISO(),
       updatedAt: nowISO(),
       observedAt: nowISO(),
@@ -335,14 +336,18 @@
     } catch (err) {
       activeDraftId = null;
       console.warn("Could not start draft observation:", err);
-      alert(err?.message || "Could not start a draft observation.");
+      (window.GridWildObservationEditor?.notify || window.showGridWildToast)?.(
+        err?.message || "Could not start a draft observation."
+      );
       return;
     }
 
     const input = document.getElementById("cameraInput");
     if (!input) {
       activeDraftId = null;
-      alert("Camera input is missing.");
+      (window.GridWildObservationEditor?.notify || window.showGridWildToast)?.(
+        "Camera input is missing."
+      );
       return;
     }
 
@@ -352,6 +357,15 @@
   function addPhotoToExistingDraft(draftId) {
     activeDraftId = draftId;
     document.getElementById("cameraInput")?.click();
+  }
+
+  // The editor stages photos without changing its last saved draft.
+  async function addFilesToWorkingDraft(draft, fileList) {
+    for (const file of Array.from(fileList || [])) {
+      const photo = await makePhotoRecord(file, draft);
+      addPhotoRecordToDraft(draft, photo);
+    }
+    return draft;
   }
 
   async function addFilesToActiveDraft(files) {
@@ -580,6 +594,7 @@
     try {
       const playerId = window.GridWildAPI.getPlayerId();
       const drafts = loadDrafts()
+        .filter((draft) => draft.editorSavedAt !== null || draft.handoff?.inatObservationId)
         .filter(
           (draft) => !draft.handoff?.gridwildPlayerId || draft.handoff.gridwildPlayerId === playerId
         )
@@ -964,10 +979,24 @@
       draft.suggestedId?.kingdom ||
       "Unknown organism";
 
+    const groupTaxa = {
+      Animalia: 1,
+      Plantae: 47126,
+      Fungi: 47170,
+      Insecta: 47158,
+      Aves: 3,
+      Mammalia: 40151
+    };
+    const taxonId = Number(
+      draft.suggestedId?.taxonId ||
+        groupTaxa[draft.suggestedId?.iconicTaxon || draft.suggestedId?.kingdom]
+    );
+
     const observationPayload = {
       observation: {
         uuid: draft.handoff.observationUUID,
         species_guess: taxonGuess,
+        ...(Number.isSafeInteger(taxonId) && taxonId > 0 ? { taxon_id: taxonId } : {}),
         observed_on_string: draft.observedAt || draft.createdAt,
         latitude: lat,
         longitude: lng,
@@ -1029,6 +1058,17 @@
 
     upsertDraft(draft);
 
+    window.dispatchEvent(
+      new CustomEvent("gwINatObservationUploaded", {
+        detail: {
+          draftId,
+          observationId: String(obsId),
+          inatUserId: draft.handoff.inatUserId,
+          playerId: draft.handoff.gridwildPlayerId
+        }
+      })
+    );
+
     return {
       ok: true,
       observationId: obsId,
@@ -1051,6 +1091,7 @@
     uploadToINaturalist,
     uploadDraftsToINaturalist,
     addFilesToActiveDraft,
+    addFilesToWorkingDraft,
     prepareINaturalistHandoff,
     hydrateServerMirrors,
     mirrorDraftsNow,
