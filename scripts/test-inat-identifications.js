@@ -174,6 +174,7 @@ function harness(options = {}) {
     fetch: async (url) => {
       requests.push({ url });
       if (url.includes("/taxa/autocomplete")) return response({ results: [plants] });
+      if (options.unknownResponse) return options.unknownResponse(new URL(url));
       const page = Number(new URL(url).searchParams.get("page") || 1);
       return response({
         total_results: options.totalResults || 2,
@@ -653,6 +654,204 @@ test("the unknowns deck ignores malformed observations and can fetch later pages
   assert.equal(ui.getDeck().hasMore, true);
   await ui.fetchUnknownObservations({ nextPage: true });
   assert.equal(new URL(app.requests.at(-1).url).searchParams.get("page"), "2");
+});
+
+test("empty nearby searches widen gradually and retain the search center and taxon filters", async () => {
+  const app = harness({
+    ui: true,
+    unknownResponse: (url) =>
+      response({
+        total_results: Number(url.searchParams.get("radius")) >= 100 ? 1 : 0,
+        results: Number(url.searchParams.get("radius")) >= 100 ? [{ id: 102 }] : []
+      })
+  });
+  const scoped = {
+    ...quest,
+    recipe: { ...quest.recipe, iconicTaxon: "Plantae", target: { taxonId: "47126" } }
+  };
+  const ui = app.window.GridWildIdentify;
+  await ui.fetchUnknownObservations({ quest: scoped, fix: { lat: 45, lng: -70 } });
+  const urls = app.requests.map((row) => new URL(row.url));
+  assert.deepEqual(
+    urls.map((url) => Number(url.searchParams.get("radius"))),
+    [25, 50, 100]
+  );
+  assert(
+    urls.every(
+      (url) =>
+        url.searchParams.get("lat") === "45" &&
+        url.searchParams.get("lng") === "-70" &&
+        url.searchParams.get("page") === "1"
+    )
+  );
+  assert(
+    urls.every(
+      (url) =>
+        url.searchParams.get("taxon_id") === "47126" &&
+        url.searchParams.get("iconic_taxa") === "Plantae"
+    )
+  );
+  assert.equal(ui.getDeck().radiusKm, 100);
+  assert.equal(ui.getDeck().observations[0].id, "102");
+  assert.match(ui.getDeck().toast, /widened to 100 km/);
+});
+
+test("reviewed pages are exhausted before widening the radius", async () => {
+  const app = harness({
+    ui: true,
+    unknownResponse: (url) => {
+      const page = Number(url.searchParams.get("page"));
+      return response({ total_results: 90, results: [{ id: 99 + page }] });
+    }
+  });
+  app.evidence.skipObservation({ id: 100 });
+  app.evidence.skipObservation({ id: 101 });
+  await app.window.GridWildIdentify.fetchUnknownObservations();
+  const urls = app.requests.map((row) => new URL(row.url));
+  assert.deepEqual(
+    urls.map((url) => url.searchParams.get("page")),
+    ["1", "2", "3"]
+  );
+  assert(urls.every((url) => url.searchParams.get("radius") === "25"));
+  assert.equal(app.window.GridWildIdentify.getDeck().observations[0].id, "102");
+});
+
+test("submitting the last nearby card automatically refills from a wider area", async () => {
+  const app = harness({
+    ui: true,
+    unknownResponse: (url) =>
+      response({
+        total_results: 1,
+        results: [{ id: Number(url.searchParams.get("radius")) === 25 ? 100 : 101 }]
+      })
+  });
+  const ui = app.window.GridWildIdentify;
+  await ui.fetchUnknownObservations({ quest: app.quest, fix: { lat: 45, lng: -70 } });
+  ui.selectTaxon(plants);
+  await ui.submitIdentificationClaim(app.quest);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await app.service.processQueue();
+  assert.equal(ui.getDeck().observations[0].id, "101");
+  assert.equal(ui.getDeck().radiusKm, 50);
+  assert.equal(ui.getDeck().searchFix.lat, 45);
+  assert.equal(app.writes(), 1);
+});
+
+test("each load has a request budget and continues later pages from the original center", async () => {
+  const app = harness({
+    ui: true,
+    unknownResponse: (url) =>
+      response({
+        total_results: 300,
+        results: [{ id: Number(url.searchParams.get("page")) < 5 ? 100 : 101 }]
+      })
+  });
+  app.evidence.skipObservation({ id: 100 });
+  const ui = app.window.GridWildIdentify;
+  await ui.fetchUnknownObservations({ fix: { lat: 45, lng: -70 } });
+  assert.equal(app.requests.length, 4);
+  assert.equal(ui.getDeck().page, 4);
+  assert.equal(ui.getDeck().hasMore, true);
+  assert.match(ui.getDeck().toast, /More pages/);
+  await ui.fetchUnknownObservations({ nextPage: true });
+  const url = new URL(app.requests.at(-1).url);
+  assert.equal(url.searchParams.get("page"), "5");
+  assert.equal(url.searchParams.get("lat"), "45");
+  assert.equal(url.searchParams.get("lng"), "-70");
+  assert.equal(url.searchParams.get("radius"), "25");
+  assert.equal(ui.getDeck().observations[0].id, "101");
+});
+
+test("widening stops at 200 km and API failures do not trigger further searches", async () => {
+  const app = harness({
+    ui: true,
+    unknownResponse: () => response({ total_results: 0, results: [] })
+  });
+  await app.window.GridWildIdentify.fetchUnknownObservations();
+  assert.deepEqual(
+    app.requests.map((row) => new URL(row.url).searchParams.get("radius")),
+    ["25", "50", "100", "200"]
+  );
+  assert.equal(app.window.GridWildIdentify.getDeck().radiusKm, 200);
+  assert.match(app.window.GridWildIdentify.getDeck().toast, /within 200 km/);
+  const failed = harness({
+    ui: true,
+    unknownResponse: () => response({ error: "Unavailable" }, 503)
+  });
+  await failed.window.GridWildIdentify.fetchUnknownObservations();
+  assert.equal(failed.requests.length, 1);
+  assert.match(failed.window.GridWildIdentify.getDeck().error, /HTTP 503/);
+});
+
+test("empty Patch and assigned-observation quests never widen outside their permitted source", async () => {
+  const scopedQuests = [
+    {
+      ...quest,
+      recipe: {
+        ...quest.recipe,
+        targetLocation: "patch_polygon",
+        target: {
+          lat: 38.9,
+          lng: -77,
+          radiusMeters: 1000,
+          rings: [
+            [
+              { lat: 38, lng: -78 },
+              { lat: 39, lng: -78 },
+              { lat: 39, lng: -76 },
+              { lat: 38, lng: -76 }
+            ]
+          ]
+        }
+      }
+    },
+    { ...quest, recipe: { ...quest.recipe, target: { observationIds: ["100"] } } },
+    {
+      ...quest,
+      recipe: {
+        ...quest.recipe,
+        targetLocation: "here",
+        target: { lat: 38.9, lng: -77, radiusMeters: 100 }
+      }
+    }
+  ];
+  for (const scoped of scopedQuests) {
+    const app = harness({
+      ui: true,
+      unknownResponse: () => response({ total_results: 0, results: [] })
+    });
+    await app.window.GridWildIdentify.fetchUnknownObservations({ quest: scoped });
+    assert.equal(app.requests.length, 1);
+    const url = new URL(app.requests[0].url);
+    if (scoped.recipe.target.observationIds) assert.equal(url.searchParams.get("id"), "100");
+    if (scoped.recipe.targetLocation === "patch_polygon")
+      assert.equal(url.searchParams.get("radius"), "1");
+  }
+});
+
+test("a superseded empty search cannot widen or replace the newer deck", async () => {
+  let release;
+  const waiting = new Promise((resolve) => {
+    release = resolve;
+  });
+  const app = harness({
+    ui: true,
+    unknownResponse: async (url) => {
+      if (url.searchParams.get("lat") === "45") {
+        await waiting;
+        return response({ total_results: 0, results: [] });
+      }
+      return response({ total_results: 1, results: [{ id: 200 }] });
+    }
+  });
+  const ui = app.window.GridWildIdentify;
+  const first = ui.fetchUnknownObservations({ fix: { lat: 45, lng: -70 } });
+  await ui.fetchUnknownObservations({ fix: { lat: 46, lng: -70 } });
+  release();
+  await first;
+  assert.equal(app.requests.length, 2);
+  assert.equal(ui.getDeck().observations[0].id, "200");
+  assert.equal(ui.getDeck().searchFix.lat, 46);
 });
 
 const authority = require("../netlify/functions/_quest-authority");

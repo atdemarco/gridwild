@@ -11,6 +11,8 @@
   }
 
   const DEFAULT_RADIUS_KM = 25;
+  const SEARCH_RADII_KM = [25, 50, 100, 200];
+  const MAX_SEARCH_REQUESTS = 4;
   const DEFAULT_PER_PAGE = 30;
   const MUTED_CHILD_TAXON_SHARE = 0.1;
   const CONFIDENCE_LEVELS = [
@@ -80,6 +82,7 @@
     queueError: "",
     lastFetchAt: null,
     radiusKm: DEFAULT_RADIUS_KM,
+    searchFix: null,
     selectedConfidence: "coarse",
     actionCount: 0,
     sourceKey: "",
@@ -289,8 +292,18 @@
     return !deck.observations.length || deck.sourceKey !== sourceKeyForQuest(quest, options);
   }
 
+  function canExpandUnknownSearch(quest) {
+    const recipe = quest?.recipe || quest || {};
+    const location = recipe.targetLocation || recipe.target?.mode || "anywhere";
+    return location === "anywhere" && !recipe.target?.observationIds?.length;
+  }
+
+  function nextSearchRadius(radius = deck.radiusKm) {
+    return SEARCH_RADII_KM.find((step) => step > radius) || null;
+  }
+
   function buildUnknownsUrl(options = {}) {
-    const quest = options.quest || activeQuest;
+    const quest = options.quest === undefined ? activeQuest : options.quest;
     const recipe = quest?.recipe || quest || {};
     const target = patchPolygonTargetForQuest(quest);
     const fix =
@@ -332,10 +345,16 @@
 
   async function fetchUnknownObservations(options = {}) {
     if (deck.submitting) return deck.observations;
-    const quest = options.quest || activeQuest || null;
-    const sourceKey = sourceKeyForQuest(quest, options);
+    const quest = options.quest === undefined ? activeQuest : options.quest;
+    const fix = options.fix || (options.nextPage ? deck.searchFix : null) || getGpsFix();
+    const requestedRadius = Number(options.radiusKm || deck.radiusKm || DEFAULT_RADIUS_KM);
+    let radiusKm = Number.isFinite(requestedRadius)
+      ? Math.max(0.2, Math.min(200, requestedRadius))
+      : DEFAULT_RADIUS_KM;
+    const startingRadius = radiusKm;
+    const sourceKey = sourceKeyForQuest(quest, { ...options, fix, radiusKm });
     const sequence = ++fetchSequence;
-    const page = options.nextPage && deck.sourceKey === sourceKey ? deck.page + 1 : 1;
+    let page = options.nextPage && deck.sourceKey === sourceKey ? deck.page + 1 : 1;
     deck.loading = true;
     deck.error = "";
     deck.toast = "";
@@ -343,56 +362,77 @@
     rerenderQuestSheetPanel();
 
     try {
-      const url = buildUnknownsUrl({ ...options, page });
-      const resp = await fetch(url.toString());
-      if (!resp.ok) throw new Error(`iNaturalist unknowns request failed: HTTP ${resp.status}`);
+      for (let attempt = 0; attempt < MAX_SEARCH_REQUESTS; attempt++) {
+        const url = buildUnknownsUrl({ ...options, quest, fix, radiusKm, page });
+        const resp = await fetch(url.toString());
+        if (!resp.ok) throw new Error(`iNaturalist unknowns request failed: HTTP ${resp.status}`);
 
-      const data = await resp.json();
-      if (sequence !== fetchSequence) return deck.observations;
-      const results = Array.isArray(data?.results) ? data.results : [];
-      const userId = window.GridWildINatAuth?.getUser?.()?.id;
-      const handled = new Set(
-        loadClaims()
-          .filter(
-            (claim) => !claim.mocked && claim.externalId && (claim.serverSynced || !claim.questId)
-          )
-          .map((claim) => String(claim.observationId))
-      );
-      const skipped = new Set(loadSkips().map((row) => String(row.observationId)));
-      const queued = new Set(
-        (window.GridWildIdentifyService?.getQueue?.() || []).map((job) =>
-          String(job.input.observation.id)
-        )
-      );
-      deck.observations = results
-        .map(normalizeUnknownObservation)
-        .filter(Boolean)
-        .filter((obs) => unknownMatchesQuestSource(obs, quest))
-        .filter((obs) => !handled.has(obs.id) && !skipped.has(obs.id) && !queued.has(obs.id))
-        .filter(
-          (obs) =>
-            !userId ||
-            !obs.identifications.some(
-              (id) => Number(id.user?.id) === Number(userId) && id.current !== false
+        const data = await resp.json();
+        if (sequence !== fetchSequence) return deck.observations;
+        const results = Array.isArray(data?.results) ? data.results : [];
+        const userId = window.GridWildINatAuth?.getUser?.()?.id;
+        const handled = new Set(
+          loadClaims()
+            .filter(
+              (claim) => !claim.mocked && claim.externalId && (claim.serverSynced || !claim.questId)
             )
+            .map((claim) => String(claim.observationId))
         );
-      deck.page = page;
-      deck.hasMore = page * (options.perPage || DEFAULT_PER_PAGE) < Number(data.total_results || 0);
-      deck.index = 0;
-      deck.optionsOpen = false;
-      deck.selectedTaxon = null;
-      deck.childTaxa = [];
-      deck.childParentId = null;
-      deck.showMutedChildTaxa = false;
-      deck.lastFetchAt = nowISO();
-      deck.actionCount = 0;
-      deck.sourceKey = sourceKey;
+        const skipped = new Set(loadSkips().map((row) => String(row.observationId)));
+        const queued = new Set(
+          (window.GridWildIdentifyService?.getQueue?.() || []).map((job) =>
+            String(job.input.observation.id)
+          )
+        );
+        deck.observations = results
+          .map(normalizeUnknownObservation)
+          .filter(Boolean)
+          .filter((obs) => unknownMatchesQuestSource(obs, quest))
+          .filter((obs) => !handled.has(obs.id) && !skipped.has(obs.id) && !queued.has(obs.id))
+          .filter(
+            (obs) =>
+              !userId ||
+              !obs.identifications.some(
+                (id) => Number(id.user?.id) === Number(userId) && id.current !== false
+              )
+          );
+        deck.page = page;
+        deck.hasMore =
+          page * (options.perPage || DEFAULT_PER_PAGE) < Number(data.total_results || 0);
+        deck.index = 0;
+        deck.optionsOpen = false;
+        deck.selectedTaxon = null;
+        deck.childTaxa = [];
+        deck.childParentId = null;
+        deck.showMutedChildTaxa = false;
+        deck.lastFetchAt = nowISO();
+        deck.actionCount = 0;
+        deck.searchFix = fix;
+        if (!patchPolygonTargetForQuest(quest)) deck.radiusKm = radiusKm;
+        deck.sourceKey = sourceKeyForQuest(quest, { ...options, fix, radiusKm });
+
+        if (deck.observations.length || attempt + 1 === MAX_SEARCH_REQUESTS) break;
+        if (deck.hasMore) {
+          page++;
+          continue;
+        }
+        const wider = canExpandUnknownSearch(quest) && nextSearchRadius(radiusKm);
+        if (!wider) break;
+        radiusKm = wider;
+        page = 1;
+      }
 
       if (!deck.observations.length) {
         const target = patchPolygonTargetForQuest(quest);
-        deck.toast = target
-          ? `No unknowns came back inside ${target.patchName || "this Patch"}.`
-          : "No nearby unknowns came back for this area.";
+        deck.toast = deck.hasMore
+          ? "More pages are available. Load more unknowns to continue."
+          : target
+            ? `No unknowns came back inside ${target.patchName || "this Patch"}.`
+            : !canExpandUnknownSearch(quest)
+              ? "No unreviewed unknowns found for this quest's assigned area or observations."
+              : `No unreviewed unknowns found within ${deck.radiusKm} km.`;
+      } else if (radiusKm > startingRadius) {
+        deck.toast = `Search widened to ${radiusKm} km to find more unknowns.`;
       }
     } catch (err) {
       if (sequence !== fetchSequence) return deck.observations;
@@ -407,6 +447,24 @@
     }
 
     return deck.observations;
+  }
+
+  function emptyUnknownsHtml(quest) {
+    const target = patchPolygonTargetForQuest(quest);
+    const wider = canExpandUnknownSearch(quest) && nextSearchRadius();
+    const message = deck.hasMore
+      ? "More unknowns may be available on later pages."
+      : target
+        ? `No unreviewed unknowns found inside ${target.patchName || "this Patch"}.`
+        : !canExpandUnknownSearch(quest)
+          ? "No unreviewed unknowns found for this quest's assigned area or observations."
+          : `No unreviewed unknowns found within ${deck.radiusKm} km.`;
+    const action = deck.hasMore
+      ? `<button class="gw-identify-foot-btn" type="button" data-gw-identify-next-page>Load more unknowns</button>`
+      : wider
+        ? `<button class="gw-identify-foot-btn" type="button" data-gw-identify-expand>Search within ${wider} km</button>`
+        : `<button class="gw-identify-foot-btn" type="button" data-gw-identify-refresh>Search again</button>`;
+    return `<div class="gw-identify-empty gw-identify-search-empty"><span>${esc(message)}</span>${action}</div>`;
   }
 
   function currentObservation() {
@@ -469,12 +527,18 @@
     deck.toast = "";
     deck.actionCount += 1;
     rerenderActiveModal();
-    if (!deck.observations.length && deck.hasMore)
-      fetchUnknownObservations({ quest, nextPage: true });
+    if (!deck.observations.length) {
+      if (deck.hasMore) fetchUnknownObservations({ quest, nextPage: true });
+      else {
+        const radiusKm = canExpandUnknownSearch(quest) && nextSearchRadius();
+        if (radiusKm)
+          fetchUnknownObservations({ quest, radiusKm, fix: deck.searchFix || getGpsFix() });
+      }
+    }
   }
 
   function skipCurrentObservation(reason = "uncertain", quest = activeQuest) {
-    if (deck.submitting) return;
+    if (deck.submitting || deck.loading || !currentObservation()) return;
     const obs = currentObservation();
     if (obs) {
       skipObservation(obs, reason);
@@ -1060,7 +1124,7 @@
                       <a href="${esc(obs.uri)}" target="_blank" rel="noopener">Open observation</a>
                     </div>
                   `
-                  : `<div class="gw-identify-empty">No unknowns loaded.</div>`
+                  : emptyUnknownsHtml(quest)
           }
         </section>
 
@@ -1070,7 +1134,7 @@
           </div>
 
           <div class="gw-identify-actions">
-            <button class="gw-identify-action secondary" type="button" data-gw-identify-skip ${deck.submitting ? "disabled" : ""}>Skip</button>
+            <button class="gw-identify-action secondary" type="button" data-gw-identify-skip ${deck.submitting || deck.loading || !obs ? "disabled" : ""}>Skip</button>
             <button class="gw-identify-action primary" type="button" data-gw-identify-submit ${deck.submitting || deck.loading || !deck.selectedTaxon || !obs ? "disabled" : ""}>${deck.submitting ? "Saving…" : "Submit to iNaturalist"}</button>
           </div>
 
@@ -1141,9 +1205,17 @@
       searchTimer = window.setTimeout(() => searchTaxa(query), 300);
     });
     bindSearchResults(root);
-    root.querySelector("[data-gw-identify-next-page]")?.addEventListener("click", (event) => {
+    root.querySelectorAll("[data-gw-identify-next-page]").forEach((button) =>
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        fetchUnknownObservations({ quest, nextPage: true });
+      })
+    );
+    root.querySelector("[data-gw-identify-expand]")?.addEventListener("click", (event) => {
       event.stopPropagation();
-      fetchUnknownObservations({ quest, nextPage: true });
+      const radiusKm = nextSearchRadius();
+      if (canExpandUnknownSearch(quest) && radiusKm)
+        fetchUnknownObservations({ quest, radiusKm, fix: deck.searchFix || getGpsFix() });
     });
     if (options.embedded !== true) {
       root.querySelector(".gw-identify-close")?.addEventListener("click", () => root.remove());
@@ -1199,10 +1271,12 @@
       loadChildTaxa();
     });
 
-    root.querySelector("[data-gw-identify-refresh]")?.addEventListener("click", (evt) => {
-      evt.stopPropagation();
-      fetchUnknownObservations({ quest });
-    });
+    root.querySelectorAll("[data-gw-identify-refresh]").forEach((button) =>
+      button.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        fetchUnknownObservations({ quest });
+      })
+    );
   }
 
   function rerenderEmbeddedPanes() {
@@ -1735,6 +1809,8 @@
         font-size: 46px;
         font-weight: 950;
       }
+
+      .gw-identify-search-empty { flex-direction: column; gap: 14px; }
 
       .gw-identify-obs-meta {
         display: flex;
@@ -2400,6 +2476,8 @@
     window.clearTimeout(searchTimer);
     deck.observations = [];
     deck.sourceKey = "";
+    deck.searchFix = null;
+    deck.radiusKm = DEFAULT_RADIUS_KM;
     deck.loading = false;
     deck.optionsOpen = false;
     deck.selectedTaxon = null;
