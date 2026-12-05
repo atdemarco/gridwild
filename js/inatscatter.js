@@ -160,6 +160,12 @@ async function fetchINatObservationsNearCenter() {
     if (page > 50) break;
   }
 
+  if (window.GridWildSeasonalityFilter?.isActive?.() === true) {
+    allResults = allResults.filter((obs) =>
+      window.GridWildSeasonalityFilter.observationInSeason(obs)
+    );
+  }
+
   console.log(
     `iNat: ${allResults.length} observations (max ${INAT_MAX_RESULTS}) within ${INAT_RADIUS_KM} km of center - lat=${lat.toFixed(
       6

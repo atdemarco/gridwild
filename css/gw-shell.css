@@ -518,6 +518,22 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   opacity: 0.86;
 }
 
+.gw-hud-season-btn {
+  color: rgba(124, 219, 204, 0.78);
+  filter: none;
+  opacity: 0.86;
+}
+
+.gw-hud-pyrite-btn {
+  color: rgba(238, 194, 91, 0.78);
+  filter: none;
+  opacity: 0.86;
+}
+
+.gw-hud-pyrite-btn.is-empty:not(.is-on) {
+  opacity: 0.48;
+}
+
 .gw-hud-daynight-btn {
   grid-column: 3;
   color: rgba(176, 209, 255, 0.8);
@@ -706,6 +722,32 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   box-shadow:
     inset 0 0 0 1px rgba(255, 234, 176, 0.42),
     0 0 8px rgba(255, 234, 176, 0.18);
+}
+
+.gw-hud-season-btn.is-on {
+  color: #d6fff8;
+  background: radial-gradient(
+    circle at 50% 38%,
+    rgba(124, 219, 204, 0.34),
+    rgba(38, 111, 102, 0.16) 58%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(150, 239, 225, 0.4),
+    0 0 8px rgba(102, 218, 202, 0.2);
+}
+
+.gw-hud-pyrite-btn.is-on {
+  color: #ffe6a8;
+  background: radial-gradient(
+    circle at 50% 38%,
+    rgba(239, 194, 91, 0.38),
+    rgba(148, 91, 25, 0.18) 58%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 216, 125, 0.42),
+    0 0 9px rgba(239, 185, 71, 0.22);
 }
 
 .gw-hud-daynight-btn.is-on {

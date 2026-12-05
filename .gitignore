@@ -6,6 +6,9 @@ node_modules
 node_modules
 .npm-cache/
 
+# Local research artifacts unrelated to the Gridwild application.
+/RSA_Codex/
+
 # Generated Playable Taxonomy artifacts: too large for git; keep local or publish sharded CDN copies.
 assets/playable_taxonomy/generated_playable_taxa.json
 assets/playable_taxonomy/scored_playable_taxa.json

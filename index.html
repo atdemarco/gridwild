@@ -57,6 +57,11 @@
         </label>
 
         <label class="gw-row">
+          <input type="checkbox" id="toggleSmartQuestRoute" checked />
+          <span>Smart quest route</span>
+        </label>
+
+        <label class="gw-row">
           <input type="radio" name="heatMetric" value="count" checked />
           <span>n observations</span>
         </label>
@@ -404,6 +409,39 @@
             </svg>
           </button>
           <button
+            class="gw-hud-taxa-btn gw-hud-season-btn"
+            id="gwHudSeasonalityToggle"
+            type="button"
+            aria-label="Filter to current season"
+            aria-pressed="false"
+            title="Seasonality"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6 3h12"></path>
+              <path d="M6 21h12"></path>
+              <path d="M8 3c0 4 8 5 8 9s-8 5-8 9"></path>
+              <path d="M16 3c0 4-8 5-8 9s8 5 8 9"></path>
+              <path d="M9.5 7.2h5"></path>
+              <path d="M10 17.2h4"></path>
+            </svg>
+          </button>
+          <button
+            class="gw-hud-taxa-btn gw-hud-pyrite-btn"
+            id="gwHudPyriteToggle"
+            type="button"
+            aria-label="Toggle Pyrite pool"
+            aria-pressed="false"
+            title="Pyrite pool"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M7.2 8.2 11 4.8l5.8 1.4 2.3 4.6-2.7 5.9-6.3 2.5-5.3-3.2-1.5-5.1z"></path>
+              <path d="M7.2 8.2 11.1 10l5.7-3.8"></path>
+              <path d="M11.1 10 10 19.2"></path>
+              <path d="M11.1 10 19.1 10.8"></path>
+              <path d="M4.8 16 10 13.4l6.4 3.3"></path>
+            </svg>
+          </button>
+          <button
             class="gw-hud-taxa-btn gw-hud-daynight-btn"
             id="gwHudDayNightToggle"
             type="button"
@@ -543,7 +581,7 @@
       <div class="gw-sheet-card">
         <div class="gw-sheet-handle"></div>
         <div class="gw-sheet-header">
-          <div class="gw-sheet-title">Guild</div>
+          <div class="gw-sheet-title">Party</div>
           <button class="gw-sheet-close" data-close-sheet>&times;</button>
         </div>
         <div class="gw-sheet-body" id="sheetCommunityBody"></div>
@@ -904,6 +942,7 @@
     <script src="js/gw-info-puck.js"></script>
     <script src="js/gw-quest-target-builder.js"></script>
     <script src="js/gw-patches.js"></script>
+    <script src="js/gw-patch-explorer.js?v=20260907a"></script>
     <script src="js/gw-playable-taxonomy.js"></script>
     <script src="js/gw-playable-taxonomy-explorer.js"></script>
     <script src="js/gw-field.js"></script>

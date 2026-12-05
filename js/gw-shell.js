@@ -226,7 +226,8 @@ function applyGridWildBootstrapData(data) {
   window.__gwState.playerSurveys = data.player_surveys || window.__gwState.playerSurveys || [];
   window.__gwState.surveyDataLoaded = Array.isArray(data.surveys);
 
-  window.__gwState.playerInventory = data.player_inventory || window.__gwState.playerInventory || [];
+  window.__gwState.playerInventory =
+    data.player_inventory || window.__gwState.playerInventory || [];
   window.__gwState.playerEquipment =
     data.player_equipment || window.__gwState.playerEquipment || null;
 
@@ -277,7 +278,9 @@ function applyGridWildBootstrapData(data) {
     );
 
     if (window.__gwState.activeQuestId) {
-      ensureQuestDataLoaded().catch((err) => warnGridWildLoadFailure("Idle quest load failed:", err));
+      ensureQuestDataLoaded().catch((err) =>
+        warnGridWildLoadFailure("Idle quest load failed:", err)
+      );
     }
   }, 900);
 }
@@ -335,7 +338,7 @@ window.scheduleGridWildOnlineBootstrap = scheduleGridWildOnlineBootstrap;
 function hasGridWildResumeSession() {
   return Boolean(
     window.GridWildAPI?.getSessionToken?.() ||
-      (window.GridWildAPI?.getPlayerId?.() && window.GridWildAPI?.getPlayerSessionToken?.())
+    (window.GridWildAPI?.getPlayerId?.() && window.GridWildAPI?.getPlayerSessionToken?.())
   );
 }
 
@@ -1081,6 +1084,14 @@ window.GridWildHudTaxaFilter = (function () {
     return document.getElementById("gwHudNicheSparkleToggle");
   }
 
+  function seasonalityButton() {
+    return document.getElementById("gwHudSeasonalityToggle");
+  }
+
+  function pyriteButton() {
+    return document.getElementById("gwHudPyriteToggle");
+  }
+
   function dayNightButton() {
     return document.getElementById("gwHudDayNightToggle");
   }
@@ -1259,6 +1270,29 @@ window.GridWildHudTaxaFilter = (function () {
       sparkle.setAttribute("aria-pressed", sparkleChecked ? "true" : "false");
     }
 
+    const season = seasonalityButton();
+    const seasonChecked = window.__gwFilters?.seasonal === true;
+    if (season) {
+      season.classList.toggle("is-on", seasonChecked);
+      season.setAttribute("aria-pressed", seasonChecked ? "true" : "false");
+    }
+
+    const pyrite = pyriteButton();
+    const pyriteState = window.GridWildPyriteLake?.getState?.() || {};
+    const pyriteChecked = pyriteState.enabled === true;
+    const pyriteHasData =
+      pyriteState.hasData === true || Number(pyriteState.summary?.observations) > 0;
+    if (pyrite) {
+      pyrite.classList.toggle("is-on", pyriteChecked);
+      pyrite.classList.toggle("is-empty", !pyriteHasData);
+      pyrite.setAttribute("aria-pressed", pyriteChecked ? "true" : "false");
+      pyrite.title = pyriteHasData
+        ? pyriteChecked
+          ? "Hide Pyrite pool"
+          : "Show Pyrite pool"
+        : "Pyrite pool is empty";
+    }
+
     const dayNight = dayNightButton();
     const nightMode =
       (window.GridWildMapMode?.getMode?.() || window.__gwState?.dayNightMode) === "night";
@@ -1413,6 +1447,61 @@ window.GridWildHudTaxaFilter = (function () {
     toast(stateLabel("Niche Sparkle", next));
   }
 
+  function toggleSeasonality() {
+    window.__gwFilters = window.__gwFilters || {};
+    window.__gwState = window.__gwState || {};
+    window.__gwFilters.seasonal = window.__gwFilters.seasonal !== true;
+    window.__gwState.seasonalityFilterEnabled = window.__gwFilters.seasonal;
+
+    window.GridWildMeOverlayFilter?.invalidate?.();
+    window.GridWildCoarseHeatCache?.invalidate?.();
+    window.GridWildCoarseHeatTileCache?.invalidate?.();
+    window.dispatchEvent(
+      new CustomEvent("gridwild:filterschange", {
+        detail: {
+          seasonal: window.__gwFilters.seasonal === true,
+          months: window.GridWildSeasonalityFilter?.activeMonthIndexes?.() || []
+        }
+      })
+    );
+    if (typeof saveUIState === "function") saveUIState();
+    if (typeof window.updateGrid === "function") window.updateGrid();
+    if (
+      window.__gwState?.dynamicINatEnabled &&
+      typeof window.maybeRefreshDynamicINat === "function"
+    ) {
+      window.maybeRefreshDynamicINat(true);
+    }
+    sync();
+    toast(stateLabel("Seasonality", window.__gwFilters.seasonal === true));
+  }
+
+  async function togglePyritePool() {
+    if (!window.GridWildPyriteLake?.setEnabled) {
+      toast("Pyrite pool is not ready");
+      return;
+    }
+
+    const state = window.GridWildPyriteLake.getState?.() || {};
+    const next = !(state.enabled === true);
+    try {
+      const result = await window.GridWildPyriteLake.setEnabled(next);
+      sync();
+      const hasData =
+        result?.hasData === true ||
+        Number(result?.summary?.observations) > 0 ||
+        Number(state?.summary?.observations) > 0;
+      if (!hasData && next) {
+        toast("Pyrite pool is on, but empty");
+      } else {
+        toast(stateLabel("Pyrite pool", next));
+      }
+    } catch (err) {
+      console.warn("Could not toggle Pyrite pool.", err);
+      toast("Could not toggle Pyrite pool");
+    }
+  }
+
   function toggleDayNightMode() {
     const current = window.GridWildMapMode?.getMode?.() || window.__gwState?.dayNightMode || "day";
     const next = current === "night" ? "day" : "night";
@@ -1481,6 +1570,8 @@ window.GridWildHudTaxaFilter = (function () {
     blastButton()?.addEventListener("click", triggerVisionBlast);
     nicheButton()?.addEventListener("click", toggleNicheLayer);
     sparkleButton()?.addEventListener("click", toggleNicheSparkles);
+    seasonalityButton()?.addEventListener("click", toggleSeasonality);
+    pyriteButton()?.addEventListener("click", togglePyritePool);
     dayNightButton()?.addEventListener("click", toggleDayNightMode);
     syncBlastButton();
 
@@ -1511,6 +1602,8 @@ window.GridWildHudTaxaFilter = (function () {
     window.addEventListener("gridwild:nichesparklechange", sync);
     window.addEventListener("gridwild:surveyviewchange", sync);
     window.addEventListener("gridwild:mapmodechange", sync);
+    window.addEventListener("gridwild:filterschange", sync);
+    window.addEventListener("gwPyriteLakeUpdated", sync);
     window.addEventListener("DOMContentLoaded", () => setTimeout(sync, 0));
     setTimeout(sync, 0);
   }
@@ -1617,10 +1710,7 @@ window.GridWildHudHighContrast = (function () {
   function sync() {
     const btn = button();
     const enabled = window.__gwState?.highContrastLensEnabled === true;
-    document.documentElement.classList.toggle(
-      "gw-heat-contrast-underlay",
-      enabled
-    );
+    document.documentElement.classList.toggle("gw-heat-contrast-underlay", enabled);
     if (!btn) return;
 
     btn.classList.toggle("is-on", enabled);

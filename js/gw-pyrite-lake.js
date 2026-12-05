@@ -382,36 +382,45 @@
     };
   }
 
-  function filteredRecord(record, iconicTaxa = []) {
+  function filteredRecord(record, iconicTaxa = [], options = {}) {
     const taxa = Array.isArray(iconicTaxa) ? iconicTaxa.filter(Boolean) : [];
-    if (!record || !taxa.length) return record;
+    if (!record) return null;
 
-    const selected = new Set(taxa);
-    const genera = (Array.isArray(record.genera) ? record.genera : []).filter((row) =>
-      selected.has(row?.iconic_taxon_name || "Unknown")
-    );
-    if (!genera.length) return null;
+    let filtered = record;
+    if (taxa.length) {
+      const selected = new Set(taxa);
+      const genera = (Array.isArray(record.genera) ? record.genera : []).filter((row) =>
+        selected.has(row?.iconic_taxon_name || "Unknown")
+      );
+      if (!genera.length) return null;
 
-    const totalCount = (Array.isArray(record.genera) ? record.genera : []).reduce(
-      (sum, row) => sum + (Number(row?.count) || 0),
-      0
-    );
-    const filteredCount = genera.reduce((sum, row) => sum + (Number(row?.count) || 0), 0);
-    const ratio = totalCount > 0 ? Math.max(0, Math.min(1, filteredCount / totalCount)) : 1;
-    const topObservers = (Array.isArray(record.top_observers) ? record.top_observers : [])
-      .map((row) => ({
-        ...row,
-        count: Math.round((Number(row?.count) || 0) * ratio),
-        species: Math.max(1, Math.round((Number(row?.species) || 0) * ratio))
-      }))
-      .filter((row) => row.count > 0);
+      const totalCount = (Array.isArray(record.genera) ? record.genera : []).reduce(
+        (sum, row) => sum + (Number(row?.count) || 0),
+        0
+      );
+      const filteredCount = genera.reduce((sum, row) => sum + (Number(row?.count) || 0), 0);
+      const ratio = totalCount > 0 ? Math.max(0, Math.min(1, filteredCount / totalCount)) : 1;
+      const topObservers = (Array.isArray(record.top_observers) ? record.top_observers : [])
+        .map((row) => ({
+          ...row,
+          count: Math.round((Number(row?.count) || 0) * ratio),
+          species: Math.max(1, Math.round((Number(row?.species) || 0) * ratio))
+        }))
+        .filter((row) => row.count > 0);
 
-    return {
-      ...record,
-      genera,
-      top_observers: topObservers,
-      __metrics: metricsFromRecord({ ...record, genera, top_observers: topObservers })
-    };
+      filtered = {
+        ...record,
+        genera,
+        top_observers: topObservers,
+        __metrics: metricsFromRecord({ ...record, genera, top_observers: topObservers })
+      };
+    }
+
+    if (options.seasonality === true && window.GridWildSeasonalityFilter?.isActive?.()) {
+      return window.GridWildSeasonalityFilter.filterGeneraRecord(filtered);
+    }
+
+    return filtered;
   }
 
   async function rebuildAggregates() {
@@ -603,15 +612,19 @@
     if (!isEnabled()) return null;
     const key = `${ix},${iy}`;
     const taxa = selectedTaxaFromOptions(options);
-    if (!taxa.length) return metricsByKey.get(key) || null;
+    if (!taxa.length && options.seasonality !== true) return metricsByKey.get(key) || null;
 
-    const rec = filteredRecord(recordsByKey.get(key), taxa);
+    const rec = filteredRecord(recordsByKey.get(key), taxa, options);
     return rec?.__metrics || null;
   }
 
   function getRecordForCell(ix, iy, options = {}) {
     if (!isEnabled()) return null;
-    return filteredRecord(recordsByKey.get(`${ix},${iy}`), selectedTaxaFromOptions(options));
+    return filteredRecord(
+      recordsByKey.get(`${ix},${iy}`),
+      selectedTaxaFromOptions(options),
+      options
+    );
   }
 
   function recordsForBounds(bounds, options = {}) {
@@ -621,7 +634,7 @@
 
     for (let iy = bounds.minIy; iy <= bounds.maxIy; iy++) {
       for (let ix = bounds.minIx; ix <= bounds.maxIx; ix++) {
-        const rec = filteredRecord(recordsByKey.get(`${ix},${iy}`), taxa);
+        const rec = filteredRecord(recordsByKey.get(`${ix},${iy}`), taxa, options);
         if (rec) records.push(rec);
       }
     }

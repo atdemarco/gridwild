@@ -458,8 +458,27 @@
     );
   }
 
-  function waitForStaticGridReady(timeoutMs = 5000) {
-    if (staticGridReady()) return Promise.resolve(true);
+  function metadataGridMemoryAvailable() {
+    if (window.GW_DISABLE_METADATA_SHARDS === true) return false;
+    if (window.__gwMetadataShardManifest?.shards?.length) return true;
+    if (window.__gwMetadataShardUnavailable === true) return false;
+
+    const stats = window.getGridWildHeatDataStats?.();
+    if (stats?.metadataShards?.manifestLoaded) return true;
+    if (Number(stats?.metadataShards?.shardCount) > 0) return true;
+
+    return (
+      typeof window.getSquareGeneraRecord === "function" &&
+      typeof window.GridWildAssets?.loadMetadataShardManifest === "function"
+    );
+  }
+
+  function questGridMemoryReady() {
+    return staticGridReady() || metadataGridMemoryAvailable();
+  }
+
+  function waitForQuestGridMemoryReady(timeoutMs = 8000) {
+    if (questGridMemoryReady()) return Promise.resolve(true);
 
     return new Promise((resolve) => {
       let done = false;
@@ -467,12 +486,16 @@
         if (done) return;
         done = true;
         window.removeEventListener("gridwild:staticheatloaded", onLoaded);
+        window.removeEventListener("gridwild:heatchange", onLoaded);
         window.clearTimeout(timer);
         resolve(value);
       };
-      const onLoaded = () => finish(true);
-      const timer = window.setTimeout(() => finish(staticGridReady()), timeoutMs);
-      window.addEventListener("gridwild:staticheatloaded", onLoaded, { once: true });
+      const onLoaded = () => {
+        if (questGridMemoryReady()) finish(true);
+      };
+      const timer = window.setTimeout(() => finish(questGridMemoryReady()), timeoutMs);
+      window.addEventListener("gridwild:staticheatloaded", onLoaded);
+      window.addEventListener("gridwild:heatchange", onLoaded);
     });
   }
 
@@ -506,25 +529,63 @@
     };
   }
 
-  function staticObservationCountForCell(ix, iy) {
+  function baseObservationCountForCell(ix, iy) {
+    const key = gridCellKey(ix, iy);
     const metrics =
-      window.__staticGridCounts instanceof Map
-        ? window.__staticGridCounts.get(gridCellKey(ix, iy))
-        : null;
+      window.getGridWildBaseMetricsForCell?.(ix, iy) ||
+      window.__richGridMetrics?.get?.(key) ||
+      window.__staticGridCounts?.get?.(key) ||
+      null;
     return Number(metrics?.count) || 0;
   }
 
-  function nineByNineTargetCells(latlng) {
+  function generaRecordObservationCount(record) {
+    if (!record) return 0;
+
+    const metricsCount = Number(record.__metrics?.count);
+    if (Number.isFinite(metricsCount) && metricsCount > 0) return metricsCount;
+
+    const directCount = Number(record.count || record.n_observations || record.observations);
+    if (Number.isFinite(directCount) && directCount > 0) return directCount;
+
+    return (Array.isArray(record.genera) ? record.genera : []).reduce(
+      (sum, row) => sum + (Number(row?.count) || 0),
+      0
+    );
+  }
+
+  async function metadataObservationCountForCell(ix, iy) {
+    if (typeof window.getSquareGeneraRecord !== "function") return 0;
+    try {
+      return generaRecordObservationCount(await window.getSquareGeneraRecord(ix, iy));
+    } catch (err) {
+      console.warn("Could not read Start Quest metadata for cell:", err);
+      return 0;
+    }
+  }
+
+  async function observationCountForCell(ix, iy) {
+    const warmedCount = baseObservationCountForCell(ix, iy);
+    if (warmedCount > 0 || staticGridReady() || !metadataGridMemoryAvailable()) {
+      return warmedCount;
+    }
+
+    return metadataObservationCountForCell(ix, iy);
+  }
+
+  async function nineByNineTargetCells(latlng) {
     const center = latLngToGridCell(latlng);
     if (!center) return null;
 
-    const cells = [];
+    const rows = [];
     for (let iy = center.iy - 4; iy <= center.iy + 4; iy++) {
       for (let ix = center.ix - 4; ix <= center.ix + 4; ix++) {
-        if (staticObservationCountForCell(ix, iy) > 0) continue;
-        cells.push({ ix, iy, key: gridCellKey(ix, iy) });
+        rows.push({ ix, iy, key: gridCellKey(ix, iy) });
       }
     }
+
+    const counts = await Promise.all(rows.map((cell) => observationCountForCell(cell.ix, cell.iy)));
+    const cells = rows.filter((cell, index) => (Number(counts[index]) || 0) <= 0);
 
     return {
       center,
@@ -553,14 +614,14 @@
       return;
     }
 
-    if (!staticGridReady()) toast("Loading grid memory...");
-    const ready = await waitForStaticGridReady();
+    if (!questGridMemoryReady()) toast("Loading grid memory...");
+    const ready = await waitForQuestGridMemoryReady();
     if (!ready) {
       toast("Grid memory is still loading. Try Start Quest again in a moment.");
       return;
     }
 
-    const targetInfo = nineByNineTargetCells(latlng);
+    const targetInfo = await nineByNineTargetCells(latlng);
     if (!targetInfo?.cells?.length) {
       toast("No unobserved target squares in this 9x9 grid.");
       return;
@@ -767,6 +828,13 @@
         (await window.GridWildPatches?.showLocalPatchHighlights?.({
           marginRatio: 0.08,
           includeINatProjects: true,
+          skipUnnamedGreenspaces: true,
+          geometryCheckLimit: 24,
+          resultLimit: 24,
+          placePerPage: 36,
+          placeLimit: 10,
+          projectsPerPlaceLimit: 10,
+          searchPointLimit: 9,
           debug: true
         })) || [];
       toast(

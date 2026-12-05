@@ -1268,8 +1268,8 @@ function updateMapScaleHatch() {
       window.GridWildUnits?.formatDistance?.(scale.meters) || `${Math.round(scale.meters)} m`;
     label.textContent = `${distanceLabel} ${formatZoomMultiplier()}`;
     if (reference) {
-      const felt = getScaleReference(scale.meters * FEET_PER_METER_FOR_SCALE);
-      reference.textContent = `${felt.glyph} ${felt.label}`;
+      reference.textContent = "";
+      reference.hidden = true;
     }
   });
 }

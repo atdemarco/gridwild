@@ -1380,7 +1380,8 @@
 
   function formatPartyRouteGap(gap = {}) {
     const durationMs = Number(gap.durationMs);
-    const minutes = Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs / 60000) : 0;
+    const minutes =
+      Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs / 60000) : 0;
     const distance = formatDistance(gap.distanceMeters || 0);
     const reason = String(gap.reason || "");
     if (reason === "resume") return `Route uncertain after app resume: ${distance} connector`;
@@ -1444,7 +1445,9 @@
       });
     }
 
-    return window.confirm(`End party "${title}"? This will stop the live party and open the recap.`);
+    return window.confirm(
+      `End party "${title}"? This will stop the live party and open the recap.`
+    );
   }
 
   async function endParty(id, options = {}) {
@@ -2450,15 +2453,19 @@
       <div class="gw-card gw-party-hero-card">
         <div class="gw-card-title">Party</div>
 
+        <div class="gw-party-launch-grid">
+          <button class="gw-mini-btn gw-party-launch-btn gw-party-start-main" id="gwStartPartyBtn">
+            <span class="gw-party-launch-glyph" aria-hidden="true">🎉</span>
+            <span class="gw-party-launch-label">Start Party</span>
+          </button>
+
+          <button class="gw-mini-btn gw-party-launch-btn" id="gwSchedulePartyBtn">
+            <span class="gw-party-launch-glyph" aria-hidden="true">📅</span>
+            <span class="gw-party-launch-label">Schedule</span>
+          </button>
+        </div>
+
         <div class="gw-party-action-row">
-          <button class="gw-mini-btn gw-party-start-main" id="gwStartPartyBtn">
-            🎉 Start Party
-          </button>
-
-          <button class="gw-mini-btn" id="gwSchedulePartyBtn">
-            📅 Schedule
-          </button>
-
           <input
             id="gwJoinPartyInput"
             class="gw-party-join-input"
@@ -3070,14 +3077,16 @@
         <input class="gw-party-input" id="gwPartyTitleInput" placeholder="e.g., Rock Creek Ant Hunt">
 
         <label class="gw-party-label">Template</label>
-        <select class="gw-party-input" id="gwPartyTemplateInput">
-          <option value="">Choose a template</option>
+        <div class="gw-party-template-grid" role="radiogroup" aria-label="Party template">
           ${PARTY_TEMPLATES.map(
             (t) => `
-            <option value="${esc(t.key)}">${esc(t.emoji)} ${esc(t.label)}</option>
+            <button class="gw-party-template-btn" type="button" data-party-template="${esc(t.key)}" role="radio" aria-checked="false">
+              <span class="gw-party-template-glyph" aria-hidden="true">${esc(t.emoji)}</span>
+              <span class="gw-party-template-label">${esc(t.label)}</span>
+            </button>
           `
           ).join("")}
-        </select>
+        </div>
 
         <div class="gw-party-setup-row">
           <div class="gw-party-field">
@@ -3220,14 +3229,28 @@
       });
     });
 
-    root.querySelector("#gwPartyTemplateInput")?.addEventListener("change", (e) => {
-      const t = PARTY_TEMPLATES.find((x) => x.key === e.target.value);
+    function applyPartyTemplate(key) {
+      const t = PARTY_TEMPLATES.find((x) => x.key === key);
       if (!t) return;
 
+      root.querySelectorAll(".gw-party-template-btn").forEach((button) => {
+        const selected = button.dataset.partyTemplate === t.key;
+        button.classList.toggle("is-selected", selected);
+        button.setAttribute("aria-checked", selected ? "true" : "false");
+      });
       root.querySelector("#gwPartyTitleInput").value = t.title;
       root.querySelector("#gwPartyGoalInput").value = t.goalType;
       root.querySelector("#gwPartyTargetInput").value = t.target;
       root.querySelector("#gwPartyDurationInput").value = String(t.durationMinutes);
+    }
+
+    root.querySelectorAll(".gw-party-template-btn").forEach((button) => {
+      button.addEventListener("click", () => applyPartyTemplate(button.dataset.partyTemplate));
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== " " && event.key !== "Enter") return;
+        event.preventDefault();
+        applyPartyTemplate(button.dataset.partyTemplate);
+      });
     });
 
     root.querySelectorAll("[data-party-close]").forEach((btn) => {
@@ -4400,6 +4423,51 @@
         box-shadow: 0 0 18px rgba(215,183,116,0.20), inset 0 1px 0 rgba(255,255,255,0.06) !important;
       }
 
+      .gw-party-launch-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 10px;
+      }
+
+      .gw-party-launch-btn {
+        min-height: 92px;
+        aspect-ratio: 1 / 0.82;
+        border-radius: 8px !important;
+        padding: 10px 8px !important;
+        display: grid !important;
+        align-content: center;
+        justify-items: center;
+        gap: 7px;
+        background:
+          radial-gradient(circle at 50% 18%, rgba(240,209,138,0.16), transparent 42%),
+          linear-gradient(180deg, rgba(42,35,27,0.96), rgba(20,17,15,0.94)) !important;
+        text-align: center;
+      }
+
+      .gw-party-launch-glyph {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 999px;
+        background: rgba(240,209,138,0.13);
+        border: 1px solid rgba(240,209,138,0.24);
+        font-size: 25px;
+        line-height: 1;
+        filter: drop-shadow(0 5px 10px rgba(0,0,0,0.24));
+      }
+
+      .gw-party-launch-label {
+        color: #fff2c8;
+        font-size: 10px;
+        line-height: 1;
+        font-weight: 950;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
       .gw-party-action-row {
         display: flex;
         flex-wrap: wrap;
@@ -5081,27 +5149,82 @@
     .gw-party-template-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-bottom: 8px;
+    gap: 10px;
+    margin: 0 0 10px;
     }
 
     .gw-party-template-btn {
-    border-radius: 14px;
+    appearance: none;
+    min-height: 88px;
+    aspect-ratio: 1 / 0.82;
+    border-radius: 8px;
     border: 1px solid rgba(215,183,116,0.24);
-    background: rgba(255,255,255,0.055);
+    background:
+    radial-gradient(circle at 50% 20%, rgba(240,209,138,0.12), transparent 42%),
+    linear-gradient(180deg, rgba(42,35,27,0.88), rgba(20,17,15,0.92));
     color: #efe6d3;
-    padding: 9px 8px;
-    display: flex;
-    align-items: center;
+    padding: 10px 8px;
+    display: grid;
+    align-content: center;
+    justify-items: center;
     gap: 7px;
-    font-size: 11px;
-    font-weight: 900;
-    text-align: left;
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.045);
+    transition: transform 120ms ease, border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+    }
+
+    .gw-party-template-btn:hover,
+    .gw-party-template-btn:focus-visible {
+    outline: none;
+    transform: translateY(-1px);
+    border-color: rgba(240,209,138,0.52);
+    box-shadow: 0 8px 18px rgba(0,0,0,0.20), inset 0 1px 0 rgba(255,255,255,0.06);
+    }
+
+    .gw-party-template-glyph {
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    background: rgba(240,209,138,0.12);
+    border: 1px solid rgba(240,209,138,0.20);
+    font-size: 24px;
+    line-height: 1;
+    filter: drop-shadow(0 5px 10px rgba(0,0,0,0.24));
+    }
+
+    .gw-party-template-label {
+    max-width: 100%;
+    color: rgba(255,242,200,0.86);
+    font-size: 9.5px;
+    line-height: 1.05;
+    font-weight: 950;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     }
 
     .gw-party-template-btn.is-selected {
-    border-color: rgba(240,209,138,0.72);
-    background: rgba(240,209,138,0.14);
+    transform: translateY(-1px);
+    border-color: rgba(240,209,138,0.82);
+    background:
+    radial-gradient(circle at 50% 20%, rgba(240,209,138,0.26), transparent 44%),
+    linear-gradient(180deg, rgba(72,56,34,0.96), rgba(31,24,17,0.96));
+    color: #fff2c8;
+    box-shadow: 0 0 0 2px rgba(240,209,138,0.14), 0 10px 22px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.08);
+    }
+
+    .gw-party-template-btn.is-selected .gw-party-template-glyph {
+    background: rgba(240,209,138,0.22);
+    border-color: rgba(255,242,200,0.42);
+    }
+
+    .gw-party-template-btn.is-selected .gw-party-template-label {
     color: #fff2c8;
     }
 

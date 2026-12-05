@@ -9,12 +9,28 @@
   const TARGET_SET_MIN_ZOOM = 18;
   const TARGET_SET_VISIBLE_GLYPH_CAP = 36;
   const TARGET_SET_COARSE_VISIBLE_BIN_CAP = 72;
+  const SMART_ROUTE_DEFAULT_ENABLED = true;
+  const SMART_ROUTE_MAX_DISTANCE_M = 8050;
+  const SMART_ROUTE_MIN_DISTANCE_M = 25;
+  const SMART_ROUTE_DEBOUNCE_MS = 1000;
+  const SMART_ROUTE_TIMEOUT_MS = 6500;
+  const SMART_ROUTE_ORIGIN_PRECISION = 3;
+  const SMART_ROUTE_TARGET_PRECISION = 4;
+  const SMART_ROUTE_CACHE_MAX = 80;
 
   let questLayer = null;
   let targetLayer = null;
   let tetherLayer = null;
   let tetherLine = null;
   let lastTetherKey = "";
+  let smartRouteLayer = null;
+  let smartRouteLine = null;
+  let smartRouteShadowLine = null;
+  let smartRouteActiveKey = "";
+  let smartRouteRequestKey = "";
+  let smartRouteTimer = null;
+  let smartRouteAbort = null;
+  const smartRouteCache = new Map();
   let pulseMarker = null;
   let hudChip = null;
   let hudRaiseTab = null;
@@ -35,6 +51,7 @@
       questLayer = L.layerGroup([], { pane: QUEST_PANE }).addTo(map);
       targetLayer = L.layerGroup([], { pane: QUEST_PANE }).addTo(map);
       tetherLayer = L.layerGroup([], { pane: QUEST_PANE }).addTo(map);
+      smartRouteLayer = L.layerGroup([], { pane: QUEST_PANE }).addTo(map);
     }
 
     injectStyles();
@@ -246,6 +263,24 @@
         stroke-dasharray: 8 10;
         filter: drop-shadow(0 0 6px rgba(255,224,130,0.62));
         animation: gwQuestDash 0.9s linear infinite;
+      }
+
+      .gw-quest-smart-route-shadow {
+        stroke: rgba(15,31,42,0.76);
+        stroke-width: 9;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        opacity: 0.78;
+        filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45));
+      }
+
+      .gw-quest-smart-route {
+        stroke: rgba(82,176,255,0.96);
+        stroke-width: 5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        opacity: 0.96;
+        filter: drop-shadow(0 0 5px rgba(82,176,255,0.36));
       }
 
       .gw-quest-beacon {
@@ -554,6 +589,7 @@
     targetSetRenderPending = false;
     targetSetQualifying = false;
     clearTetherLine();
+    clearSmartRoute({ abort: true });
     if (pulseMarker) {
       pulseMarker.remove();
       pulseMarker = null;
@@ -1336,6 +1372,178 @@
     lastTetherKey = "";
   }
 
+  function smartQuestRouteEnabled() {
+    if (window.__gwState?.smartQuestRouteEnabled === false) return false;
+    const checkbox = document.getElementById("toggleSmartQuestRoute");
+    if (checkbox) return checkbox.checked === true;
+    return SMART_ROUTE_DEFAULT_ENABLED;
+  }
+
+  function setSmartQuestRouteEnabled(enabled) {
+    const next = enabled !== false;
+    window.__gwState = window.__gwState || {};
+    window.__gwState.smartQuestRouteEnabled = next;
+    const checkbox = document.getElementById("toggleSmartQuestRoute");
+    if (checkbox) checkbox.checked = next;
+    if (typeof window.saveUIState === "function") window.saveUIState();
+
+    if (!next) {
+      clearSmartRoute({ abort: true });
+    }
+
+    updateTetherAndHud();
+  }
+
+  function clearSmartRoute(options = {}) {
+    if (smartRouteTimer) {
+      window.clearTimeout(smartRouteTimer);
+      smartRouteTimer = null;
+    }
+
+    if (options.abort && smartRouteAbort) {
+      smartRouteAbort.abort();
+    }
+    smartRouteAbort = null;
+    smartRouteRequestKey = "";
+    smartRouteActiveKey = "";
+    smartRouteLayer?.clearLayers?.();
+    smartRouteLine = null;
+    smartRouteShadowLine = null;
+  }
+
+  function roundedCoord(value, precision) {
+    return Number(value).toFixed(precision);
+  }
+
+  function smartRouteKey(userLL, targetLL) {
+    return [
+      roundedCoord(userLL.lng, SMART_ROUTE_ORIGIN_PRECISION),
+      roundedCoord(userLL.lat, SMART_ROUTE_ORIGIN_PRECISION),
+      roundedCoord(targetLL.lng, SMART_ROUTE_TARGET_PRECISION),
+      roundedCoord(targetLL.lat, SMART_ROUTE_TARGET_PRECISION)
+    ].join(",");
+  }
+
+  function rememberSmartRoute(key, latLngs) {
+    if (!key || !Array.isArray(latLngs)) return;
+    smartRouteCache.set(key, latLngs);
+    while (smartRouteCache.size > SMART_ROUTE_CACHE_MAX) {
+      smartRouteCache.delete(smartRouteCache.keys().next().value);
+    }
+  }
+
+  function drawSmartRoute(key, latLngs) {
+    if (!smartRouteLayer || !Array.isArray(latLngs) || latLngs.length < 2) return false;
+    smartRouteLayer.clearLayers();
+    smartRouteShadowLine = L.polyline(latLngs, {
+      pane: QUEST_PANE,
+      interactive: false,
+      className: "gw-quest-smart-route-shadow"
+    }).addTo(smartRouteLayer);
+    smartRouteLine = L.polyline(latLngs, {
+      pane: QUEST_PANE,
+      interactive: false,
+      className: "gw-quest-smart-route",
+      attribution:
+        '<a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS routing</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>'
+    }).addTo(smartRouteLayer);
+    smartRouteActiveKey = key;
+    return true;
+  }
+
+  function smartRouteUrl(userLL, targetLL) {
+    const from = `${userLL.lng.toFixed(6)},${userLL.lat.toFixed(6)}`;
+    const to = `${targetLL.lng.toFixed(6)},${targetLL.lat.toFixed(6)}`;
+    return `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=false&alternatives=false`;
+  }
+
+  function smartRouteShouldUse(userLL, targetLL) {
+    if (!smartQuestRouteEnabled()) return false;
+    if (!userLL || !targetLL) return false;
+    const distance = userLL.distanceTo(targetLL);
+    return distance >= SMART_ROUTE_MIN_DISTANCE_M && distance <= SMART_ROUTE_MAX_DISTANCE_M;
+  }
+
+  async function fetchSmartRoute(key, userLL, targetLL) {
+    if (smartRouteRequestKey === key || !smartQuestRouteEnabled()) return;
+    smartRouteRequestKey = key;
+
+    if (smartRouteAbort) smartRouteAbort.abort();
+    const controller = new AbortController();
+    smartRouteAbort = controller;
+    const timeout = window.setTimeout(() => controller.abort(), SMART_ROUTE_TIMEOUT_MS);
+
+    try {
+      const resp = await fetch(smartRouteUrl(userLL, targetLL), {
+        signal: controller.signal,
+        cache: "force-cache"
+      });
+      if (!resp.ok) throw new Error(`OSRM route HTTP ${resp.status}`);
+
+      const data = await resp.json();
+      if (
+        controller.signal.aborted ||
+        smartRouteAbort !== controller ||
+        !smartQuestRouteEnabled()
+      ) {
+        return;
+      }
+      const coords = data?.routes?.[0]?.geometry?.coordinates || [];
+      const latLngs = coords
+        .map((pair) => L.latLng(Number(pair?.[1]), Number(pair?.[0])))
+        .filter((ll) => Number.isFinite(ll.lat) && Number.isFinite(ll.lng));
+
+      if (latLngs.length < 2) throw new Error("OSRM route had no usable geometry");
+      rememberSmartRoute(key, latLngs);
+
+      const currentUser = getUserLatLng();
+      const currentTarget = currentUser
+        ? tetherTargetLatLng(activeQuest?.__gwNormalizedTarget, currentUser)
+        : null;
+      const stillCurrent =
+        currentUser && currentTarget && smartRouteKey(currentUser, currentTarget) === key;
+      if (stillCurrent) {
+        if (drawSmartRoute(key, latLngs)) clearTetherLine();
+      }
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.warn("Smart quest route unavailable; using straight tether.", err);
+      }
+      if (smartRouteAbort === controller && smartRouteActiveKey === key) clearSmartRoute();
+    } finally {
+      window.clearTimeout(timeout);
+      if (smartRouteAbort === controller) {
+        smartRouteRequestKey = "";
+        smartRouteAbort = null;
+      }
+    }
+  }
+
+  function scheduleSmartRoute(userLL, targetLL) {
+    if (!smartRouteShouldUse(userLL, targetLL)) {
+      clearSmartRoute({ abort: true });
+      return false;
+    }
+
+    const key = smartRouteKey(userLL, targetLL);
+    const cached = smartRouteCache.get(key);
+    if (cached?.length >= 2) return drawSmartRoute(key, cached);
+    if (smartRouteActiveKey !== key) {
+      smartRouteLayer?.clearLayers?.();
+      smartRouteLine = null;
+      smartRouteShadowLine = null;
+      smartRouteActiveKey = "";
+    }
+
+    if (smartRouteTimer) window.clearTimeout(smartRouteTimer);
+    smartRouteTimer = window.setTimeout(() => {
+      smartRouteTimer = null;
+      fetchSmartRoute(key, userLL, targetLL);
+    }, SMART_ROUTE_DEBOUNCE_MS);
+
+    return false;
+  }
+
   function updateTetherLine(userLL, targetLL) {
     if (!tetherLayer) return;
 
@@ -1393,7 +1601,12 @@
 
     const d = userLL.distanceTo(targetLL);
 
-    updateTetherLine(userLL, targetLL);
+    const hasSmartRoute = scheduleSmartRoute(userLL, targetLL);
+    if (hasSmartRoute) {
+      clearTetherLine();
+    } else {
+      updateTetherLine(userLL, targetLL);
+    }
 
     if (distEl) distEl.textContent = formatMeters(d);
 
@@ -1535,6 +1748,7 @@
 
   window.addEventListener("gridwild:unitschange", updateTetherAndHud);
   window.addEventListener("gwUserLocationUpdated", updateTetherAndHud);
+  window.addEventListener("gridwild:smartquestroutechange", updateTetherAndHud);
   window.addEventListener("gwQuestEvidenceChanged", () => {
     if (activeQuest?.__gwNormalizedTarget?.mode === "target_set") {
       renderTargetSetGeometry();
@@ -1595,6 +1809,8 @@
     activeTargetStatus,
     showRewardPopup,
     update: updateTetherAndHud,
+    setSmartQuestRouteEnabled,
+    smartQuestRouteEnabled,
     getActiveQuest: () => activeQuest
   };
 })();

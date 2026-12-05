@@ -66,11 +66,14 @@
     window.__gwState.showOsmBuildings = window.__gwState.showOsmFeatures;
     window.__gwState.showSurveyView = $("toggleSurveyView")?.checked ?? true;
     window.__gwState.showPatchView = $("togglePatchView")?.checked ?? true;
+    window.__gwState.smartQuestRouteEnabled = $("toggleSmartQuestRoute")?.checked ?? true;
 
     window.__gwState.heatMetric = getSelectedHeatMetric();
     window.__gwFilters.iconicTaxa = getSelectedIconicTaxa();
     window.__gwFilters.onlyMe = window.__gwFilters.onlyMe === true;
+    window.__gwFilters.seasonal = window.__gwFilters.seasonal === true;
     window.__gwState.onlyMeFilterEnabled = window.__gwFilters.onlyMe;
+    window.__gwState.seasonalityFilterEnabled = window.__gwFilters.seasonal;
 
     window.__gwState.showPoints = $("togglePoints")?.checked ?? true;
     window.__gwState.dynamicINatEnabled = $("toggleDynamicINat")?.checked ?? false;
@@ -214,7 +217,8 @@
       "toggleVerboseConsole",
       "toggleOsmBuildings",
       "toggleSurveyView",
-      "togglePatchView"
+      "togglePatchView",
+      "toggleSmartQuestRoute"
     ].forEach((id) => {
       $(id)?.addEventListener("change", () => {
         syncStateFromUI();
@@ -275,6 +279,12 @@
               })
             );
           }
+        }
+
+        if (id === "toggleSmartQuestRoute") {
+          window.GridWildQuestLayer?.setSmartQuestRouteEnabled?.(
+            window.__gwState.smartQuestRouteEnabled === true
+          );
         }
 
         if (id === "toggleDynamicINat" && window.__gwState.dynamicINatEnabled) {
@@ -475,9 +485,11 @@ function saveUIState() {
     heatMetric: getSelectedHeatMetric(),
     baseMap: getSelectedBaseMap(),
     onlyMeFilterEnabled: window.__gwFilters?.onlyMe === true,
+    seasonalityFilterEnabled: window.__gwFilters?.seasonal === true,
     showOsmBuildings: byId("toggleOsmBuildings")?.checked ?? true,
     showSurveyView: byId("toggleSurveyView")?.checked ?? true,
-    showPatchView: byId("togglePatchView")?.checked ?? true
+    showPatchView: byId("togglePatchView")?.checked ?? true,
+    smartQuestRouteEnabled: byId("toggleSmartQuestRoute")?.checked ?? true
   };
 
   localStorage.setItem("gw_ui_state", JSON.stringify(state));
@@ -549,12 +561,17 @@ function applySavedUIState() {
   if (byId("toggleOsmBuildings")) byId("toggleOsmBuildings").checked = s.showOsmBuildings ?? true;
   if (byId("toggleSurveyView")) byId("toggleSurveyView").checked = s.showSurveyView ?? true;
   if (byId("togglePatchView")) byId("togglePatchView").checked = s.showPatchView ?? true;
+  if (byId("toggleSmartQuestRoute"))
+    byId("toggleSmartQuestRoute").checked = s.smartQuestRouteEnabled ?? true;
   window.__gwState.showSurveyView = s.showSurveyView ?? true;
   window.__gwState.showPatchView = s.showPatchView ?? true;
+  window.__gwState.smartQuestRouteEnabled = s.smartQuestRouteEnabled ?? true;
   window.__gwState.verboseConsoleEnabled = s.verboseConsoleEnabled === true;
   window.__gwFilters = window.__gwFilters || {};
   window.__gwFilters.onlyMe = s.onlyMeFilterEnabled === true;
+  window.__gwFilters.seasonal = s.seasonalityFilterEnabled === true;
   window.__gwState.onlyMeFilterEnabled = window.__gwFilters.onlyMe;
+  window.__gwState.seasonalityFilterEnabled = window.__gwFilters.seasonal;
 
   const metric = s.heatMetric ?? "count";
   const radio = document.querySelector(`input[name="heatMetric"][value="${metric}"]`);

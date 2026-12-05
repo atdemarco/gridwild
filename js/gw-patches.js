@@ -26,6 +26,7 @@
   const PATCH_COMPLETENESS_MAX_SAMPLE_CELLS = 6000;
   const PATCH_COMPLETENESS_METADATA_MAX_CELLS = 3600;
   const PATCH_COMPLETENESS_CACHE_LIMIT = 220;
+  const PATCH_ECOLOGY_MAX_SAMPLE_CELLS = 720;
   const PATCH_HERE_SELECTION_SCAN_LIMIT = 3600;
   const PATCH_QUEST_TARGET_MAX_CELLS = 400;
   const PATCH_QUEST_SCAN_MAX_BBOX_CELLS = 120000;
@@ -36,6 +37,12 @@
   const PATCH_VIEW_OSM_CANDIDATE_LIMIT = 160;
   const PATCH_VIEW_INAT_PROJECT_LIMIT = 10;
   const PATCH_VIEW_INAT_GEOMETRY_CHECK_LIMIT = 16;
+  const PATCH_VIEW_INAT_FOV_PROJECT_LIMIT = 24;
+  const PATCH_VIEW_INAT_FOV_GEOMETRY_CHECK_LIMIT = 24;
+  const PATCH_VIEW_INAT_FOV_PLACE_PAGE_SIZE = 36;
+  const PATCH_VIEW_INAT_FOV_PLACE_LOOKUP_LIMIT = 10;
+  const PATCH_VIEW_INAT_FOV_PROJECTS_PER_PLACE_LIMIT = 10;
+  const PATCH_VIEW_INAT_FOV_SEARCH_POINTS_MAX = 9;
   const PATCH_VIEW_MIN_CANDIDATE_FOV_AREA_RATIO = 0.01;
   const PATCH_VIEW_MAX_OUTLINE_FOV_RATIO = 0.9;
   const PATCH_MENU_LONG_HOLD_MS = 620;
@@ -263,6 +270,35 @@
       project?.slug
     ].join(" ");
     return /\b(?:19|20)\d{2}\b/.test(haystack);
+  }
+
+  function isUnnamedOsmGreenspacePatch(patch) {
+    if (!isOsmPatch(patch)) return false;
+    const tags = patch?.metadata?.tags || {};
+    const labelSource = String(patch?.metadata?.osm_label_source || "").toLowerCase();
+    const name = String(patch?.name || patch?.display_name || "").trim();
+    if (labelSource !== "fallback" && !/^unnamed\b/i.test(name)) return false;
+
+    const kind = osmBoundaryKind(tags);
+    const tokens = osmKindTokens({ ...tags, kind });
+    return tokens.has("greenspace");
+  }
+
+  function filterUnnamedOsmGreenspaces(rows = [], options = {}) {
+    if (options.skipUnnamedGreenspaces !== true) return rows;
+    let skipped = 0;
+    const filtered = rows.filter((patch) => {
+      if (!isUnnamedOsmGreenspacePatch(patch)) return true;
+      skipped++;
+      return false;
+    });
+    if (options.debugSummary) {
+      options.debugSummary.unnamedGreenspaceFilter = {
+        skippedRows: skipped,
+        returnedRows: filtered.length
+      };
+    }
+    return filtered;
   }
 
   function patchBoundaryTheme(patch) {
@@ -766,10 +802,13 @@
 
   function schedulePatchCompletenessRetry(delayMs = 900) {
     if (state.patchCompletenessRetryTimer) return;
-    state.patchCompletenessRetryTimer = window.setTimeout(() => {
-      state.patchCompletenessRetryTimer = null;
-      render();
-    }, Math.max(120, Number(delayMs) || 900));
+    state.patchCompletenessRetryTimer = window.setTimeout(
+      () => {
+        state.patchCompletenessRetryTimer = null;
+        render();
+      },
+      Math.max(120, Number(delayMs) || 900)
+    );
   }
 
   function targetSortOrigin() {
@@ -1414,6 +1453,116 @@
     }
 
     return fallback;
+  }
+
+  function patchEcologySample(patch, options = {}) {
+    const rings = patchRings(patch).filter((ring) => Array.isArray(ring) && ring.length >= 3);
+    const bounds = patchCellBounds(rings);
+    if (!bounds) {
+      return {
+        cells: [],
+        bounds: null,
+        bboxCellCount: 0,
+        estimatedCellCount: 0,
+        sampled: false,
+        stride: 1
+      };
+    }
+
+    const bboxCellCount = (bounds.maxIx - bounds.minIx + 1) * (bounds.maxIy - bounds.minIy + 1);
+    const maxCells = Math.max(
+      60,
+      Math.min(2400, Number(options.maxCells) || PATCH_ECOLOGY_MAX_SAMPLE_CELLS)
+    );
+    const stride = Math.max(1, Math.ceil(Math.sqrt(bboxCellCount / maxCells)));
+    const cells = [];
+    const seen = new Set();
+
+    for (let iy = bounds.minIy; iy <= bounds.maxIy; iy += stride) {
+      for (let ix = bounds.minIx; ix <= bounds.maxIx; ix += stride) {
+        const center = cellCenterPoint(ix, iy);
+        if (!center || !pointInRings(center, rings)) continue;
+        const key = window.GridWildGrid?.cellKey?.(ix, iy) || `${ix},${iy}`;
+        seen.add(key);
+        cells.push({ ix, iy, key });
+      }
+    }
+
+    const centroidCell = patch?.centroid
+      ? window.GridWildGrid?.latLngToCell?.([patch.centroid.lat, patch.centroid.lng])
+      : null;
+    if (Number.isFinite(Number(centroidCell?.ix)) && Number.isFinite(Number(centroidCell?.iy))) {
+      const ix = Math.floor(Number(centroidCell.ix));
+      const iy = Math.floor(Number(centroidCell.iy));
+      const center = cellCenterPoint(ix, iy);
+      const key = window.GridWildGrid?.cellKey?.(ix, iy) || `${ix},${iy}`;
+      if (center && pointInRings(center, rings) && !seen.has(key)) {
+        cells.push({ ix, iy, key });
+      }
+    }
+
+    return {
+      cells,
+      bounds,
+      bboxCellCount,
+      estimatedCellCount: stride > 1 ? Math.round(cells.length * stride * stride) : cells.length,
+      sampled: stride > 1,
+      stride
+    };
+  }
+
+  async function getPatchEcology(id, options = {}) {
+    const patch = getPatch(id);
+    if (!patch) return null;
+
+    const rings = patchRings(patch);
+    const sample = patchEcologySample(patch, options);
+    let record = null;
+    let dataError = "";
+    try {
+      record = sample.cells.length
+        ? await window.GridWildGrid?.mergedGeneraRecordForCells?.(sample.cells, {
+            applyFilters: false
+          })
+        : null;
+    } catch (err) {
+      dataError = String(err?.message || "Cached ecology data could not be loaded.");
+      console.warn("Could not build saved Patch ecology profile:", err);
+    }
+    const metrics = record?.__metrics || {};
+    const activeSampleCells = Math.max(0, Number(metrics.nActiveSquares) || 0);
+    const activeRatio = sample.cells.length
+      ? Math.max(0, Math.min(1, activeSampleCells / sample.cells.length))
+      : 0;
+
+    return {
+      patch: plainClone(patch),
+      geometry: {
+        areaM2: ringsAreaM2(rings),
+        ringCount: rings.length,
+        pointCount: validRingPoints(rings).length,
+        bboxCellCount: sample.bboxCellCount,
+        estimatedCellCount: sample.estimatedCellCount,
+        sampledCellCount: sample.cells.length,
+        sampled: sample.sampled,
+        stride: sample.stride
+      },
+      metrics: {
+        ...metrics,
+        activeRatio,
+        active_ratio: activeRatio,
+        activeCells: activeSampleCells,
+        active_cells: activeSampleCells,
+        component_cell_count: sample.estimatedCellCount,
+        totalCells: sample.estimatedCellCount,
+        observers: Array.isArray(record?.top_observers) ? record.top_observers.length : 0
+      },
+      genera: Array.isArray(record?.genera) ? plainClone(record.genera) : [],
+      topObservers: Array.isArray(record?.top_observers)
+        ? plainClone(record.top_observers.slice(0, 8))
+        : [],
+      dataError
+    };
   }
 
   function patchCompletenessSignature(patch, bounds, cellCount, stride) {
@@ -2086,6 +2235,30 @@
 
   function isPatchAtLatLng(latlng) {
     return !!patchAtLatLng(latlng);
+  }
+
+  async function showPatchAtLatLng(latlng, options = {}) {
+    const point = normalizeLatLng(latlng);
+    if (!point) return [];
+
+    const patch = patchAtLatLng(point);
+    if (patch) {
+      setVisible(true);
+      selectPatch(patch);
+      if (!getPatch(patch.id)) highlightPatchRows([patch]);
+      return [patch];
+    }
+
+    const rows = await showPatchViewAtLatLng(point, {
+      ...options,
+      includeINatProjects: options.includeINatProjects === true
+    });
+    const exactPatch = rows.find((row) => pointInRings(point, patchRings(row))) || rows[0] || null;
+    if (!exactPatch) return [];
+
+    selectPatch(exactPatch);
+    highlightPatchRows([exactPatch]);
+    return [exactPatch];
   }
 
   function openPatchActionMenuAtLatLng(latlng, originalEvent = null) {
@@ -3118,12 +3291,16 @@
 
     const completeness = patchCompleteness(patch, rings);
     const completenessPending = completeness.pending === true;
-    const percentText = completenessPending ? "sync" : formatCompletenessPercent(completeness.percent);
+    const percentText = completenessPending
+      ? "sync"
+      : formatCompletenessPercent(completeness.percent);
     const percentWidth = completenessPending
       ? "100%"
       : `${Math.round(completeness.percent * 1000) / 10}%`;
     const title = patchTitle(patch);
-    const color = completenessPending ? "rgba(255,232,164,0.56)" : completenessColor(completeness.percent);
+    const color = completenessPending
+      ? "rgba(255,232,164,0.56)"
+      : completenessColor(completeness.percent);
     const theme = patchBoundaryTheme(patch);
     const targetLayer = options.layer || state.layer;
     if (!targetLayer) return;
@@ -3183,6 +3360,14 @@
     [state.layer, state.peekLayer].forEach((group) => {
       group?.eachLayer?.(updatePatchLabelMarker);
     });
+  }
+
+  function openPatchQuestMenu(patchOrId, anchor = {}) {
+    const patch =
+      patchOrId && typeof patchOrId === "object" ? patchOrId : getPatch(String(patchOrId || ""));
+    if (!patch?.id) return false;
+    openPatchQuestTypeMenu(patch, anchor);
+    return true;
   }
 
   function requestPatchLabelPositionUpdate() {
@@ -3284,11 +3469,14 @@
     });
     const seen = new Set();
 
-    const rows = [...savedRows, ...candidateRows].filter((patch) => {
-      if (!patch?.id || seen.has(patch.id)) return false;
-      seen.add(patch.id);
-      return patchIntersectsBounds(patch, bounds);
-    });
+    const rows = filterUnnamedOsmGreenspaces(
+      [...savedRows, ...candidateRows].filter((patch) => {
+        if (!patch?.id || seen.has(patch.id)) return false;
+        seen.add(patch.id);
+        return patchIntersectsBounds(patch, bounds);
+      }),
+      options
+    );
     const limitedRows = Number.isFinite(Number(viewCandidateLimit))
       ? rows.slice(0, Math.max(0, Number(viewCandidateLimit)))
       : rows;
@@ -3529,7 +3717,9 @@
 
   async function nearbyINatProjectPatchCandidates(options = {}) {
     if (!window.map?.getBounds || !window.L) return [];
-    const bounds = expandLatLngBounds(window.map.getBounds(), Number(options.marginRatio) || 0.08);
+    const bounds = options.bounds?.isValid?.()
+      ? options.bounds
+      : expandLatLngBounds(window.map.getBounds(), Number(options.marginRatio) || 0.08);
     const origin =
       normalizeLatLng(options.origin) || boundsCenterLatLng(bounds) || nearbySearchOrigin();
     const debug = options.debugSummary ? (options.debugSummary.inat = { mode: "view" }) : null;
@@ -3539,8 +3729,13 @@
       origin,
       bounds,
       rejectOversize: options.rejectOversize === undefined ? false : options.rejectOversize,
-      geometryCheckLimit: options.geometryCheckLimit || PATCH_VIEW_INAT_GEOMETRY_CHECK_LIMIT,
-      resultLimit: options.resultLimit || PATCH_VIEW_INAT_PROJECT_LIMIT,
+      geometryCheckLimit: options.geometryCheckLimit || PATCH_VIEW_INAT_FOV_GEOMETRY_CHECK_LIMIT,
+      resultLimit: options.resultLimit || PATCH_VIEW_INAT_FOV_PROJECT_LIMIT,
+      placePerPage: options.placePerPage || PATCH_VIEW_INAT_FOV_PLACE_PAGE_SIZE,
+      placeLimit: options.placeLimit || PATCH_VIEW_INAT_FOV_PLACE_LOOKUP_LIMIT,
+      projectsPerPlaceLimit:
+        options.projectsPerPlaceLimit || PATCH_VIEW_INAT_FOV_PROJECTS_PER_PLACE_LIMIT,
+      searchPointLimit: options.searchPointLimit || PATCH_VIEW_INAT_FOV_SEARCH_POINTS_MAX,
       debug
     });
     const rows = projects
@@ -4264,11 +4459,25 @@
           <div class="gw-quest-status-line"><span>Distance</span><span>${esc(formatDistance(distanceM(locationOrigin(), displayPatch.centroid)))}</span></div>
           <div class="gw-quest-status-line"><span>Source</span><span>${esc(displayPatch.source_label || displayPatch.source || "manual")}</span></div>
         </div>
+        <button class="gw-patch-binocular-link" id="gwPatchZoomBtn" type="button">
+          <svg viewBox="0 0 64 40" aria-hidden="true" focusable="false">
+            <path d="M12 13 20 6h8v10l-6 17H8l4-20Zm40 0-8-7h-8v10l6 17h14l-4-20Z"></path>
+            <path d="M26 16h12M22 33a7 7 0 1 1-14 0M56 33a7 7 0 1 1-14 0"></path>
+          </svg>
+          <span>Zoom in</span>
+        </button>
         ${renderPatchChildrenList(displayPatch)}
         ${renderPatchSubscriptionControls(patch)}
+        <button class="gw-patch-explore-launch" id="gwPatchExploreBtn" type="button">
+          <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+            <circle cx="32" cy="32" r="25"></circle>
+            <path d="M32 28v19"></path>
+            <circle cx="32" cy="19" r="2.5" class="gw-patch-explore-icon-dot"></circle>
+          </svg>
+          <span>Explore Patch</span>
+        </button>
         <div class="gw-quest-actions gw-quest-actions-four">
           <button class="gw-quest-btn secondary" id="gwPatchCloseBtn" type="button">Close</button>
-          <button class="gw-quest-btn secondary" id="gwPatchMapBtn" type="button">Map</button>
           <button class="gw-quest-btn secondary" id="gwPatchHomeBtn" type="button">${home ? "Home" : "Make Home"}</button>
           ${home ? `<button class="gw-quest-btn secondary" id="gwPatchUnsetHomeBtn" type="button">Unset Home</button>` : ""}
           <button class="gw-quest-btn danger" id="gwPatchRemoveBtn" type="button">Remove</button>
@@ -4286,9 +4495,17 @@
       if (evt.target === root) root.remove();
     };
     root.querySelector("#gwPatchCloseBtn").onclick = () => root.remove();
-    root.querySelector("#gwPatchMapBtn").onclick = () => {
+    root.querySelector("#gwPatchZoomBtn").onclick = () => {
       focusPatch(id);
       minimizePatchDetail(root, patch);
+    };
+    root.querySelector("#gwPatchExploreBtn").onclick = () => {
+      if (!window.GridWildPatchExplorer?.open) {
+        toast("Patch explorer is still loading.");
+        return;
+      }
+      root.remove();
+      window.GridWildPatchExplorer.open(id, { latlng });
     };
     root.querySelector("#gwPatchHomeBtn").onclick = () => {
       setHomePatch(id);
@@ -5547,12 +5764,30 @@
     return sortedRows;
   }
 
-  function fovProjectSearchPoints(bounds, origin) {
+  function fovProjectSearchPoints(bounds, origin, limit = INAT_PROJECT_FOV_SEARCH_POINTS_MAX) {
     if (!bounds?.isValid?.()) return origin ? [origin] : [];
 
     const center = bounds.getCenter();
-    const raw = [{ lat: center.lat, lng: center.lng }, origin].filter(Boolean);
+    const north = bounds.getNorth();
+    const south = bounds.getSouth();
+    const east = bounds.getEast();
+    const west = bounds.getWest();
+    const midLat = center.lat;
+    const midLng = center.lng;
+    const raw = [
+      { lat: center.lat, lng: center.lng },
+      origin,
+      { lat: north, lng: west },
+      { lat: north, lng: east },
+      { lat: south, lng: west },
+      { lat: south, lng: east },
+      { lat: north, lng: midLng },
+      { lat: south, lng: midLng },
+      { lat: midLat, lng: west },
+      { lat: midLat, lng: east }
+    ].filter(Boolean);
     const seen = new Set();
+    const maxPoints = Math.max(1, Number(limit) || INAT_PROJECT_FOV_SEARCH_POINTS_MAX);
     return raw
       .filter((point) => {
         const lat = Number(point.lat);
@@ -5563,7 +5798,7 @@
         seen.add(key);
         return true;
       })
-      .slice(0, INAT_PROJECT_FOV_SEARCH_POINTS_MAX);
+      .slice(0, maxPoints);
   }
 
   function mergeProjectCandidates(groups = []) {
@@ -5647,17 +5882,19 @@
     let projects = [];
 
     if (options.nearby) {
-      const points = fovProjectSearchPoints(bounds, origin);
+      const points = fovProjectSearchPoints(bounds, origin, options.searchPointLimit);
       const settled = [];
 
       try {
         const places = await fetchINatPlacesInBounds(bounds, {
           maxSizeBounds,
-          rejectOversize: options.rejectOversize
+          rejectOversize: options.rejectOversize,
+          perPage: options.placePerPage || INAT_PLACE_NEARBY_PAGE_SIZE
         });
         const placeProjects = await fetchINatProjectCandidatesForPlaces(places, {
           query,
-          perPage: INAT_PROJECTS_PER_PLACE_LIMIT
+          placeLimit: options.placeLimit || INAT_PLACE_PROJECT_LOOKUP_LIMIT,
+          perPage: options.projectsPerPlaceLimit || INAT_PROJECTS_PER_PLACE_LIMIT
         });
         settled.push({ status: "fulfilled", value: placeProjects });
       } catch (err) {
@@ -6013,15 +6250,18 @@
     formatDistance,
     getHomePatch,
     getLastDiscoveryDebug: () => plainClone(state.lastDiscoveryDebug),
+    getPatchEcology,
     getPatch,
     getPatches: () => patchesWithDistance(),
     isVisible: () => state.layerVisible,
     showPatchViewAtLatLng,
+    showPatchAtLatLng,
     showLocalPatchHighlights,
     clearLocalPatchHighlights,
     shouldSuppressHudActionMenu,
     isPatchAtLatLng,
     openPatchActionMenuAtLatLng,
+    openPatchQuestMenu,
     blinkLocalPatches,
     patchQuestTargetCells,
     startPatchFillQuest,

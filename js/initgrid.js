@@ -43,6 +43,7 @@ let gridHeatCtx = null;
 let gridHeatRaf = null;
 let gridHeatPendingRenderOptions = null;
 let gridHeatThrottleTimer = null;
+let gridHeatLoadingRetryTimer = null;
 let gridHeatLastRenderAt = 0;
 let gridHeatRenderAttempt = 0;
 let gridHeatLastRenderState = null;
@@ -69,7 +70,7 @@ const GRID_HEAT_INTERACTION_RENDER_INTERVAL_MS = 80;
 const GRID_HEAT_STALE_FRAME_MAX_MS = 9000;
 const COARSE_HEAT_AUTO_SCALE_PX = 118;
 const COARSE_HEAT_AUTO_HYSTERESIS_ZOOM_DELTA = 0.18;
-const COARSE_HEAT_AUTO_BIN_SIZES = [4, 8, 16, 32, 64];
+const COARSE_HEAT_AUTO_BIN_SIZES = [2, 4, 8, 16, 32, 64];
 const COARSE_HEAT_AUTO_STEPS = [
   { scaleFt: 42240, binSize: 64 },
   { scaleFt: 21120, binSize: 32 },
@@ -78,9 +79,8 @@ const COARSE_HEAT_AUTO_STEPS = [
   { maxZoomMultiplier: 0.06, binSize: 10 },
   { maxZoomMultiplier: 0.13, binSize: 8 },
   { maxZoomMultiplier: 0.25, binSize: 6 },
-  { maxZoomMultiplier: 0.5, binSize: 8 },
-  { scaleFt: 1320, binSize: 4 },
-  { scaleFt: 200, binSize: 2 }
+  { scaleFt: 900, binSize: 4 },
+  { scaleFt: 600, binSize: 2 }
 ];
 const COARSE_HEAT_TILE_BINS = 32;
 const COARSE_HEAT_TILE_CACHE_MAX = 96;
@@ -104,7 +104,7 @@ const PMTILES_HEAT_MODULE_URLS = {
   pbf: "/vendor/pmtiles/pbf-3.3.0.esm.js"
 };
 const PMTILES_HEAT_TILE_CACHE_MAX = 256;
-const PMTILES_HEAT_TILE_BUDGET = 72;
+const PMTILES_HEAT_TILE_BUDGET = 112;
 const PMTILES_HEAT_TILE_PAD_RATIO = 0.25;
 const PMTILES_HEAT_FINE_Z19_MIN_MULTIPLIER = 2.75;
 const PMTILES_HEAT_FINE_Z19_TILE_BUDGET = 192;
@@ -113,6 +113,7 @@ const PMTILES_HEAT_STARTUP_GRACE_MS = 12000;
 const PMTILES_HEAT_NEW_TILE_BUDGET = 8;
 const PMTILES_HEAT_FEATURE_BUDGET = 45000;
 const PMTILES_FINE_METRIC_CACHE_MAX = 80000;
+const PYRITE_HEAT_RUNTIME_CELL_BUDGET = 80000;
 const COARSE_PMTILES_TILE_CACHE_MAX = 160;
 const COARSE_PMTILES_TILE_BUDGET = 96;
 const COARSE_PMTILES_NEW_TILE_BUDGET = 36;
@@ -153,7 +154,7 @@ window.GridWildCanvasPerf = (function (existing = {}) {
   }
 
   function normalizeHalfTurnDeg(deg) {
-    const n = Math.abs(((Number(deg) || 0) % 180 + 180) % 180);
+    const n = Math.abs((((Number(deg) || 0) % 180) + 180) % 180);
     return n > 90 ? 180 - n : n;
   }
 
@@ -461,6 +462,27 @@ function restoreGridHeatStaleFrame(frame, reason) {
 
 function isGridHeatPendingOutcome(outcome) {
   return ["pending", "overBudget", "missing", "unavailable"].includes(outcome?.status);
+}
+
+function isGridHeatLoadingOutcome(outcome) {
+  if (!outcome || outcome.status !== "pending") return false;
+  return (
+    (Number(outcome.pendingTiles) || 0) > 0 ||
+    (Number(outcome.deferredTiles) || 0) > 0 ||
+    (Number(outcome.requestedMissingTiles) || 0) > 0 ||
+    (Number(outcome.pendingSources) || 0) > 0
+  );
+}
+
+function scheduleGridHeatLoadingRetry(reason = "heat-loading", delayMs = 180) {
+  if (gridHeatLoadingRetryTimer) return;
+  gridHeatLoadingRetryTimer = window.setTimeout(
+    () => {
+      gridHeatLoadingRetryTimer = null;
+      scheduleGridHeatCanvasRender({ force: true, reason });
+    },
+    Math.max(60, Number(delayMs) || 180)
+  );
 }
 
 window.setShimmerVisible = function (show = true) {
@@ -1071,56 +1093,67 @@ window.GridWildGrid =
     }
 
     function filteredSquareGeneraRecord(rec, taxa) {
-      if (!rec || !taxa?.length) return rec;
+      if (!rec) return null;
 
-      const selected = new Set(taxa);
-      const genera = (Array.isArray(rec.genera) ? rec.genera : []).filter((row) =>
-        selected.has(row?.iconic_taxon_name || "Unknown")
-      );
+      let filtered = rec;
+      if (taxa?.length) {
+        const selected = new Set(taxa);
+        const genera = (Array.isArray(filtered.genera) ? filtered.genera : []).filter((row) =>
+          selected.has(row?.iconic_taxon_name || "Unknown")
+        );
 
-      if (!genera.length) return null;
+        if (!genera.length) return null;
 
-      const totalCount = (Array.isArray(rec.genera) ? rec.genera : []).reduce(
-        (sum, row) => sum + (Number(row?.count) || 0),
-        0
-      );
-      const filteredCount = genera.reduce((sum, row) => sum + (Number(row?.count) || 0), 0);
-      const ratio = totalCount > 0 ? Math.max(0, Math.min(1, filteredCount / totalCount)) : 1;
+        const totalCount = (Array.isArray(filtered.genera) ? filtered.genera : []).reduce(
+          (sum, row) => sum + (Number(row?.count) || 0),
+          0
+        );
+        const filteredCount = genera.reduce((sum, row) => sum + (Number(row?.count) || 0), 0);
+        const ratio = totalCount > 0 ? Math.max(0, Math.min(1, filteredCount / totalCount)) : 1;
 
-      const topObservers = (Array.isArray(rec.top_observers) ? rec.top_observers : [])
-        .map((row) => ({
-          ...row,
-          count: Math.round((Number(row?.count) || 0) * ratio),
-          species: Math.max(1, Math.round((Number(row?.species) || 0) * ratio))
-        }))
-        .filter((row) => row.count > 0);
+        const topObservers = (Array.isArray(filtered.top_observers) ? filtered.top_observers : [])
+          .map((row) => ({
+            ...row,
+            count: Math.round((Number(row?.count) || 0) * ratio),
+            species: Math.max(1, Math.round((Number(row?.species) || 0) * ratio))
+          }))
+          .filter((row) => row.count > 0);
 
-      const filteredMetrics = window.GWMetrics?.buildSquareMetrics
-        ? window.GWMetrics.buildSquareMetrics({ ...rec, genera })
-        : null;
-      const observerBase = Number(rec.__metrics?.observers) || Number(rec.n_observers) || 0;
-      const captiveBase = Number(rec.__metrics?.n_captive) || Number(rec.n_captive) || 0;
+        const filteredMetrics = window.GWMetrics?.buildSquareMetrics
+          ? window.GWMetrics.buildSquareMetrics({ ...filtered, genera })
+          : null;
+        const observerBase =
+          Number(filtered.__metrics?.observers) || Number(filtered.n_observers) || 0;
+        const captiveBase =
+          Number(filtered.__metrics?.n_captive) || Number(filtered.n_captive) || 0;
 
-      return {
-        ...rec,
-        genera,
-        top_observers: topObservers,
-        __metrics: filteredMetrics
-          ? {
-              ...(rec.__metrics || {}),
-              ...filteredMetrics,
-              observers: Math.round(observerBase * ratio),
-              n_captive: Math.round(captiveBase * ratio),
-              source: rec.__metrics?.source || rec.source || "metadata_filter"
-            }
-          : null
-      };
+        filtered = {
+          ...filtered,
+          genera,
+          top_observers: topObservers,
+          __metrics: filteredMetrics
+            ? {
+                ...(filtered.__metrics || {}),
+                ...filteredMetrics,
+                observers: Math.round(observerBase * ratio),
+                n_captive: Math.round(captiveBase * ratio),
+                source: filtered.__metrics?.source || filtered.source || "metadata_filter"
+              }
+            : null
+        };
+      }
+
+      if (window.GridWildSeasonalityFilter?.isActive?.()) {
+        return window.GridWildSeasonalityFilter.filterGeneraRecord(filtered);
+      }
+      return filtered;
     }
 
     function activeFilterSignature() {
       return [
         window.__gwFilters?.onlyMe === true ? "me" : "all",
-        selectedIconicTaxa().sort().join(",")
+        selectedIconicTaxa().sort().join(","),
+        window.GridWildSeasonalityFilter?.signature?.() || "season:off"
       ].join("|");
     }
 
@@ -1151,14 +1184,13 @@ window.GridWildGrid =
       const taxa = options.applyFilters ? selectedIconicTaxa() : [];
 
       if (options.applyFilters) {
-        if (taxa.length) {
-          records = records.map((rec) => filteredSquareGeneraRecord(rec, taxa)).filter(Boolean);
-        }
+        records = records.map((rec) => filteredSquareGeneraRecord(rec, taxa)).filter(Boolean);
       }
 
       const pyriteRecords =
         window.GridWildPyriteLake?.recordsForBounds?.(bounds, {
-          iconicTaxa: taxa
+          iconicTaxa: taxa,
+          seasonality: options.applyFilters === true
         }) || [];
       records = records.concat(pyriteRecords);
 
@@ -1193,7 +1225,7 @@ window.GridWildGrid =
       let records = (await Promise.all(jobs)).filter(Boolean);
       const taxa = options.applyFilters ? selectedIconicTaxa() : [];
 
-      if (options.applyFilters && taxa.length) {
+      if (options.applyFilters) {
         records = records.map((rec) => filteredSquareGeneraRecord(rec, taxa)).filter(Boolean);
       }
 
@@ -2849,6 +2881,7 @@ window.GridWildMeOverlayFilter =
 
       const taxa = new Set(selectedTaxa());
       return (window.GridWildRecentINat?.getRecentObservations?.() || []).filter((obs) => {
+        if (window.GridWildSeasonalityFilter?.observationInSeason?.(obs) === false) return false;
         const cell = cellForObservation(obs);
         if (!cell) return false;
         if (
@@ -3033,13 +3066,18 @@ window.GridWildMeOverlayFilter =
 
     function buildCache() {
       const observations = window.GridWildRecentINat?.getRecentObservations?.() || [];
-      const nextSignature = obsSignature(observations);
+      const nextSignature = [
+        obsSignature(observations),
+        window.GridWildSeasonalityFilter?.signature?.() || "season:off"
+      ].join("|");
       if (cache && signature === nextSignature) return cache;
 
       signature = nextSignature;
       cache = new Map();
 
       for (const obs of observations) {
+        if (window.GridWildSeasonalityFilter?.observationInSeason?.(obs) === false) continue;
+
         const lat = Number(obs?.lat);
         const lng = Number(obs?.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
@@ -3156,9 +3194,179 @@ window.GridWildMeOverlayFilter =
     };
   })();
 
+window.GridWildSeasonalityFilter =
+  window.GridWildSeasonalityFilter ||
+  (function () {
+    const MONTH_COUNT = 12;
+
+    function isActive() {
+      return window.__gwFilters?.seasonal === true;
+    }
+
+    function activeMonthIndexes(date = new Date()) {
+      const month = Number(date.getMonth());
+      const current = Number.isFinite(month) ? month : new Date().getMonth();
+      return [(current + MONTH_COUNT - 1) % MONTH_COUNT, current, (current + 1) % MONTH_COUNT];
+    }
+
+    function signature() {
+      return isActive() ? `season:${activeMonthIndexes().join(",")}` : "season:off";
+    }
+
+    function monthTotals(values) {
+      const totals = Array.isArray(values) ? values.map((value) => Number(value) || 0) : [];
+      while (totals.length < MONTH_COUNT) totals.push(0);
+      return totals.slice(0, MONTH_COUNT);
+    }
+
+    function selectedMonthTotal(values) {
+      const totals = monthTotals(values);
+      return activeMonthIndexes().reduce((sum, index) => sum + (Number(totals[index]) || 0), 0);
+    }
+
+    function seasonalMonthTotals(values) {
+      const totals = monthTotals(values);
+      const selected = new Set(activeMonthIndexes());
+      return totals.map((value, index) => (selected.has(index) ? Number(value) || 0 : 0));
+    }
+
+    function scaleCount(value, ratio) {
+      const scaled = Math.round((Number(value) || 0) * ratio);
+      return scaled > 0 ? scaled : 0;
+    }
+
+    function observationMonth(obs) {
+      const raw = obs?.observed_on || obs?.time_observed_at || obs?.created_at || "";
+      const ms = raw ? Date.parse(raw) : 0;
+      if (!Number.isFinite(ms) || ms <= 0) return null;
+      const month = new Date(ms).getUTCMonth();
+      return month >= 0 && month < MONTH_COUNT ? month : null;
+    }
+
+    function observationInSeason(obs) {
+      if (!isActive()) return true;
+      const month = observationMonth(obs);
+      return month != null && activeMonthIndexes().includes(month);
+    }
+
+    function filterGeneraRows(rows = []) {
+      if (!isActive()) return rows;
+      return (Array.isArray(rows) ? rows : [])
+        .map((row) => {
+          const count = selectedMonthTotal(row?.month_counts);
+          if (count <= 0) return null;
+          return {
+            ...row,
+            count,
+            month_counts: seasonalMonthTotals(row?.month_counts)
+          };
+        })
+        .filter(Boolean);
+    }
+
+    function filterGeneraRecord(record) {
+      if (!isActive() || !record) return record;
+      const sourceRows = Array.isArray(record.genera)
+        ? record.genera
+        : record.genera
+          ? [record.genera]
+          : [];
+      const genera = filterGeneraRows(sourceRows);
+      if (!genera.length) return null;
+
+      const sourceCount = sourceRows.reduce((sum, row) => sum + (Number(row?.count) || 0), 0);
+      const filteredCount = genera.reduce((sum, row) => sum + (Number(row?.count) || 0), 0);
+      const ratio = sourceCount > 0 ? Math.max(0, Math.min(1, filteredCount / sourceCount)) : 1;
+      const topObservers = (Array.isArray(record.top_observers) ? record.top_observers : [])
+        .map((row) => ({
+          ...row,
+          count: scaleCount(row?.count, ratio),
+          species: Math.max(1, scaleCount(row?.species, ratio))
+        }))
+        .filter((row) => row.count > 0);
+      const metrics = window.GWMetrics?.buildSquareMetrics
+        ? window.GWMetrics.buildSquareMetrics({ ...record, genera })
+        : null;
+
+      return {
+        ...record,
+        genera,
+        top_observers: topObservers,
+        __metrics: metrics
+          ? {
+              ...(record.__metrics || {}),
+              ...metrics,
+              observers: scaleCount(record.__metrics?.observers ?? record.observers, ratio),
+              n_captive: scaleCount(record.__metrics?.n_captive ?? record.n_captive, ratio),
+              source: record.__metrics?.source || record.source || "seasonality_filter"
+            }
+          : null
+      };
+    }
+
+    function metricsForCell(_ix, _iy, baseMetrics = null) {
+      if (!isActive()) return baseMetrics;
+      if (!hasGridMetricSignal(baseMetrics)) return null;
+
+      const totals = monthTotals(baseMetrics.month_totals);
+      const seasonalCount = selectedMonthTotal(totals);
+      const total = totals.reduce((sum, value) => sum + (Number(value) || 0), 0);
+      if (total <= 0 || seasonalCount <= 0) return null;
+
+      const ratio = Math.max(0, Math.min(1, seasonalCount / total));
+      const iconicCounts = {};
+      for (const [key, value] of Object.entries(baseMetrics.iconic_counts || {})) {
+        const count = scaleCount(value, ratio);
+        if (count > 0) iconicCounts[key] = count;
+      }
+      const monthWindowTotals = seasonalMonthTotals(totals);
+      const peak = Math.max(...monthWindowTotals);
+      const dominant =
+        Object.entries(iconicCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+        baseMetrics.dominant_iconic ||
+        "Unknown";
+
+      return {
+        ...baseMetrics,
+        count: seasonalCount,
+        total_count: seasonalCount,
+        species: Math.max(1, scaleCount(baseMetrics.species ?? baseMetrics.genera, ratio)),
+        genera: Math.max(1, scaleCount(baseMetrics.genera ?? baseMetrics.species, ratio)),
+        observers: scaleCount(baseMetrics.observers, ratio),
+        n_captive: scaleCount(baseMetrics.n_captive, ratio),
+        iconic_counts: iconicCounts,
+        dominant_iconic: dominant,
+        iconic_n: Object.keys(iconicCounts).length,
+        month_totals: monthWindowTotals,
+        peak_month: monthWindowTotals.indexOf(peak) + 1,
+        seasonal_strength: seasonalCount ? peak / seasonalCount : 0,
+        month_entropy: metricEntropy(monthWindowTotals),
+        nActiveSquares: seasonalCount > 0 ? Number(baseMetrics.nActiveSquares) || 1 : 0,
+        activity_score:
+          Math.log1p(seasonalCount) *
+          (1 + Math.max(1, scaleCount(baseMetrics.genera ?? baseMetrics.species, ratio)) * 0.05),
+        source: baseMetrics.source || "seasonality_filter"
+      };
+    }
+
+    return {
+      isActive,
+      activeMonthIndexes,
+      filterGeneraRecord,
+      filterGeneraRows,
+      metricsForCell,
+      observationInSeason,
+      signature
+    };
+  })();
+
 function getDisplayMetricsForCell(ix, iy, baseMetrics = {}, options = {}) {
   if (window.GridWildMeOverlayFilter?.isActive?.()) {
-    return window.GridWildMeOverlayFilter.metricsForCell(ix, iy);
+    return window.GridWildSeasonalityFilter?.metricsForCell?.(
+      ix,
+      iy,
+      window.GridWildMeOverlayFilter.metricsForCell(ix, iy)
+    );
   }
 
   const staticMetrics = hasGridMetricSignal(baseMetrics)
@@ -3166,10 +3374,15 @@ function getDisplayMetricsForCell(ix, iy, baseMetrics = {}, options = {}) {
     : null;
   const pyriteMetrics =
     window.GridWildPyriteLake?.getMetricsForCell?.(ix, iy, {
-      iconicTaxa: window.GridWildIconicOverlayFilter?.selectedTaxa?.() || []
+      iconicTaxa: window.GridWildIconicOverlayFilter?.selectedTaxa?.() || [],
+      seasonality: window.GridWildSeasonalityFilter?.isActive?.() === true
     }) || null;
 
-  return mergeDisplayMetricRecords([staticMetrics, pyriteMetrics]);
+  return window.GridWildSeasonalityFilter?.metricsForCell?.(
+    ix,
+    iy,
+    mergeDisplayMetricRecords([staticMetrics, pyriteMetrics])
+  );
 }
 
 function hasGridMetricSignal(metrics) {
@@ -4443,6 +4656,9 @@ if (window.GridWildMapMotionQueue?.subscribe) {
 window.addEventListener("gridwild:mapbearingchange", () => {
   scheduleGridHeatCanvasRender({ force: true, reason: "map-bearing-changed" });
 });
+window.addEventListener("gwPyriteLakeUpdated", () => {
+  scheduleGridHeatCanvasRender({ force: true, reason: "pyrite-lake-updated" });
+});
 map.on("movestart zoomstart", beginGridHeatMotion);
 map.on("moveend zoomend", endGridHeatMotion);
 map.on("zoomend resize moveend", updateGrid);
@@ -4739,6 +4955,20 @@ window.enableGridRPGPopup = function enableGridRPGPopup() {
 async function __onGridDblClick(e) {
   if (e?.originalEvent?.preventDefault) e.originalEvent.preventDefault();
   if (e?.originalEvent?.stopPropagation) e.originalEvent.stopPropagation();
+
+  if (window.GridWildPatches?.showPatchAtLatLng) {
+    const rows =
+      (await window.GridWildPatches.showPatchAtLatLng(e.latlng, {
+        includeINatProjects: false,
+        debug: true
+      })) || [];
+    if (typeof window.showGridWildToast === "function") {
+      window.showGridWildToast(
+        rows.length ? "Showing patch here." : "No patch geometry found here."
+      );
+    }
+    return;
+  }
 
   if (window.GridWildHudActionMenu?.showPatchHere) {
     await window.GridWildHudActionMenu.showPatchHere(e.latlng);
@@ -7051,7 +7281,9 @@ function coarseHeatLensNeedsRichMetrics(lens = window.__gwState?.activeLens || "
 
 function shouldRenderMetadataShardHeat(lens = window.__gwState?.activeLens || "classic") {
   return (
-    window.GridWildIconicOverlayFilter?.isActive?.() === true || heatLensNeedsRichMetrics(lens)
+    window.GridWildIconicOverlayFilter?.isActive?.() === true ||
+    heatLensNeedsRichMetrics(lens) ||
+    window.GridWildSeasonalityFilter?.isActive?.() === true
   );
 }
 
@@ -7072,6 +7304,7 @@ function getCoarseRichHydrationSignature() {
     `lens:${state.activeLens || "classic"}`,
     `me:${filters.onlyMe === true ? 1 : 0}`,
     `taxa:${taxa}`,
+    window.GridWildSeasonalityFilter?.signature?.() || "season:off",
     `pyrite:${window.GridWildPyriteLake?.isEnabled?.() === true ? 1 : 0}`
   ].join("|");
 }
@@ -7188,6 +7421,7 @@ function getCoarseHeatCacheSignature() {
     `lens:${state.activeLens || "classic"}`,
     `me:${filters.onlyMe === true ? 1 : 0}`,
     `taxa:${taxa}`,
+    window.GridWildSeasonalityFilter?.signature?.() || "season:off",
     `pyrite:${window.GridWildPyriteLake?.isEnabled?.() === true ? 1 : 0}`,
     `chunks:${dataVersions.superchunks}`,
     `rich:${dataVersions.rich}`
@@ -8015,6 +8249,9 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
   let tileHits = 0;
   let featureCount = 0;
   let requestedMissingTiles = 0;
+  let pyriteMergedBins = 0;
+  let pyriteOnlyBins = 0;
+  const pyriteCoarseCache = shouldMergePyriteIntoPMTilesHeat() ? new Map() : null;
 
   for (const { source, z, range } of sourceRanges) {
     for (let x = range.startX; x <= range.endX; x++) {
@@ -8064,7 +8301,21 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
           }
           seenCells.add(cell.key);
 
-          const metrics = precomputedCoarseMetrics(cell);
+          const baseMetrics = precomputedCoarseMetrics(cell);
+          const mergedMetrics = mergePyriteIntoCoarseMetrics(
+            baseMetrics,
+            cell.ix,
+            cell.iy,
+            binSize,
+            pyriteCoarseCache
+          );
+          if (mergedMetrics !== baseMetrics) pyriteMergedBins++;
+          const metrics = window.GridWildSeasonalityFilter?.metricsForCell?.(
+            cell.ix,
+            cell.iy,
+            mergedMetrics
+          );
+          if (!hasGridMetricSignal(metrics)) continue;
           const heatValue = getHeatValueForCell(metrics);
           if (heatValue <= 0) continue;
           items.push({
@@ -8077,6 +8328,12 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
         }
       }
     }
+  }
+
+  if (shouldMergePyriteIntoPMTilesHeat()) {
+    const pyriteItems = pyriteCoarseHeatItemsForView(view, binSize, seenCells, pyriteCoarseCache);
+    pyriteOnlyBins = pyriteItems.length;
+    items.push(...pyriteItems);
   }
 
   if (!items.length) {
@@ -8092,7 +8349,9 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
       pendingTiles,
       deferredTiles,
       emptyTiles,
-      requestedMissingTiles
+      requestedMissingTiles,
+      pyriteMergedBins,
+      pyriteOnlyBins
     });
     return 0;
   }
@@ -8135,7 +8394,9 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
     pendingTiles,
     deferredTiles,
     emptyTiles,
-    requestedMissingTiles
+    requestedMissingTiles,
+    pyriteMergedBins,
+    pyriteOnlyBins
   });
   return painted;
 }
@@ -8969,7 +9230,13 @@ function collectMetadataFilteredHeatItems(chunks, range) {
       }
 
       const key = `${ix},${iy}`;
-      const baseMetrics = rec.__metrics || buildRichMetricsForGeneraRecord(ix, iy, rec);
+      const filteredRec =
+        window.GridWildSeasonalityFilter?.isActive?.() === true
+          ? window.GridWildSeasonalityFilter.filterGeneraRecord(rec)
+          : rec;
+      if (!filteredRec) continue;
+      const baseMetrics =
+        filteredRec.__metrics || buildRichMetricsForGeneraRecord(ix, iy, filteredRec);
       const displayMetrics = getDisplayMetricsForCell(ix, iy, baseMetrics, {
         requestMissingRecord: false
       });
@@ -9363,6 +9630,160 @@ function drawPMTilesHeatItem(item, fogOn) {
   return true;
 }
 
+function shouldMergePyriteIntoPMTilesHeat() {
+  return window.GridWildPyriteLake?.isEnabled?.() === true;
+}
+
+function pyriteFineRangeCellCount(range) {
+  if (!range) return 0;
+  const cols = Math.max(0, Number(range.maxIx) - Number(range.minIx) + 1);
+  const rows = Math.max(0, Number(range.maxIy) - Number(range.minIy) + 1);
+  return cols * rows;
+}
+
+function pyriteRecordsForFineRange(range) {
+  if (!shouldMergePyriteIntoPMTilesHeat()) return [];
+  if (pyriteFineRangeCellCount(range) > PYRITE_HEAT_RUNTIME_CELL_BUDGET) return [];
+  return (
+    window.GridWildPyriteLake?.recordsForBounds?.(range, {
+      iconicTaxa: window.GridWildIconicOverlayFilter?.selectedTaxa?.() || [],
+      seasonality: window.GridWildSeasonalityFilter?.isActive?.() === true
+    }) || []
+  );
+}
+
+function pmtilesHeatItemWithRuntimeMetrics(item) {
+  if (
+    !shouldMergePyriteIntoPMTilesHeat() &&
+    window.GridWildSeasonalityFilter?.isActive?.() !== true
+  ) {
+    return item;
+  }
+  const metrics = getDisplayMetricsForCell(item.ix, item.iy, item.metrics, {
+    requestMissingRecord: false
+  });
+  if (!hasGridMetricSignal(metrics)) return null;
+  return metrics === item.metrics ? item : { ...item, metrics };
+}
+
+function pyriteFineHeatItemsForRange(range, seenCells) {
+  const records = pyriteRecordsForFineRange(range);
+  if (!records.length) return [];
+
+  const items = [];
+  for (const record of records) {
+    const ix = Math.floor(Number(record?.ix));
+    const iy = Math.floor(Number(record?.iy));
+    const key = cellKeyFromIndices(ix, iy);
+    if (!key || seenCells?.has?.(key)) continue;
+
+    const metrics =
+      record?.__metrics ||
+      window.GridWildPyriteLake?.getMetricsForCell?.(ix, iy, {
+        iconicTaxa: window.GridWildIconicOverlayFilter?.selectedTaxa?.() || [],
+        seasonality: window.GridWildSeasonalityFilter?.isActive?.() === true
+      }) ||
+      null;
+    if (!hasGridMetricSignal(metrics)) continue;
+
+    const heatValue = getHeatValueForCell(metrics);
+    if (heatValue <= 0) continue;
+
+    seenCells?.add?.(key);
+    items.push({
+      ix,
+      iy,
+      key,
+      x: ix * GRID_SIZE_M,
+      y: iy * GRID_SIZE_M,
+      metrics,
+      heatValue,
+      pyriteOnly: true
+    });
+  }
+  return items;
+}
+
+function pyriteCoarseMetricsForBin(anchorIx, anchorIy, binSize, cache = null) {
+  if (!shouldMergePyriteIntoPMTilesHeat()) return null;
+  const key = `${anchorIx},${anchorIy},${binSize}`;
+  if (cache?.has?.(key)) return cache.get(key);
+
+  const range = {
+    minIx: anchorIx,
+    maxIx: anchorIx + binSize - 1,
+    minIy: anchorIy,
+    maxIy: anchorIy + binSize - 1
+  };
+  const records = pyriteRecordsForFineRange(range);
+  const metrics = mergeDisplayMetricRecords(
+    records.map(
+      (record) =>
+        record?.__metrics ||
+        window.GridWildPyriteLake?.getMetricsForCell?.(record?.ix, record?.iy, {
+          iconicTaxa: window.GridWildIconicOverlayFilter?.selectedTaxa?.() || [],
+          seasonality: window.GridWildSeasonalityFilter?.isActive?.() === true
+        })
+    )
+  );
+  const out = hasGridMetricSignal(metrics) ? metrics : null;
+  cache?.set?.(key, out);
+  return out;
+}
+
+function mergePyriteIntoCoarseMetrics(metrics, anchorIx, anchorIy, binSize, cache = null) {
+  if (!hasGridMetricSignal(metrics) && !shouldMergePyriteIntoPMTilesHeat()) return metrics;
+  const pyriteMetrics = pyriteCoarseMetricsForBin(anchorIx, anchorIy, binSize, cache);
+  if (!hasGridMetricSignal(pyriteMetrics)) return metrics;
+  return mergeDisplayMetricRecords([metrics, pyriteMetrics]);
+}
+
+function pyriteCoarseHeatItemsForView(view, binSize, seenCells, cache = null) {
+  if (!shouldMergePyriteIntoPMTilesHeat() || !view || !binSize) return [];
+
+  const records = pyriteRecordsForFineRange({
+    minIx: view.startAnchorX,
+    maxIx: view.endAnchorX + binSize - 1,
+    minIy: view.startAnchorY,
+    maxIy: view.endAnchorY + binSize - 1
+  });
+  if (!records.length) return [];
+
+  const anchors = new Set();
+  for (const record of records) {
+    const ix = Math.floor(Number(record?.ix));
+    const iy = Math.floor(Number(record?.iy));
+    if (!Number.isFinite(ix) || !Number.isFinite(iy)) continue;
+    const anchorIx = Math.floor(ix / binSize) * binSize;
+    const anchorIy = Math.floor(iy / binSize) * binSize;
+    const key = `${anchorIx},${anchorIy}`;
+    if (seenCells?.has?.(key)) continue;
+    anchors.add(key);
+  }
+
+  const items = [];
+  for (const key of anchors) {
+    const [ix, iy] = key.split(",").map(Number);
+    const cell = { ix, iy, key, bin_size: binSize };
+    if (!precomputedCoarseCellInView(cell, view)) continue;
+
+    const metrics = pyriteCoarseMetricsForBin(ix, iy, binSize, cache);
+    const heatValue = getHeatValueForCell(metrics);
+    if (heatValue <= 0) continue;
+
+    seenCells?.add?.(key);
+    items.push({
+      ix,
+      iy,
+      key,
+      metrics,
+      heatValue,
+      pyriteOnly: true
+    });
+  }
+  return items;
+}
+
 function renderPMTilesHeatCanvas(options = {}) {
   if (!canUsePMTilesHeat()) return null;
 
@@ -9441,6 +9862,8 @@ function renderPMTilesHeatCanvas(options = {}) {
   let tileHits = 0;
   let featureCount = 0;
   let requestedMissingTiles = 0;
+  let pyriteMergedCells = 0;
+  let pyriteOnlyCells = 0;
 
   for (const { source, z, range } of sourceRanges) {
     for (let x = range.startX; x <= range.endX; x++) {
@@ -9488,12 +9911,31 @@ function renderPMTilesHeatCanvas(options = {}) {
           seenCells.add(item.key);
           recordFinePMTilesRuntimeMetrics(item);
 
-          const heatValue = getHeatValueForCell(item.metrics);
+          const displayItem = pmtilesHeatItemWithRuntimeMetrics(item);
+          if (!displayItem) continue;
+          if (displayItem.metrics !== item.metrics) pyriteMergedCells++;
+
+          const heatValue = getHeatValueForCell(displayItem.metrics);
           if (heatValue <= 0) continue;
-          items.push({ ...item, heatValue });
+          items.push({ ...displayItem, heatValue });
         }
       }
     }
+  }
+
+  if (shouldMergePyriteIntoPMTilesHeat()) {
+    const meterBounds = getPaddedBoundsMeters();
+    const pyriteItems = pyriteFineHeatItemsForRange(
+      visibleFineCellRange(
+        meterBounds.startX,
+        meterBounds.endX,
+        meterBounds.startY,
+        meterBounds.endY
+      ),
+      seenCells
+    );
+    pyriteOnlyCells = pyriteItems.length;
+    items.push(...pyriteItems);
   }
 
   if (fineZ19MidBand && (pendingTiles || deferredTiles || requestedMissingTiles)) {
@@ -9513,6 +9955,8 @@ function renderPMTilesHeatCanvas(options = {}) {
       requestedMissingTiles,
       startupGraceActive,
       startupFetchDeferred,
+      pyriteMergedCells,
+      pyriteOnlyCells,
       itemCount: items.length,
       partialDrawHeld: true
     });
@@ -9534,7 +9978,9 @@ function renderPMTilesHeatCanvas(options = {}) {
       emptyTiles,
       requestedMissingTiles,
       startupGraceActive,
-      startupFetchDeferred
+      startupFetchDeferred,
+      pyriteMergedCells,
+      pyriteOnlyCells
     });
     return 0;
   }
@@ -9576,6 +10022,8 @@ function renderPMTilesHeatCanvas(options = {}) {
     requestedMissingTiles,
     startupGraceActive,
     startupFetchDeferred,
+    pyriteMergedCells,
+    pyriteOnlyCells,
     itemCount: items.length,
     painted
   });
@@ -9697,6 +10145,9 @@ function renderGridHeatCanvas() {
       ) {
         gridHeatLastRenderState.status = `coarse-${coarseOutcome?.status || "pending"}`;
         restoreGridHeatStaleFrame(staleFrame, gridHeatLastRenderState.status);
+        if (isGridHeatLoadingOutcome(coarseOutcome)) {
+          scheduleGridHeatLoadingRetry("coarse-heat-loading-retry");
+        }
       }
       return;
     }
@@ -9705,6 +10156,9 @@ function renderGridHeatCanvas() {
       gridHeatLastRenderState.finePMTilesSkippedForCoarse = true;
       if (isGridHeatPendingOutcome(coarseOutcome)) {
         restoreGridHeatStaleFrame(staleFrame, gridHeatLastRenderState.status);
+        if (isGridHeatLoadingOutcome(coarseOutcome)) {
+          scheduleGridHeatLoadingRetry("coarse-heat-hold-retry");
+        }
       }
       return;
     }
@@ -9721,6 +10175,9 @@ function renderGridHeatCanvas() {
       if (pmtilesPainted === 0 && isGridHeatPendingOutcome(pmtilesOutcome)) {
         gridHeatLastRenderState.status = `${gridHeatLastRenderState.status}-${pmtilesOutcome?.status || "pending"}`;
         restoreGridHeatStaleFrame(staleFrame, gridHeatLastRenderState.status);
+        if (isGridHeatLoadingOutcome(pmtilesOutcome)) {
+          scheduleGridHeatLoadingRetry("pmtiles-heat-loading-retry");
+        }
       }
       return;
     }

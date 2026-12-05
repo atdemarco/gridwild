@@ -1426,6 +1426,11 @@ window.__gwUser = window.__gwUser || {
           </label>
 
           <label class="gw-toggleline">
+            <input type="checkbox" id="toggleSmartQuestRoute_clone" checked />
+            <span>Smart quest route</span>
+          </label>
+
+          <label class="gw-toggleline">
             <input type="checkbox" id="toggleDynamicINat_clone" />
             <span>Live iNat</span>
           </label>
@@ -1481,6 +1486,16 @@ window.__gwUser = window.__gwUser || {
           <label class="gw-toggleline">
             <input type="checkbox" id="toggleNicheSparkles_clone" />
             <span>Niche Sparkle</span>
+          </label>
+
+          <label class="gw-toggleline">
+            <input type="checkbox" id="toggleSeasonality_clone" />
+            <span>Seasonality</span>
+          </label>
+
+          <label class="gw-toggleline">
+            <input type="checkbox" id="togglePyritePool_clone" />
+            <span>Pyrite pool</span>
           </label>
 
           <label class="gw-toggleline">
@@ -2101,6 +2116,8 @@ window.__gwUser = window.__gwUser || {
     const niches = $("toggleLocalNiches_clone");
     const nicheMenu = $("gwNicheViewMenuToggle");
     const sparkles = $("toggleNicheSparkles_clone");
+    const seasonality = $("toggleSeasonality_clone");
+    const pyrite = $("togglePyritePool_clone");
     const me = $("toggleMeFilter_clone");
     const haptics = $("toggleHaptics_clone");
     const metric = $("toggleMetricUnits_clone");
@@ -2114,6 +2131,8 @@ window.__gwUser = window.__gwUser || {
       nicheMenu.setAttribute("aria-pressed", nicheEnabled ? "true" : "false");
     }
     if (sparkles) sparkles.checked = nicheSparklesEnabled();
+    if (seasonality) seasonality.checked = window.__gwFilters?.seasonal === true;
+    if (pyrite) pyrite.checked = window.GridWildPyriteLake?.getState?.().enabled === true;
     if (me) me.checked = window.__gwFilters?.onlyMe === true;
     if (haptics) haptics.checked = hapticsEnabled();
     if (metric) metric.checked = metricUnitsEnabled();
@@ -2134,6 +2153,8 @@ window.__gwUser = window.__gwUser || {
     const niches = $("toggleLocalNiches_clone");
     const nicheMenu = $("gwNicheViewMenuToggle");
     const sparkles = $("toggleNicheSparkles_clone");
+    const seasonality = $("toggleSeasonality_clone");
+    const pyrite = $("togglePyritePool_clone");
     const me = $("toggleMeFilter_clone");
     const haptics = $("toggleHaptics_clone");
     const metric = $("toggleMetricUnits_clone");
@@ -2191,6 +2212,57 @@ window.__gwUser = window.__gwUser || {
           window.GridWildCellSeededNiches?.setSparklesVisible?.(sparkles.checked, { silent: true });
         }
         saveNicheSparklePreference();
+        syncHudOptionCloneControls();
+      });
+    }
+
+    if (seasonality && seasonality.dataset.bound !== "true") {
+      seasonality.dataset.bound = "true";
+      seasonality.addEventListener("change", () => {
+        if (
+          !clickHudToggleIfNeeded(
+            "gwHudSeasonalityToggle",
+            seasonality.checked,
+            window.__gwFilters?.seasonal === true
+          )
+        ) {
+          window.__gwFilters = window.__gwFilters || {};
+          window.__gwState = window.__gwState || {};
+          window.__gwFilters.seasonal = seasonality.checked;
+          window.__gwState.seasonalityFilterEnabled = seasonality.checked;
+          window.GridWildMeOverlayFilter?.invalidate?.();
+          window.GridWildCoarseHeatCache?.invalidate?.();
+          window.GridWildCoarseHeatTileCache?.invalidate?.();
+          window.dispatchEvent(
+            new CustomEvent("gridwild:filterschange", {
+              detail: { seasonal: seasonality.checked }
+            })
+          );
+          if (typeof window.saveUIState === "function") window.saveUIState();
+          if (typeof window.updateGrid === "function") window.updateGrid();
+          if (
+            window.__gwState?.dynamicINatEnabled &&
+            typeof window.maybeRefreshDynamicINat === "function"
+          ) {
+            window.maybeRefreshDynamicINat(true);
+          }
+        }
+        syncHudOptionCloneControls();
+      });
+    }
+
+    if (pyrite && pyrite.dataset.bound !== "true") {
+      pyrite.dataset.bound = "true";
+      pyrite.addEventListener("change", () => {
+        if (
+          !clickHudToggleIfNeeded(
+            "gwHudPyriteToggle",
+            pyrite.checked,
+            window.GridWildPyriteLake?.getState?.().enabled === true
+          )
+        ) {
+          window.GridWildPyriteLake?.setEnabled?.(pyrite.checked);
+        }
         syncHudOptionCloneControls();
       });
     }
@@ -2276,6 +2348,7 @@ window.__gwUser = window.__gwUser || {
       window.addEventListener("gridwild:gpscirclechange", syncHudOptionCloneControls);
       window.addEventListener("gridwild:localnicheschange", syncHudOptionCloneControls);
       window.addEventListener("gridwild:nichesparklechange", syncHudOptionCloneControls);
+      window.addEventListener("gwPyriteLakeUpdated", syncHudOptionCloneControls);
     }
 
     syncHudOptionCloneControls();
@@ -2333,7 +2406,8 @@ window.__gwUser = window.__gwUser || {
       ["toggleLockLocation", "toggleLockLocation_clone"],
       ["toggleVerboseConsole", "toggleVerboseConsole_clone"],
       ["toggleOsmBuildings", "toggleOsmBuildings_clone"],
-      ["toggleSurveyView", "toggleSurveyView_clone"]
+      ["toggleSurveyView", "toggleSurveyView_clone"],
+      ["toggleSmartQuestRoute", "toggleSmartQuestRoute_clone"]
     ].forEach(([realId, cloneId]) => {
       const real = $(realId);
       const clone = $(cloneId);
@@ -2377,6 +2451,7 @@ window.__gwUser = window.__gwUser || {
     mirrorCheckbox("toggleVerboseConsole", "toggleVerboseConsole_clone");
     mirrorCheckbox("toggleOsmBuildings", "toggleOsmBuildings_clone");
     mirrorCheckbox("toggleSurveyView", "toggleSurveyView_clone");
+    mirrorCheckbox("toggleSmartQuestRoute", "toggleSmartQuestRoute_clone");
     window.GridWildField?.bind?.(infoBody);
     mirrorHeatMetricRadios();
     bindHudOptionCloneControls();

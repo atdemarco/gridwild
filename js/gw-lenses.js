@@ -11,6 +11,22 @@ window.GWLenses = (function () {
     return clamp01(Math.log1p(v || 0) / Math.log1p(max));
   }
 
+  function coarseVisualScale(metrics) {
+    const nSquares = Math.max(
+      1,
+      Number(metrics?.nActiveSquares) || Number(metrics?.nSquares) || Number(metrics?.bin_size) || 1
+    );
+    if (nSquares <= 1) return 1;
+
+    return 1 + 0.35 * Math.log2(Math.sqrt(nSquares));
+  }
+
+  function coarseCap(metrics, baseCap, options = {}) {
+    const scaleFactor = coarseVisualScale(metrics);
+    const maxFactor = Number(options.maxFactor) || 2.4;
+    return baseCap * Math.min(maxFactor, scaleFactor);
+  }
+
   const DAY_MS = 24 * 60 * 60 * 1000;
 
   function parseDateMs(value) {
@@ -267,9 +283,9 @@ window.GWLenses = (function () {
 
   const recipes = {
     classic(metrics) {
-      const obs = logScale(metrics.count, 30);
-      const spp = logScale(metrics.species, 20);
-      const users = scale(metrics.observers, 6);
+      const obs = logScale(metrics.count, coarseCap(metrics, 30, { maxFactor: 2.2 }));
+      const spp = logScale(metrics.species, coarseCap(metrics, 20, { maxFactor: 2.2 }));
+      const users = scale(metrics.observers, coarseCap(metrics, 6, { maxFactor: 2.5 }));
 
       return {
         hue: 200 + (20 - 200) * users,
@@ -280,8 +296,8 @@ window.GWLenses = (function () {
     },
 
     richness(metrics) {
-      const spp = logScale(metrics.species, 25);
-      const obs = logScale(metrics.count, 30);
+      const spp = logScale(metrics.species, coarseCap(metrics, 25, { maxFactor: 2.2 }));
+      const obs = logScale(metrics.count, coarseCap(metrics, 30, { maxFactor: 2.2 }));
 
       return {
         hue: 120,
@@ -318,8 +334,8 @@ window.GWLenses = (function () {
     },
 
     observers(metrics) {
-      const u = Math.min(metrics.observers || 0, 10) / 10;
-      const obs = Math.min(metrics.count || 0, 40) / 40;
+      const u = scale(metrics.observers, coarseCap(metrics, 10, { maxFactor: 2.6 }));
+      const obs = scale(metrics.count, coarseCap(metrics, 40, { maxFactor: 2.2 }));
 
       return {
         hue: 210,

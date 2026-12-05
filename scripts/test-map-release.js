@@ -1,0 +1,166 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+
+function seasonality() {
+  const source = read("js/initgrid.js");
+  const start = source.indexOf("window.GridWildSeasonalityFilter =");
+  const end = source.indexOf("\nfunction getDisplayMetricsForCell", start);
+  const window = { __gwFilters: { seasonal: true } };
+  class DecemberDate extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : ["2026-12-05T12:00:00Z"]));
+    }
+  }
+  const context = {
+    window,
+    Date: DecemberDate,
+    hasGridMetricSignal: (m) => Number(m?.count) > 0,
+    metricEntropy: () => 0
+  };
+  vm.createContext(context);
+  vm.runInContext(read("js/gw-metrics.js"), context);
+  vm.runInContext(source.slice(start, end), context);
+  return { window, filter: window.GridWildSeasonalityFilter };
+}
+
+test("seasonality wraps the year boundary and excludes out-of-season observations", () => {
+  const { filter } = seasonality();
+  assert.deepEqual(Array.from(filter.activeMonthIndexes()), [10, 11, 0]);
+  for (const observed_on of ["2024-11-01", "2025-12-20", "2026-01-10"]) {
+    assert(filter.observationInSeason({ observed_on }));
+  }
+  assert(!filter.observationInSeason({ observed_on: "2026-07-01" }));
+  assert(!filter.observationInSeason({ observed_on: "invalid" }));
+});
+
+test("seasonal metrics and genus records can be filtered twice without losing counts", () => {
+  const { filter, window } = seasonality();
+  const months = [4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 2, 3];
+  const metrics = { count: 12, species: 4, genera: 4, observers: 4, month_totals: months };
+  const first = filter.metricsForCell(0, 0, metrics);
+  assert.equal(first.count, 9);
+  assert.equal(filter.metricsForCell(0, 0, first).count, 9);
+  const record = {
+    genera: [{ genus_id: 1, count: 12, month_counts: months }],
+    top_observers: [{ count: 12, species: 4 }]
+  };
+  const filtered = filter.filterGeneraRecord(record);
+  assert.equal(filtered.genera[0].count, 9);
+  assert.equal(filter.filterGeneraRecord(filtered).genera[0].count, 9);
+  window.__gwFilters.seasonal = false;
+  assert.equal(filter.filterGeneraRecord(record), record);
+});
+
+function routes() {
+  const requests = [];
+  const timers = new Map();
+  let timerId = 0;
+  const window = {
+    __gwState: {},
+    addEventListener() {},
+    setTimeout(callback) {
+      const id = ++timerId;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id)
+  };
+  const source = read("js/gw-quest-layer.js").replace(
+    "  window.GridWildQuestLayer = {",
+    `  window.testRoutes = { fetch: fetchSmartRoute, clear: clearSmartRoute, url: smartRouteUrl,
+      controller: () => smartRouteAbort, key: () => smartRouteRequestKey, cacheSize: () => smartRouteCache.size };
+      window.GridWildQuestLayer = {`
+  );
+  vm.runInNewContext(source, {
+    window,
+    document: { getElementById: () => null },
+    AbortController: globalThis.AbortController,
+    console: { warn() {} },
+    fetch: (url, options) =>
+      new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }))
+  });
+  return { api: window.testRoutes, requests, timers };
+}
+const origin = { lat: 38.91, lng: -77.07 };
+const target = { lat: 38.92, lng: -77.08 };
+const abortError = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
+
+test("walking routes use the pedestrian service endpoint", () => {
+  const { api } = routes();
+  const url = new URL(api.url(origin, target));
+  assert.equal(url.hostname, "routing.openstreetmap.de");
+  assert(url.pathname.startsWith("/routed-foot/route/v1/driving/"));
+});
+
+test("an older canceled route cannot clear the newer request or its timeout controller", async () => {
+  const { api, requests } = routes();
+  const old = api.fetch("old", origin, target);
+  const next = api.fetch("next", origin, target);
+  assert(requests[0].options.signal.aborted);
+  const controller = api.controller();
+  requests[0].reject(abortError());
+  await old;
+  assert.equal(api.controller(), controller);
+  assert.equal(api.key(), "next");
+  api.clear({ abort: true });
+  assert(requests[1].options.signal.aborted);
+  requests[1].reject(abortError());
+  await next;
+});
+
+test("a late response after routing is canceled cannot cache or display a route", async () => {
+  const { api, requests } = routes();
+  const operation = api.fetch("route", origin, target);
+  api.clear({ abort: true });
+  requests[0].resolve({
+    ok: true,
+    json: async () => ({
+      routes: [
+        {
+          geometry: {
+            coordinates: [
+              [-77.07, 38.91],
+              [-77.08, 38.92]
+            ]
+          }
+        }
+      ]
+    })
+  });
+  await operation;
+  assert.equal(api.cacheSize(), 0);
+  assert.equal(api.controller(), null);
+});
+
+test("Start Quest keeps waiting when an early heat update is not ready yet", async () => {
+  const source = read("js/gw-hud-action-menu.js");
+  const start = source.indexOf("  function waitForQuestGridMemoryReady");
+  const end = source.indexOf("\n  function ", start + 20);
+  let ready = false;
+  const listeners = new Map();
+  const window = {
+    setTimeout: () => 1,
+    clearTimeout() {},
+    addEventListener: (name, callback) => listeners.set(name, callback),
+    removeEventListener: (name) => listeners.delete(name)
+  };
+  const context = { window, questGridMemoryReady: () => ready };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end) + "\nthis.wait = waitForQuestGridMemoryReady;", context);
+  let resolved = false;
+  const promise = context.wait().then((value) => {
+    resolved = true;
+    return value;
+  });
+  listeners.get("gridwild:heatchange")();
+  await Promise.resolve();
+  assert(!resolved);
+  ready = true;
+  listeners.get("gridwild:staticheatloaded")();
+  assert.equal(await promise, true);
+  assert.equal(listeners.size, 0);
+});
