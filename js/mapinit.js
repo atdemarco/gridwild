@@ -741,14 +741,14 @@ function loadGridWildBasemapShardManifest() {
   return gridWildBasemapShardManifestPromise;
 }
 
-function chooseGridWildBasemapShard(manifest) {
+function chooseGridWildBasemapShard(manifest, targetMap = map) {
   const shards = manifest?.shards || [];
   if (!shards.length || gridWildOsmBasemapOverrideUrlConfig()) return null;
 
-  const viewBounds = map.getBounds();
+  const viewBounds = targetMap.getBounds();
   const viewArea = Math.max(gridWildBasemapBoundsArea(viewBounds), Number.EPSILON);
-  const center = map.getCenter();
-  const zoom = Number(map.getZoom());
+  const center = targetMap.getCenter();
+  const zoom = Number(targetMap.getZoom());
   const scored = shards
     .map((shard) => {
       const zoomFits = zoom >= shard.minzoom && zoom <= shard.maxzoom + 6;
@@ -1301,8 +1301,12 @@ function createBlankBaseLayer(source = "blank", reason = source) {
 }
 
 function createGridWildOsmBasemapLayer(options = {}) {
+  const { targetMap, reportStatus = true, ...basemapOptions } = options;
+  const report = (status) => {
+    if (reportStatus) publishGridWildBasemapStatus(status);
+  };
   if (!gridWildVectorBasemapEnabled()) {
-    publishGridWildBasemapStatus({
+    report({
       source: "disabled",
       ready: false,
       fallback: true,
@@ -1311,14 +1315,21 @@ function createGridWildOsmBasemapLayer(options = {}) {
     return null;
   }
   if (!window.protomapsL?.leafletLayer) {
-    scheduleGridWildBasemapRetry("protomaps-leaflet-unavailable");
+    if (reportStatus) scheduleGridWildBasemapRetry("protomaps-leaflet-unavailable");
     return null;
   }
 
-  const urlConfig = gridWildOsmBasemapUrlConfig();
+  const selectedShard =
+    targetMap && targetMap !== map && !gridWildOsmBasemapOverrideUrlConfig()
+      ? chooseGridWildBasemapShard(gridWildBasemapShardManifest, targetMap)
+      : gridWildBasemapActiveShard;
+  const urlConfig =
+    selectedShard && !gridWildOsmBasemapOverrideUrlConfig()
+      ? { url: selectedShard.url, source: "shard-manifest" }
+      : gridWildOsmBasemapUrlConfig();
   const url = urlConfig.url;
   if (!url) {
-    scheduleGridWildBasemapShardSelection("awaiting-shard-manifest");
+    if (reportStatus) scheduleGridWildBasemapShardSelection("awaiting-shard-manifest");
     return null;
   }
   const byteServingFailure = gridWildBasemapByteServingFailureFor(url);
@@ -1327,10 +1338,10 @@ function createGridWildOsmBasemapLayer(options = {}) {
       "byte-serving-unavailable",
       "byte-serving-unavailable"
     );
-    fallbackLayer.gridWildBaseMap = options.baseMap || "street";
+    fallbackLayer.gridWildBaseMap = basemapOptions.baseMap || "street";
     fallbackLayer.gridWildBasemapUrl = url;
     fallbackLayer.gridWildBasemapUrlSource = urlConfig.source;
-    publishGridWildBasemapStatus({
+    report({
       source: fallbackLayer.gridWildBasemapSource,
       ready: false,
       fallback: true,
@@ -1344,23 +1355,16 @@ function createGridWildOsmBasemapLayer(options = {}) {
     return fallbackLayer;
   }
 
-  const { baseMap, ...layerOptions } = options;
+  const { baseMap, ...layerOptions } = basemapOptions;
   const activeShardMaxDataZoom =
-    gridWildBasemapActiveShard?.url === url &&
-    Number.isFinite(Number(gridWildBasemapActiveShard.maxzoom))
-      ? Math.max(0, Math.min(30, Number(gridWildBasemapActiveShard.maxzoom)))
+    selectedShard?.url === url && Number.isFinite(Number(selectedShard.maxzoom))
+      ? Math.max(0, Math.min(30, Number(selectedShard.maxzoom)))
       : 15;
   const activeShardBounds =
-    gridWildBasemapActiveShard?.url === url && gridWildBasemapActiveShard.bounds?.isValid?.()
+    selectedShard?.url === url && selectedShard.bounds?.isValid?.()
       ? [
-          [
-            gridWildBasemapActiveShard.bounds.getSouth(),
-            gridWildBasemapActiveShard.bounds.getWest()
-          ],
-          [
-            gridWildBasemapActiveShard.bounds.getNorth(),
-            gridWildBasemapActiveShard.bounds.getEast()
-          ]
+          [selectedShard.bounds.getSouth(), selectedShard.bounds.getWest()],
+          [selectedShard.bounds.getNorth(), selectedShard.bounds.getEast()]
         ]
       : GRIDWILD_OSM_BASEMAP_BOUNDS;
   let layer = null;
@@ -1382,14 +1386,14 @@ function createGridWildOsmBasemapLayer(options = {}) {
         '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap</a> <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>'
     });
   } catch (error) {
-    publishGridWildBasemapStatus({
+    report({
       source: "fallback",
       ready: false,
       fallback: true,
       reason: "create-failed",
       lastError: describeGridWildBasemapError(error)
     });
-    scheduleGridWildBasemapRetry("create-failed");
+    if (reportStatus) scheduleGridWildBasemapRetry("create-failed");
     return null;
   }
 
@@ -1399,7 +1403,7 @@ function createGridWildOsmBasemapLayer(options = {}) {
   layer.gridWildBasemapUrlSource = urlConfig.source;
   layer.gridWildBaseMap = baseMap || "street";
   layer.gridWildBasemapFallback = false;
-  publishGridWildBasemapStatus({
+  report({
     source: layer.gridWildBasemapSource,
     ready: false,
     fallback: false,
@@ -1411,7 +1415,7 @@ function createGridWildOsmBasemapLayer(options = {}) {
     rangeSource: "gridwild-range-source",
     lastError: null
   });
-  return bindGridWildBasemapLayerStatus(layer);
+  return reportStatus ? bindGridWildBasemapLayerStatus(layer) : layer;
 }
 
 function createStreetBaseLayer() {

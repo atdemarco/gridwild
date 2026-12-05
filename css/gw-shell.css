@@ -1380,6 +1380,20 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   cursor: pointer;
 }
 
+.gw-quest-generator-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gw-quest-generator-actions .gw-mini-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 6px;
+  font-size: clamp(10.5px, 3vw, 12px);
+  white-space: nowrap;
+}
+
 .gw-shop-grid {
   display: grid;
   gap: 12px;

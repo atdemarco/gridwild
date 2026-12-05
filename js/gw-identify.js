@@ -85,7 +85,8 @@
     page: 0,
     hasMore: false,
     searchQuery: "",
-    searchResults: []
+    searchResults: [],
+    optionsOpen: false
   };
 
   let activeModal = null;
@@ -372,6 +373,7 @@
       deck.page = page;
       deck.hasMore = page * (options.perPage || DEFAULT_PER_PAGE) < Number(data.total_results || 0);
       deck.index = 0;
+      deck.optionsOpen = false;
       deck.selectedTaxon = null;
       deck.childTaxa = [];
       deck.childParentId = null;
@@ -414,6 +416,7 @@
   }
 
   function selectTaxon(taxon) {
+    deck.optionsOpen = false;
     if (deck.submitting) return;
     window.clearTimeout(searchTimer);
     searchSequence++;
@@ -444,6 +447,7 @@
   }
 
   function advanceDeck(quest = activeQuest) {
+    deck.optionsOpen = false;
     window.clearTimeout(searchTimer);
     searchSequence++;
     deck.searchQuery = "";
@@ -494,6 +498,7 @@
       return [];
     }
 
+    deck.optionsOpen = true;
     deck.childLoading = true;
     deck.toast = "";
     rerenderActiveModal();
@@ -954,7 +959,7 @@
         ${embedded ? "" : `<button class="gw-identify-close" type="button" aria-label="Close Identify">x</button>`}
       </div>
 
-      <div class="gw-identify-workbench ${deck.loading ? "is-loading" : ""}">
+      <div class="gw-identify-workbench ${deck.loading ? "is-loading" : ""} ${deck.optionsOpen ? "options-open" : ""}">
         <section class="gw-identify-stage">
           ${
             deck.loading
@@ -967,12 +972,12 @@
                       ${observationImageHtml(obs)}
                     </div>
                     <div class="gw-identify-obs-meta">
-                      <span>Unknown observation</span>
-                      ${obs.taxon ? `<span>Current ID: ${esc(obs.taxon.preferred_common_name || obs.taxon.name)}</span>` : ""}
-                      ${skipped ? `<span>Previously skipped</span>` : ""}
+                      <span class="gw-identify-meta-detail">Unknown observation</span>
+                      ${obs.taxon ? `<span class="gw-identify-meta-detail">Current ID: ${esc(obs.taxon.preferred_common_name || obs.taxon.name)}</span>` : ""}
+                      ${skipped ? `<span class="gw-identify-meta-detail">Previously skipped</span>` : ""}
                       <span>${esc(compactDate(obs.observedOn || obs.createdAt))}</span>
                       ${obs.user ? `<span>@${esc(obs.user)}</span>` : ""}
-                      ${obs.place ? `<span>${esc(obs.place)}</span>` : ""}
+                      ${obs.place ? `<span class="gw-identify-meta-detail">${esc(obs.place)}</span>` : ""}
                       <a href="${esc(obs.uri)}" target="_blank" rel="noopener">Open observation</a>
                     </div>
                   `
@@ -981,29 +986,31 @@
         </section>
 
         <section class="gw-identify-controls">
-          <label class="gw-identify-search-label">Search for an identification
-            <input type="search" data-gw-identify-taxon-search value="${esc(deck.searchQuery)}" placeholder="Common or scientific name" autocomplete="off" ${deck.submitting ? "disabled" : ""}>
-          </label>
-          <div class="gw-identify-child-grid" data-gw-identify-search-results>${searchResultsHtml()}</div>
           <div class="gw-identify-kingdom-grid">
             ${TOP_LEVEL_KINGDOMS.map(kingdomButtonHtml).join("")}
           </div>
 
           <div class="gw-identify-actions">
             <button class="gw-identify-action secondary" type="button" data-gw-identify-skip ${deck.submitting ? "disabled" : ""}>Skip</button>
-            <button class="gw-identify-action secondary" type="button" data-gw-identify-more ${deck.submitting || !deck.selectedTaxon ? "disabled" : ""}>More Specific</button>
             <button class="gw-identify-action primary" type="button" data-gw-identify-submit ${deck.submitting || deck.loading || !deck.selectedTaxon || !obs ? "disabled" : ""}>${deck.submitting ? "Submitting…" : "Submit to iNaturalist"}</button>
           </div>
 
-          <div class="gw-muted" style="font-size:12px;">${deck.selectedTaxon ? `Selected: <b>${esc(deck.selectedTaxon.label)}</b>. ` : ""}Submit an ID you can support, or choose Skip. ${quest ? "Qualifying submissions earn quest credit immediately; no Research Grade wait." : "Your ID will be posted under your connected iNaturalist account."}</div>
+          <div class="gw-identify-selection" role="status">${deck.selectedTaxon ? `Selected: <b>${esc(deck.selectedTaxon.label)}</b>` : "Choose a group or search for an ID."}</div>
+          <div class="gw-identify-guidance gw-muted">Submit an ID you can support, or choose Skip. ${quest ? "Qualifying submissions earn quest credit immediately; no Research Grade wait." : "Your ID will be posted under your connected iNaturalist account."}</div>
+          <button class="gw-identify-options-toggle gw-identify-action secondary" type="button" data-gw-identify-options aria-expanded="${deck.optionsOpen}">${deck.optionsOpen ? "Back to photo" : "Search & more options"}</button>
 
           ${deck.toast ? `<div class="gw-identify-toast">${esc(deck.toast)}</div>` : ""}
         </section>
 
-        <aside class="gw-identify-key-pane">
+        <section class="gw-identify-options-pane" aria-label="Identification options">
+          <label class="gw-identify-search-label">Search for an identification
+            <input type="search" data-gw-identify-taxon-search value="${esc(deck.searchQuery)}" placeholder="Common or scientific name" autocomplete="off" ${deck.submitting ? "disabled" : ""}>
+          </label>
+          <div class="gw-identify-child-grid" data-gw-identify-search-results>${searchResultsHtml()}</div>
+          <button class="gw-identify-action secondary" type="button" data-gw-identify-more ${deck.submitting || !deck.selectedTaxon ? "disabled" : ""}>More Specific</button>
+          <aside class="gw-identify-key-pane">
           ${childTaxaHtml()}
-        </aside>
-      </div>
+          </aside>
 
       <div class="gw-identify-foot">
         <button class="gw-identify-foot-btn" type="button" data-gw-identify-refresh ${deck.submitting || deck.loading ? "disabled" : ""}>
@@ -1025,14 +1032,18 @@
           </button>
         `
         }
-        <button class="gw-identify-foot-btn" type="button" data-gw-inat-account-gate>
-          Account
-        </button>
+      </div>
+        </section>
       </div>
     `;
   }
 
   function bindIdentifyModal(root, quest, options = {}) {
+    root.querySelector("[data-gw-identify-options]")?.addEventListener("click", () => {
+      deck.optionsOpen = !deck.optionsOpen;
+      rerenderActiveModal();
+      root.querySelector("[data-gw-identify-options]")?.focus();
+    });
     root.querySelector("[data-gw-identify-taxon-search]")?.addEventListener("input", (event) => {
       const query = event.target.value;
       deck.searchQuery = query;
@@ -1102,11 +1113,6 @@
       evt.stopPropagation();
       fetchUnknownObservations({ quest });
     });
-
-    root.querySelector("[data-gw-inat-account-gate]")?.addEventListener("click", (evt) => {
-      evt.stopPropagation();
-      ensureLinkedAccount({ reason: "status" });
-    });
   }
 
   function rerenderEmbeddedPanes() {
@@ -1157,6 +1163,7 @@
 
   function openIdentifyDialog(quest = null) {
     if (deck.submitting) return;
+    deck.optionsOpen = false;
     activeQuest = quest || null;
     document.querySelectorAll(".gw-identify-backdrop").forEach((el) => el.remove());
 
@@ -1517,7 +1524,7 @@
       .gw-identify-modal {
         position: relative;
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr);
         gap: 12px;
         height: min(760px, 92vh);
         padding: 14px;
@@ -1528,7 +1535,7 @@
         height: 100%;
         color: #efe6d3;
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr);
         gap: 12px;
       }
 
@@ -1566,6 +1573,7 @@
       }
 
       .gw-identify-workbench {
+        position: relative;
         min-height: 0;
         display: grid;
         grid-template-columns: minmax(0, 1.05fr) minmax(260px, 0.95fr) minmax(250px, 0.72fr);
@@ -1663,6 +1671,22 @@
         padding: 10px;
       }
 
+      .gw-identify-options-pane {
+        min-height: 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        overflow-y: auto;
+        padding: 10px;
+        border: 1px solid rgba(215,183,116,0.18);
+        border-radius: 14px;
+        background: #17201a;
+      }
+
+      .gw-identify-options-toggle { display: none; }
+      .gw-identify-selection, .gw-identify-guidance { font-size: 12px; }
+
       .gw-identify-kingdom-grid {
         min-height: 0;
         display: grid;
@@ -1735,7 +1759,7 @@
 
       .gw-identify-actions {
         display: grid;
-        grid-template-columns: 0.85fr 1.1fr 1fr;
+        grid-template-columns: 0.75fr 1.5fr;
         gap: 8px;
       }
 
@@ -1804,8 +1828,11 @@
       }
 
       .gw-identify-key-pane {
-        padding: 10px;
-        overflow: auto;
+        flex: 1 0 auto;
+        padding: 0;
+        border: 0;
+        background: none;
+        overflow: visible;
       }
 
       .gw-identify-key-empty {
@@ -1944,6 +1971,8 @@
       }
 
       .gw-identify-foot {
+        flex-wrap: wrap;
+        justify-content: flex-start;
         padding-top: 2px;
       }
 
@@ -2006,6 +2035,13 @@
           height: calc(100dvh - 20px);
           max-height: calc(100vh - 20px);
           max-height: calc(100dvh - 20px);
+          gap: 8px;
+        }
+
+        .gw-identify-embed-mount {
+          min-height: 0;
+          height: min(720px, calc(100dvh - 120px));
+          gap: 8px;
         }
 
         .gw-identify-head,
@@ -2016,48 +2052,101 @@
         .gw-identify-workbench {
           flex: 1 1 auto;
           min-height: 0;
-          display: flex;
-          flex-direction: column;
+          display: grid;
           grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: none;
-          grid-auto-rows: auto;
-          align-content: start;
-          overflow-y: auto;
-          overscroll-behavior: contain;
-          padding-right: 2px;
+          grid-template-rows: minmax(0, 1fr) auto;
+          gap: 8px;
+          overflow: hidden;
         }
 
         .gw-identify-stage {
-          flex: 0 0 auto;
+          grid-area: 1 / 1;
           min-height: 0;
-          grid-template-rows: auto auto;
+          grid-template-rows: minmax(0, 1fr) auto;
         }
 
         .gw-identify-photo-wrap {
-          min-height: 220px;
-          max-height: 42dvh;
-          aspect-ratio: 4 / 3;
+          min-height: 0;
+          overflow: hidden;
+        }
+
+        .gw-identify-photo-placeholder,
+        .gw-identify-empty {
+          min-height: 0;
+        }
+
+        .gw-identify-empty { grid-row: 1 / -1; }
+
+        .gw-identify-obs-meta {
+          flex-wrap: nowrap;
+          gap: 8px;
+          padding: 6px 8px;
+        }
+
+        .gw-identify-obs-meta .gw-identify-meta-detail { display: none; }
+        .gw-identify-obs-meta a { flex-shrink: 0; margin-left: auto; }
+
+        .gw-identify-options-pane {
+          display: none;
+          grid-area: 1 / 1;
+          z-index: 1;
+          overscroll-behavior: contain;
+        }
+
+        .gw-identify-workbench.options-open .gw-identify-options-pane { display: flex; }
+
+        .gw-identify-options-toggle {
+          display: inline-flex;
+          min-height: 36px;
+          padding: 6px 8px;
         }
 
         .gw-identify-controls {
-          flex: 0 0 auto;
-          grid-template-rows: auto auto auto;
+          grid-area: 2 / 1;
+          gap: 6px;
+          padding: 8px;
           overflow: visible;
         }
 
         .gw-identify-kingdom-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 6px;
         }
 
-        .gw-identify-key-pane {
-          flex: 0 0 auto;
+        .gw-identify-kingdom {
+          min-height: 48px;
+          display: flex;
+          justify-content: center;
+          padding: 8px 4px;
+          text-align: center;
+          box-shadow: none;
+        }
+
+        .gw-identify-kingdom-mark,
+        .gw-identify-kingdom-sub,
+        .gw-identify-guidance { display: none; }
+
+        .gw-identify-kingdom-main { font-size: 14px; }
+        .gw-identify-actions { gap: 6px; }
+        .gw-identify-actions .gw-identify-action { min-height: 44px; }
+
+        .gw-identify-selection {
+          order: -1;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 11px;
+          line-height: 16px;
+        }
+
+        .gw-identify-toast {
           min-height: 0;
-          max-height: none;
-          overflow: visible;
-        }
-
-        .gw-identify-key-empty {
-          min-height: 130px;
+          max-height: 48px;
+          overflow-y: auto;
+          box-sizing: border-box;
+          padding: 5px 8px;
+          font-size: 11px;
+          flex-shrink: 0;
         }
       }
 
@@ -2076,7 +2165,7 @@
           border-radius: 0;
           border-left: 0;
           border-right: 0;
-          padding: 10px;
+          padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
         }
 
         .gw-identify-foot,
@@ -2093,7 +2182,12 @@
 
         .gw-identify-title {
           font-size: 18px;
+          max-height: 40px;
+          overflow: hidden;
         }
+
+        .gw-identify-kicker { display: none; }
+        .gw-identify-sub { font-size: 11px; gap: 4px 8px; }
 
         .gw-identify-close {
           position: absolute;
@@ -2103,57 +2197,23 @@
           height: 34px;
         }
 
-        .gw-identify-workbench {
-          gap: 10px;
-        }
-
-        .gw-identify-photo-wrap {
-          min-height: 180px;
-          max-height: 34dvh;
-          aspect-ratio: 1 / 1;
-        }
-
-        .gw-identify-photo-placeholder,
-        .gw-identify-empty {
-          min-height: 180px;
-        }
-
-        .gw-identify-obs-meta {
-          gap: 6px;
-          padding: 8px;
-        }
-
-        .gw-identify-kingdom-grid {
-          grid-template-columns: minmax(0, 1fr);
-          gap: 7px;
-        }
-
-        .gw-identify-kingdom {
-          min-height: 66px;
-          grid-template-columns: 36px minmax(0, 1fr);
-          padding: 8px;
-        }
-
-        .gw-identify-kingdom-mark {
-          width: 34px;
-          height: 34px;
-          font-size: 18px;
-        }
-
-        .gw-identify-kingdom-main {
-          font-size: 14px;
-        }
-
-        .gw-identify-actions {
-          grid-template-columns: minmax(0, 1fr);
-        }
-
-        .gw-identify-key-pane {
-          max-height: none;
-        }
-
         .gw-identify-sheet-stats {
-          grid-template-columns: minmax(0, 1fr);
+          gap: 6px;
+        }
+
+        .gw-identify-sheet-stats span { padding: 8px 6px; }
+        .gw-identify-sheet-stats small { font-size: 10px; }
+      }
+
+      @media (min-width: 521px) and (max-width: 920px) and (max-height: 500px) {
+        .gw-identify-workbench {
+          grid-template-columns: minmax(0, 1fr) minmax(250px, 0.8fr);
+          grid-template-rows: minmax(0, 1fr);
+        }
+
+        .gw-identify-controls {
+          grid-area: 1 / 2;
+          align-self: end;
         }
       }
     `;
@@ -2183,13 +2243,6 @@
       evt.stopPropagation();
       fetchUnknownObservations();
       return;
-    }
-
-    const accountBtn = evt.target.closest("[data-gw-inat-account-gate]");
-    if (accountBtn) {
-      evt.preventDefault();
-      evt.stopPropagation();
-      ensureLinkedAccount({ reason: "status" });
     }
   });
 
@@ -2238,6 +2291,7 @@
     deck.observations = [];
     deck.sourceKey = "";
     deck.loading = false;
+    deck.optionsOpen = false;
     deck.selectedTaxon = null;
     deck.searchQuery = "";
     deck.searchResults = [];

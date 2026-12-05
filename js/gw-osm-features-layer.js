@@ -570,6 +570,7 @@
       points,
       closed: !!closed,
       clipped_to_tile: options.clippedToTile === true,
+      ...(kind === "buildings" ? { source_tile: { z: tile.z, x: tile.x, y: tile.y } } : {}),
       source: "basemap_pmtiles"
     });
   }
@@ -2117,19 +2118,34 @@
   function drawPolygon(ctxLocal, feature, style) {
     if (!feature.points || feature.points.length < 3) return;
 
-    beginPath(
-      ctxLocal,
-      feature.points,
-      ctxLocal === buildingCtx ? buildingTopLeft : contextTopLeft
-    );
-    ctxLocal.closePath();
+    const topLeft = ctxLocal === buildingCtx ? buildingTopLeft : contextTopLeft;
+    const sourceTile =
+      ctxLocal === buildingCtx && feature.source === "basemap_pmtiles" ? feature.source_tile : null;
+    if (sourceTile) {
+      // Vector tiles include buffered copies of buildings beyond their boundaries.
+      // Give each tile its own drawing area so translucent roofs are painted once.
+      const bounds = tileBounds(sourceTile);
+      const northwest = pointForCanvas(bounds.getNorthWest(), topLeft);
+      const southeast = pointForCanvas(bounds.getSouthEast(), topLeft);
+      ctxLocal.save();
+      ctxLocal.beginPath();
+      ctxLocal.rect(northwest.x, northwest.y, southeast.x - northwest.x, southeast.y - northwest.y);
+      ctxLocal.clip();
+    }
 
-    ctxLocal.fillStyle = style.fill;
-    ctxLocal.strokeStyle = style.stroke;
-    ctxLocal.lineWidth = style.lineWidth;
+    try {
+      beginPath(ctxLocal, feature.points, topLeft);
+      ctxLocal.closePath();
 
-    ctxLocal.fill();
-    ctxLocal.stroke();
+      ctxLocal.fillStyle = style.fill;
+      ctxLocal.strokeStyle = style.stroke;
+      ctxLocal.lineWidth = style.lineWidth;
+
+      ctxLocal.fill();
+      ctxLocal.stroke();
+    } finally {
+      if (sourceTile) ctxLocal.restore();
+    }
   }
 
   function drawLine(ctxLocal, feature, style) {

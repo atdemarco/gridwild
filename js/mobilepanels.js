@@ -1305,13 +1305,14 @@ window.__gwUser = window.__gwUser || {
     <div class="gw-card">
       <div class="gw-card-title">Quest Generator</div>
 
-      <button class="gw-mini-btn" id="gwGenerateQuestBtn">
-        Generate Quest
-      </button>
-
-      <button class="gw-mini-btn" id="gwExploreSurveysBtn" style="margin-left:8px;">
-        Explore Surveys
-      </button>
+      <div class="gw-quest-generator-actions">
+        <button class="gw-mini-btn" id="gwGenerateQuestBtn" type="button">
+          Generate Quest
+        </button>
+        <button class="gw-mini-btn" id="gwExploreSurveysBtn" type="button">
+          Explore Surveys
+        </button>
+      </div>
     </div>
 
     ${identifyHtml}

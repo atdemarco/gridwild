@@ -8,6 +8,8 @@
   const MAX_OVERVIEW_ZOOM = 14;
 
   let overviewMap = null;
+  let baseLayer = null;
+  let baseLayerTimer = null;
   let viewportRect = null;
   let patchLayer = null;
   let userDot = null;
@@ -255,16 +257,8 @@
       markerZoomAnimation: false
     });
 
-    (
-      window.createGridWildDefaultBaseLayer?.({
-        flavor: "light",
-        keepBuffer: 8,
-        updateWhenIdle: false,
-        updateWhenZooming: false
-      }) ||
-      window.createStreetBaseLayer?.() ||
-      L.layerGroup()
-    ).addTo(overviewMap);
+    overviewMap.setView(map.getCenter(), getOverviewZoom(), { animate: false });
+    refreshBaseLayer();
 
     patchLayer = L.layerGroup().addTo(overviewMap);
 
@@ -277,10 +271,41 @@
       if (!expanded) setExpanded(true);
     });
     map.on("move zoom resize moveend zoomend", scheduleSync);
+    overviewMap.on("moveend zoomend resize", scheduleBaseLayerRefresh);
+    window.addEventListener("gridwild:basemapstatuschange", scheduleBaseLayerRefresh);
+    window.addEventListener("gridwild:basemapchange", scheduleBaseLayerRefresh);
     window.addEventListener("gwPatchesChanged", () => renderPatchLayer(true));
     document.addEventListener("pointerdown", handleOutsidePointerDown, { capture: true });
 
     setTimeout(syncFromMainMap, 100);
+  }
+
+  function refreshBaseLayer() {
+    if (!overviewMap) return;
+    const nextLayer =
+      window.createGridWildDefaultBaseLayer?.({
+        targetMap: overviewMap,
+        reportStatus: false,
+        flavor: "light",
+        keepBuffer: 8,
+        updateWhenIdle: false,
+        updateWhenZooming: false
+      }) || L.layerGroup();
+    if (
+      baseLayer &&
+      baseLayer.gridWildBasemapSource === nextLayer.gridWildBasemapSource &&
+      baseLayer.gridWildBasemapUrl === nextLayer.gridWildBasemapUrl
+    ) {
+      return;
+    }
+    if (baseLayer) overviewMap.removeLayer(baseLayer);
+    baseLayer = nextLayer;
+    baseLayer.addTo(overviewMap);
+  }
+
+  function scheduleBaseLayerRefresh() {
+    window.clearTimeout(baseLayerTimer);
+    baseLayerTimer = window.setTimeout(refreshBaseLayer, 80);
   }
 
   function setExpanded(show) {
