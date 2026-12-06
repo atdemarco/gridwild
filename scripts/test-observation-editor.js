@@ -98,10 +98,11 @@ function harness(draft = original()) {
   };
   vm.createContext(context);
   vm.runInContext(read("js/gw-draft-observations.js"), context);
+  vm.runInContext(read("js/gw-photo-gestures.js"), context);
   vm.runInContext(
     read("js/gw-observation-editor.js").replace(
       "  window.GridWildObservationEditor = {",
-      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, gestureTransform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
+      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
     ),
     context
   );
@@ -309,6 +310,81 @@ test("a failed save before resuming an upload keeps staged photos and notes in t
   assert.equal(app.s.working.photos.length, 2);
   assert.equal(app.s.working.notes, "Unsaved during retry");
   assert.equal(app.api.getDraft("draft-1").photos.length, 1);
+});
+
+test("shared photo gestures rebase smoothly from one finger to two and back", () => {
+  const app = harness(),
+    listeners = new Map(),
+    captured = new Set(),
+    states = [];
+  let value = { ...app.core.neutral() };
+  const frame = {
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: (name, fn) => {
+      if (listeners.get(name) === fn) listeners.delete(name);
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
+    focus() {},
+    setPointerCapture: (id) => captured.add(id),
+    hasPointerCapture: (id) => captured.has(id),
+    releasePointerCapture: (id) => captured.delete(id)
+  };
+  const binding = app.window.GridWildPhotoGestures.bind(frame, {
+    getTransform: () => value,
+    setTransform: (next) => {
+      value = next;
+    },
+    onInteractionChange: (active) => states.push(active)
+  });
+  const send = (type, id, x, y) =>
+    listeners.get(type)?.({
+      pointerId: id,
+      clientX: x,
+      clientY: y,
+      pointerType: "touch",
+      preventDefault() {},
+      stopPropagation() {}
+    });
+  send("pointerdown", 1, 10, 20);
+  send("pointermove", 1, 30, 30);
+  assert.equal(value.panX, 0.1);
+  assert.equal(value.panY, 0.1);
+  send("pointerdown", 2, 70, 30);
+  send("pointermove", 2, 110, 30);
+  assert.equal(value.zoom, 2);
+  send("pointerup", 1, 30, 30);
+  const before = { ...value };
+  send("pointermove", 2, 130, 40);
+  assert(Math.abs(value.panX - before.panX - 0.1) < 1e-9);
+  assert(Math.abs(value.panY - before.panY - 0.1) < 1e-9);
+  assert.equal(value.zoom, 2);
+  send("pointercancel", 2, 130, 40);
+  assert.equal(binding.isActive(), false);
+  assert.deepEqual(states, [true, false]);
+  send("pointerdown", 3, 50, 50);
+  binding.destroy();
+  assert.equal(listeners.size, 0);
+  assert.equal(captured.has(3), false);
+});
+
+test("shared keyboard reset preserves the observation editor's brightness reset", () => {
+  const app = harness(),
+    listeners = new Map();
+  let value = { ...app.core.neutral(), zoom: 2, exposure: 30 };
+  const frame = {
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener() {}
+  };
+  app.window.GridWildPhotoGestures.bind(frame, {
+    getTransform: () => value,
+    setTransform: (next) => {
+      value = next;
+    },
+    resetTransform: app.core.neutral
+  });
+  listeners.get("keydown")({ key: "0", preventDefault() {}, stopPropagation() {} });
+  assert.equal(value.zoom, 1);
+  assert.equal(value.exposure, 0);
 });
 
 test("one-finger dragging pans proportionally to the photo frame", () => {

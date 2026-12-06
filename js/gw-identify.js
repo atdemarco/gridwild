@@ -100,6 +100,9 @@
   let fetchSequence = 0;
   let searchSequence = 0;
   let searchTimer = null;
+  const photoBindings = new Map();
+  let photoView = { key: "", transform: null };
+  let photoRenderDeferred = false;
 
   function esc(s) {
     return String(s ?? "")
@@ -869,7 +872,7 @@
 
   function observationImageHtml(obs) {
     if (obs?.photoUrl) {
-      return `<img class="gw-identify-photo" src="${esc(obs.photoUrl)}" alt="Unknown iNaturalist observation" loading="lazy" decoding="async">`;
+      return `<img class="gw-identify-photo" src="${esc(obs.photoUrl)}" alt="Unknown iNaturalist observation" loading="lazy" decoding="async" draggable="false">`;
     }
 
     return `
@@ -877,6 +880,50 @@
         <span>?</span>
       </div>
     `;
+  }
+
+  function currentPhotoKey() {
+    const obs = currentObservation();
+    return obs?.photoUrl ? `${obs.id}:${obs.photoUrl}` : "";
+  }
+
+  function destroyPhotoBinding(root) {
+    photoBindings.get(root)?.controller.destroy();
+    photoBindings.delete(root);
+  }
+
+  function bindPhotoGestures(root) {
+    destroyPhotoBinding(root);
+    const frame = root.querySelector(".gw-identify-photo-wrap");
+    const img = root.querySelector(".gw-identify-photo");
+    const gestures = window.GridWildPhotoGestures;
+    if (!frame || !img || !gestures) return;
+    const key = currentPhotoKey();
+    if (photoView.key !== key) photoView = { key, transform: gestures.neutral() };
+    const paint = () => {
+      const t = photoView.transform;
+      img.style.transform = `translate(${t.panX * 100}%,${t.panY * 100}%) rotate(${t.rotation}deg) scale(${t.zoom})`;
+    };
+    paint();
+    const controller = gestures.bind(frame, {
+      getTransform: () => photoView.transform,
+      setTransform: (next) => {
+        if (currentPhotoKey() === key) {
+          photoView.transform = next;
+          paint();
+        }
+      },
+      isEnabled: () => !deck.loading && !deck.submitting && currentPhotoKey() === key,
+      onInteractionChange: (active) => {
+        if (
+          !active &&
+          photoRenderDeferred &&
+          ![...photoBindings.values()].some((binding) => binding.controller.isActive())
+        )
+          rerenderActiveModal();
+      }
+    });
+    photoBindings.set(root, { key, frame, controller });
   }
 
   function kingdomButtonHtml(taxon) {
@@ -1111,7 +1158,7 @@
                 ? `<div class="gw-identify-empty">${esc(deck.error)}</div>`
                 : obs
                   ? `
-                    <div class="gw-identify-photo-wrap">
+                    <div class="gw-identify-photo-wrap" tabindex="0" role="group" aria-label="Observation photo. Drag to pan, pinch to zoom, twist to rotate. Keyboard: arrows to pan, plus or minus to zoom, brackets to rotate, zero to reset.">
                       ${observationImageHtml(obs)}
                     </div>
                     <div class="gw-identify-obs-meta">
@@ -1183,6 +1230,7 @@
   }
 
   function bindIdentifyModal(root, quest, options = {}) {
+    bindPhotoGestures(root);
     root.querySelector("[data-gw-identify-review]")?.addEventListener("click", () => {
       deck.optionsOpen = true;
       rerenderActiveModal();
@@ -1218,9 +1266,14 @@
         fetchUnknownObservations({ quest, radiusKm, fix: deck.searchFix || getGpsFix() });
     });
     if (options.embedded !== true) {
-      root.querySelector(".gw-identify-close")?.addEventListener("click", () => root.remove());
+      const close = () => {
+        destroyPhotoBinding(root);
+        root.remove();
+        if (activeModal === root) activeModal = null;
+      };
+      root.querySelector(".gw-identify-close")?.addEventListener("click", close);
       root.onclick = (evt) => {
-        if (evt.target === root) root.remove();
+        if (evt.target === root) close();
       };
     }
 
@@ -1282,16 +1335,31 @@
   function rerenderEmbeddedPanes() {
     embeddedMounts.forEach((mount) => {
       if (!mount?.isConnected) {
+        destroyPhotoBinding(mount);
         embeddedMounts.delete(mount);
         return;
       }
       const quest = mount.__gwIdentifyQuest || null;
+      destroyPhotoBinding(mount);
       mount.innerHTML = renderIdentifyBody(quest, { embedded: true });
       bindIdentifyModal(mount, quest, { embedded: true });
     });
   }
 
   function rerenderActiveModal() {
+    for (const [root, binding] of photoBindings)
+      if (!binding.frame.isConnected) destroyPhotoBinding(root);
+    // Let an in-progress pinch finish before a background upload replaces its DOM.
+    if (
+      !deck.loading &&
+      [...photoBindings.values()].some(
+        (binding) => binding.key === currentPhotoKey() && binding.controller.isActive()
+      )
+    ) {
+      photoRenderDeferred = true;
+      return;
+    }
+    photoRenderDeferred = false;
     const search = document.activeElement?.matches?.("[data-gw-identify-taxon-search]")
       ? document.activeElement
       : null;
@@ -1300,6 +1368,7 @@
     if (activeModal?.isConnected) {
       const card = activeModal.querySelector(".gw-identify-modal");
       if (card) {
+        destroyPhotoBinding(activeModal);
         card.innerHTML = renderIdentifyBody(activeQuest);
         bindIdentifyModal(activeModal, activeQuest);
       }
@@ -1330,6 +1399,7 @@
 
     return {
       destroy() {
+        destroyPhotoBinding(mount);
         embeddedMounts.delete(mount);
         mount.innerHTML = "";
       }
@@ -1340,7 +1410,10 @@
     if (deck.submitting) return;
     deck.optionsOpen = false;
     activeQuest = quest || null;
-    document.querySelectorAll(".gw-identify-backdrop").forEach((el) => el.remove());
+    document.querySelectorAll(".gw-identify-backdrop").forEach((el) => {
+      destroyPhotoBinding(el);
+      el.remove();
+    });
 
     const root = document.createElement("div");
     root.className = "gw-identify-backdrop";
@@ -1418,9 +1491,6 @@
           </button>
           <button class="gw-mini-btn" type="button" data-gw-classroom-open onclick="event.preventDefault(); event.stopPropagation(); window.GridWildClassroom && window.GridWildClassroom.open(); return false;">
             Old Classroom
-          </button>
-          <button class="gw-mini-btn" type="button" data-gw-identify-refresh>
-            Refresh Unknowns
           </button>
         </div>
         ${
@@ -1772,6 +1842,12 @@
 
       .gw-identify-photo-wrap {
         min-height: 0;
+        overflow: hidden;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        cursor: grab;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1779,6 +1855,9 @@
       }
 
       .gw-identify-photo {
+        pointer-events: none;
+        transform-origin: center;
+        will-change: transform;
         width: 100%;
         height: 100%;
         object-fit: contain;
@@ -2476,6 +2555,7 @@
     window.clearTimeout(searchTimer);
     deck.observations = [];
     deck.sourceKey = "";
+    photoView = { key: "", transform: null };
     deck.searchFix = null;
     deck.radiusKm = DEFAULT_RADIUS_KM;
     deck.loading = false;

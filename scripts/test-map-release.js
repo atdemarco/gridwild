@@ -5,6 +5,96 @@ const path = require("node:path");
 const vm = require("node:vm");
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 
+function basemapSelection() {
+  const bounds = ([[south, west], [north, east]]) => ({
+    isValid: () => [south, west, north, east].every(Number.isFinite),
+    getSouth: () => south,
+    getWest: () => west,
+    getNorth: () => north,
+    getEast: () => east,
+    contains: ({ lat, lng }) => lat >= south && lat <= north && lng >= west && lng <= east
+  });
+  const source = read("js/mapinit.js");
+  const context = {
+    L: { latLngBounds: bounds },
+    URL,
+    normalizeGridWildBasemapUrl: (value) => String(value || "").trim(),
+    gridWildOsmBasemapOverrideUrlConfig: () => null
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    source.slice(
+      source.indexOf("function normalizeGridWildBasemapShardBounds("),
+      source.indexOf("function loadGridWildBasemapShardManifest(")
+    ) +
+      source.slice(
+        source.indexOf("function chooseGridWildBasemapShard("),
+        source.indexOf("function ensureGridWildBasemapShardForView(")
+      ),
+    context
+  );
+  const config = JSON.parse(read("config/osm-basemap-shards.mid-atlantic.json"));
+  const manifest = context.normalizeGridWildBasemapShardManifest(
+    {
+      shards: config.shards.map((shard) => ({
+        ...shard,
+        minzoom: 0,
+        maxzoom: shard.maxzoom ?? config.maxzoom,
+        file: `${shard.id}.pmtiles`
+      }))
+    },
+    "https://assets.example.test/manifest.json"
+  );
+  return {
+    manifest,
+    choose(lat, lng, zoom, sourceManifest = manifest) {
+      return context.chooseGridWildBasemapShard(sourceManifest, {
+        getCenter: () => ({ lat, lng }),
+        getZoom: () => zoom,
+        getBounds: () =>
+          bounds([
+            [lat - 0.002, lng - 0.002],
+            [lat + 0.002, lng + 0.002]
+          ])
+      });
+    }
+  };
+}
+
+test("the regional basemap stays available across the reported x0.42 to x0.71 zoom transition", () => {
+  const { choose } = basemapSelection();
+  for (const [lat, lng] of [
+    [39.07, -76.545],
+    [38.98, -76.72],
+    [39.4, -76.6]
+  ]) {
+    for (const zoom of [15.75, 16, 16.25, 16.5, 17, 19, 20]) {
+      assert.equal(
+        choose(lat, lng, zoom)?.id,
+        "dc_va_overview",
+        `No basemap at ${lat},${lng},z${zoom}`
+      );
+    }
+  }
+});
+
+test("close zooms still prefer a detailed basemap wherever one covers the view", () => {
+  const { choose } = basemapSelection();
+  for (const zoom of [15.75, 16.5, 19, 20]) {
+    assert.equal(choose(38.9113, -77.0767, zoom)?.id, "georgetown_dc");
+    assert.equal(choose(38.95, -77.2, zoom)?.id, "dc_beltway");
+    assert.equal(choose(37.54, -77.44, zoom)?.id, "central_va_richmond");
+  }
+});
+
+test("basemap fallback retains geographic bounds and a shard's minimum zoom", () => {
+  const { choose, manifest } = basemapSelection();
+  assert.equal(choose(40.5, -76.5, 16.5), null);
+  const restricted = { shards: [{ ...manifest.shards[0], minzoom: 12 }] };
+  assert.equal(choose(39.07, -76.545, 11, restricted), null);
+  assert.equal(choose(39.07, -76.545, 16.5, restricted)?.id, "dc_va_overview");
+});
+
 function seasonality() {
   const source = read("js/initgrid.js");
   const start = source.indexOf("window.GridWildSeasonalityFilter =");

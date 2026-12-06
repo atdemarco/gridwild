@@ -191,6 +191,7 @@ function harness(options = {}) {
   };
   vm.createContext(context);
   vm.runInContext(read("js/gw-identify-service.js"), context);
+  vm.runInContext(read("js/gw-photo-gestures.js"), context);
   if (options.ui) vm.runInContext(read("js/gw-identify.js"), context);
   return {
     window,

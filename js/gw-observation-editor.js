@@ -173,6 +173,7 @@
 
   function close(s) {
     s.resizeObserver?.disconnect();
+    s.photoGestures?.destroy();
     s.root.remove();
     if (session === s) session = null;
     if (s.previousFocus?.isConnected) s.previousFocus.focus({ preventScroll: true });
@@ -256,6 +257,7 @@
     const s = session;
     if (!s) return;
     s.resizeObserver?.disconnect();
+    s.photoGestures?.destroy();
     const draft = s.working,
       photo = getSelectedPhoto(s);
     const card = s.root.querySelector("#gwObsEditorCard");
@@ -320,43 +322,6 @@
     updatePreview();
   }
 
-  // Keep the photo under the two-finger midpoint fixed as zoom and angle change.
-  function gestureTransform(base, start, current, rect) {
-    const t = { ...base };
-    if (start.length < 2 || current.length < 2) {
-      t.panX += (current[0].x - start[0].x) / rect.width;
-      t.panY += (current[0].y - start[0].y) / rect.height;
-      return t;
-    }
-    const mid = (points) => ({
-      x: (points[0].x + points[1].x) / 2,
-      y: (points[0].y + points[1].y) / 2
-    });
-    const distance = (points) => Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
-    const bearing = (points) =>
-      (Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x) * 180) / Math.PI;
-    const delta = angle(bearing(current) - bearing(start));
-    t.zoom = clamp((base.zoom * distance(current)) / Math.max(1, distance(start)), 1, 6);
-    t.rotation = angle(base.rotation + delta);
-    const a = mid(start),
-      b = mid(current),
-      ratio = t.zoom / base.zoom,
-      radians = (delta * Math.PI) / 180;
-    const x = a.x - (rect.left + rect.width / 2) - base.panX * rect.width;
-    const y = a.y - (rect.top + rect.height / 2) - base.panY * rect.height;
-    t.panX =
-      (b.x -
-        (rect.left + rect.width / 2) -
-        ratio * (x * Math.cos(radians) - y * Math.sin(radians))) /
-      rect.width;
-    t.panY =
-      (b.y -
-        (rect.top + rect.height / 2) -
-        ratio * (x * Math.sin(radians) + y * Math.cos(radians))) /
-      rect.height;
-    return t;
-  }
-
   function bindGestures(card, s) {
     const frame = card.querySelector(".gw-obs-viewport"),
       img = card.querySelector("#gwObsMainImage");
@@ -378,74 +343,11 @@
     }
     img.addEventListener("load", fit);
     if (img.complete) fit();
-    const pointers = new Map();
-    let baseline = null;
-    const rebase = () => {
-      baseline = pointers.size
-        ? {
-            points: [...pointers.values()].slice(0, 2).map((p) => ({ ...p })),
-            transform: { ...transformFor(getSelectedPhoto(s).id) },
-            rect: frame.getBoundingClientRect()
-          }
-        : null;
-    };
-    frame.addEventListener("pointerdown", (e) => {
-      if (s.busy || s.confirming || (e.pointerType === "mouse" && e.button !== 0)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      frame.focus({ preventScroll: true });
-      frame.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      rebase();
-    });
-    frame.addEventListener("pointermove", (e) => {
-      if (!pointers.has(e.pointerId) || !baseline || s !== session) return;
-      e.preventDefault();
-      e.stopPropagation();
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      const next = gestureTransform(
-        baseline.transform,
-        baseline.points,
-        [...pointers.values()].slice(0, 2),
-        baseline.rect
-      );
-      editPhoto((t) => Object.assign(t, next));
-    });
-    const end = (e) => {
-      if (pointers.delete(e.pointerId)) rebase();
-    };
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach((type) =>
-      frame.addEventListener(type, end)
-    );
-    frame.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        editPhoto((t) => {
-          t.zoom *= Math.exp(-e.deltaY * 0.002);
-        });
-      },
-      { passive: false }
-    );
-    frame.addEventListener("keydown", (e) => {
-      if (
-        !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "[", "]", "0"].includes(
-          e.key
-        )
-      )
-        return;
-      e.preventDefault();
-      e.stopPropagation();
-      editPhoto((t) => {
-        if (e.key === "0") Object.assign(t, neutral());
-        else if (e.key === "ArrowLeft") t.panX -= 0.02;
-        else if (e.key === "ArrowRight") t.panX += 0.02;
-        else if (e.key === "ArrowUp") t.panY -= 0.02;
-        else if (e.key === "ArrowDown") t.panY += 0.02;
-        else if (e.key === "[") t.rotation -= 5;
-        else if (e.key === "]") t.rotation += 5;
-        else t.zoom *= e.key === "-" ? 1 / 1.1 : 1.1;
-      });
+    s.photoGestures = window.GridWildPhotoGestures.bind(frame, {
+      getTransform: () => transformFor(getSelectedPhoto(s).id),
+      setTransform: (next) => editPhoto((t) => Object.assign(t, next)),
+      resetTransform: neutral,
+      isEnabled: () => session === s && !s.busy && !s.confirming
     });
   }
 

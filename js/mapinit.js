@@ -751,7 +751,9 @@ function chooseGridWildBasemapShard(manifest, targetMap = map) {
   const zoom = Number(targetMap.getZoom());
   const scored = shards
     .map((shard) => {
-      const zoomFits = zoom >= shard.minzoom && zoom <= shard.maxzoom + 6;
+      // maxzoom limits stored detail, not display zoom: maxDataZoom handles overzoom.
+      // Keep the regional basemap visible where no detailed shard covers the view.
+      const zoomFits = zoom >= shard.minzoom;
       const containsView = gridWildBasemapBoundsContain(shard.bounds, viewBounds);
       const containsCenter = shard.bounds.contains(center);
       const intersectsView = gridWildBasemapBoundsIntersect(shard.bounds, viewBounds);
