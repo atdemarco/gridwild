@@ -754,7 +754,7 @@
       if (event.target === root) close();
     });
     root.querySelector("[data-gw-note-cancel]")?.addEventListener("click", close);
-    root.querySelector("[data-gw-note-save]")?.addEventListener("click", () => {
+    root.querySelector("[data-gw-note-save]")?.addEventListener("click", async () => {
       const notes = String(textarea?.value || "").trim();
       if (!notes) {
         toast("Add a note first.");
@@ -767,7 +767,12 @@
         return;
       }
 
-      window.GridWildDraftObservations?.upsertDraft?.(draft);
+      try {
+        await window.GridWildDraftObservations?.upsertDraft?.(draft);
+      } catch (error) {
+        toast(error.message || "Could not save the field note. Your note is still here.");
+        return;
+      }
       window.GridWildDraftObservations?.setActiveDraftId?.(draft.id);
       window.refreshGridWildMePanel?.();
       close();

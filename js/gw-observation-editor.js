@@ -1,6 +1,7 @@
 // GridWild Observation Editor: staged drafts and gesture-based photo editing.
 (function () {
   let session = null;
+  let openSequence = 0;
   const clone = (value) => JSON.parse(JSON.stringify(value));
   const neutral = () => ({ zoom: 1, panX: 0, panY: 0, rotation: 0, exposure: 0 });
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -129,8 +130,18 @@
   }
 
   function draftContent(draft) {
-    return JSON.stringify({
-      photos: draft.photos,
+    const stringify = window.GridWildDraftStorage?.stableJson || JSON.stringify;
+    return stringify({
+      photos: (draft.photos || []).map((photo) => ({
+        id: photo.id,
+        name: photo.name,
+        kind: photo.kind,
+        sourcePhotoId: photo.sourcePhotoId,
+        role: photo.role,
+        dataUrl: photo.dataUrl,
+        transforms: photo.transforms,
+        serverPreview: !!photo.serverPreview
+      })),
       primaryPhotoId: draft.primaryPhotoId,
       notes: draft.notes || "",
       observedAt: draft.observedAt,
@@ -204,7 +215,7 @@
     try {
       const latest = store().getDraft(s.working.id);
       if (neverSaved && latest?.editorSavedAt === null && !latest.handoff?.inatObservationId) {
-        store().deleteDraft(s.working.id);
+        await store().deleteDraft(s.working.id);
         if (store().getActiveDraftId?.() === s.working.id) store().setActiveDraftId(null);
       }
       close(s);
@@ -216,10 +227,30 @@
   }
 
   async function open(draftId) {
+    const sequence = ++openSequence;
+    try {
+      await store()?.ready?.();
+    } catch (error) {
+      notify(error.message);
+      return;
+    }
+    if (sequence !== openSequence) return;
     if (session?.working.id === draftId) return;
     if (session && !(await requestCancel())) return;
-    const draft = store()?.getDraft?.(draftId);
+    let draft = store()?.getDraft?.(draftId);
     if (!draft) return;
+    let recoveryMessage = "";
+    if (window.GridWildDraftBackup && draft.photos?.some((photo) => photo.serverPreview)) {
+      notify("Restoring draft photos from your account…");
+      try {
+        draft = await window.GridWildDraftBackup.restore(draftId);
+      } catch (error) {
+        recoveryMessage = error.message;
+        draft = store().getDraft(draftId);
+        if (!draft) return;
+      }
+    }
+    if (sequence !== openSequence) return;
     injectStyles();
     const root = document.createElement("div");
     root.className = "gw-obs-backdrop";
@@ -236,9 +267,11 @@
       tab: "photo",
       busy: false,
       confirming: false,
-      message: store().hasUsableLocation(draft.location)
-        ? "Edits save as copies; your original photos stay in the draft."
-        : "Capture location unavailable. In Details, add GPS while you are still where you made the observation.",
+      message:
+        recoveryMessage ||
+        (store().hasUsableLocation(draft.location)
+          ? "Edits save as copies; your original photos stay in the draft."
+          : "Capture location unavailable. In Details, add GPS while you are still where you made the observation."),
       previousFocus: document.activeElement
     };
     document.body.appendChild(root);
@@ -316,7 +349,7 @@
   function editPhoto(change) {
     const s = session,
       photo = getSelectedPhoto();
-    if (!s || !photo || s.busy || s.confirming) return;
+    if (!s || !photo || s.busy || s.confirming || photo.serverPreview) return;
     const t = { ...transformFor(photo.id) };
     change(t);
     t.zoom = clamp(t.zoom, 1, 6);
@@ -354,7 +387,8 @@
       getTransform: () => transformFor(getSelectedPhoto(s).id),
       setTransform: (next) => editPhoto((t) => Object.assign(t, next)),
       resetTransform: neutral,
-      isEnabled: () => session === s && !s.busy && !s.confirming
+      isEnabled: () =>
+        session === s && !s.busy && !s.confirming && !getSelectedPhoto(s)?.serverPreview
     });
   }
 
@@ -511,6 +545,8 @@
       if (!isEdited(t)) continue;
       const photo = s.working.photos.find((p) => p.id === photoId);
       if (!photo) continue;
+      if (photo.serverPreview)
+        throw new Error("Restore the full photo from your account before saving image edits.");
       const img = await loadImage(photo.dataUrl),
         scale = Math.min(1, 1000 / Math.max(img.width, img.height));
       const canvas = document.createElement("canvas");
@@ -565,10 +601,23 @@
     const latest = store().getDraft(s.working.id);
     if (!latest || draftContent(latest) !== draftContent(s.baseline))
       throw new Error("This draft changed elsewhere. Cancel and reopen it before saving.");
-    const next = { ...latest, ...s.working, editorSavedAt: new Date().toISOString() };
-    store().upsertDraft(next);
-    s.working = clone(next);
-    s.baseline = clone(next);
+    const latestPhotos = new Map((latest.photos || []).map((photo) => [photo.id, photo]));
+    const next = {
+      ...latest,
+      ...s.working,
+      _storageRevision: latest._storageRevision,
+      serverMirror: latest.serverMirror,
+      photos: s.working.photos.map((photo) => {
+        const prior = latestPhotos.get(photo.id);
+        return prior?.dataUrl === photo.dataUrl
+          ? { ...prior, ...photo, backup: prior.backup, contentSha256: prior.contentSha256 }
+          : photo;
+      }),
+      editorSavedAt: new Date().toISOString()
+    };
+    const saved = await store().upsertDraft(next);
+    s.working = clone(saved);
+    s.baseline = clone(saved);
     window.initGridWildMobilePanels?.();
   }
 

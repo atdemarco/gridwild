@@ -1,8 +1,18 @@
 const TABLE = "draft_observations";
 const MAX_DRAFTS_PER_SYNC = 50;
-const MAX_PHOTOS_PER_DRAFT = 12;
+const MAX_PHOTOS_PER_DRAFT = 50;
 const MAX_PREVIEW_DATA_URL_LENGTH = 180000;
 const MAX_TEXT_LENGTH = 20000;
+const stableJson = (value) =>
+  JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]])
+        )
+      : item
+  );
 
 function isMissingOptionalTable(err) {
   const message = String(err?.message || "");
@@ -85,6 +95,7 @@ function cleanPhoto(raw) {
     storedWidth: finiteNumber(raw.storedWidth || raw.stored_width),
     storedHeight: finiteNumber(raw.storedHeight || raw.stored_height),
     sourceSizeBytes: finiteNumber(raw.sourceSizeBytes || raw.source_size_bytes),
+    contentSha256: /^[a-f0-9]{64}$/.test(raw.contentSha256 || "") ? raw.contentSha256 : null,
     preview: previewDataUrl
       ? {
           dataUrl: previewDataUrl,
@@ -105,10 +116,22 @@ function cleanPhoto(raw) {
 function cleanDraftMirror(raw, playerId) {
   const draftId = cleanString(raw?.id || raw?.clientDraftId || raw?.client_draft_id, 180);
   if (!draftId) return null;
+  if ((raw.photos || []).length > MAX_PHOTOS_PER_DRAFT) {
+    const error = new Error(
+      "Account backups support up to 50 photos per observation. Your local photos have been kept."
+    );
+    error.statusCode = 400;
+    throw error;
+  }
 
   const photos = Array.isArray(raw.photos)
     ? raw.photos.map(cleanPhoto).filter(Boolean).slice(0, MAX_PHOTOS_PER_DRAFT)
     : [];
+  if (new Set(photos.map((photo) => photo.id)).size !== photos.length) {
+    const error = new Error("Draft photos must have unique IDs. Your local copy has been kept.");
+    error.statusCode = 400;
+    throw error;
+  }
   const metadata = scrubHeavyMedia(
     raw.metadata && typeof raw.metadata === "object" ? raw.metadata : raw
   );
@@ -133,15 +156,17 @@ function cleanDraftMirror(raw, playerId) {
 
 function rowToClientDraft(row) {
   const metadata = asObject(row?.metadata);
-  const photos = (Array.isArray(row?.photos) ? row.photos : []).map((photo) => ({
-    ...photo,
-    dataUrl: photo?.preview?.dataUrl || "",
-    serverPreview: true
-  }));
+  const primaryId = row.primary_photo_id || metadata.primaryPhotoId || row.photos?.[0]?.id;
+  const photos = (Array.isArray(row?.photos) ? row.photos : []).map((photo) => {
+    const preview = photo.backup && photo.id !== primaryId ? null : photo.preview;
+    return { ...photo, preview, dataUrl: preview?.dataUrl || "", serverPreview: true };
+  });
 
   return {
     id: row.client_draft_id,
     status: row.status || metadata.status || "draft",
+    editorSavedAt: metadata.editorSavedAt,
+    recoveredFromDraftId: metadata.recoveredFromDraftId,
     createdAt: metadata.createdAt || row.client_created_at || row.created_at,
     updatedAt: metadata.updatedAt || row.client_updated_at || row.updated_at,
     observedAt: metadata.observedAt || row.observed_at || row.client_created_at || row.created_at,
@@ -155,12 +180,15 @@ function rowToClientDraft(row) {
     serverMirror: {
       previewOnly: true,
       syncedAt: row.updated_at,
-      remoteId: row.id
+      remoteId: row.id,
+      remoteUpdatedAt: row.updated_at,
+      clientUpdatedAt: parseIsoOrNull(row.client_updated_at)
     }
   };
 }
 
 module.exports = {
+  stableJson,
   MAX_DRAFTS_PER_SYNC,
   TABLE,
   cleanDraftMirror,

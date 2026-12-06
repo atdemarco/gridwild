@@ -477,6 +477,147 @@ window.__gwUser = window.__gwUser || {
   let inatBatchRunning = false;
   let inatBatchProgress = "";
 
+  function draftStorageControls() {
+    const info = window.GridWildDraftStorage?.getState?.(),
+      backup = window.GridWildDraftBackup?.getState?.();
+    if (!info) return "";
+    const message =
+      info.error ||
+      (info.loading
+        ? "Opening saved drafts…"
+        : info.mode === "legacy"
+          ? "Limited browser storage. Keep this device’s data until account backup finishes."
+          : "Draft photos are saved on this device. Saved drafts back up privately when you are signed in.");
+    return `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">${escapeHtmlLocal(message)}${info.warning ? `<br>${escapeHtmlLocal(info.warning)}` : ""}${info.photoRecoveryNeeded ? `<br>${info.photoRecoveryNeeded} saved photo(s) need recovery. Open the draft to restore available account photos.` : ""}${backup?.error ? `<br>Backup paused: ${escapeHtmlLocal(backup.error)}` : ""}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        ${info.error ? '<button class="gw-mini-btn" type="button" data-draft-storage-retry>Retry opening drafts</button>' : ""}
+        <button class="gw-mini-btn" type="button" data-draft-backup-now ${backup?.running || info.loading ? "disabled" : ""}>${backup?.running ? "Backing up…" : "Back up / recover now"}</button>
+        ${backup?.deletionConflicts ? '<button class="gw-mini-btn" type="button" data-draft-recover-changed>Recover changed account drafts</button>' : ""}
+        ${!info.persistent && info.mode === "indexeddb" ? '<button class="gw-mini-btn" type="button" data-draft-protect>Protect on-device drafts</button>' : ""}
+        ${info.owner.startsWith("player:") && info.guestDrafts ? `<button class="gw-mini-btn" type="button" data-draft-adopt>Recover ${info.guestDrafts} older / guest draft${info.guestDrafts === 1 ? "" : "s"}</button>` : ""}
+      </div>`;
+  }
+  function bindDraftStorageControls(el) {
+    const notify = (message) => window.showGridWildToast?.(message);
+    el.querySelector("[data-draft-recover-changed]")?.addEventListener("click", async () => {
+      try {
+        await window.GridWildDraftBackup.recoverChangedDeletions();
+        notify("Newer account drafts recovered. Their edits have been kept.");
+      } catch (error) {
+        notify(error.message);
+      }
+      renderDraftObservationsList();
+    });
+    el.querySelector("[data-draft-backup-now]")?.addEventListener("click", async () => {
+      try {
+        if (!window.GridWildAccount?.isSignedIn?.()) {
+          notify("Sign in to GridWild to back up or recover account drafts.");
+          return;
+        }
+        await window.GridWildDraftBackup.sync();
+      } catch (error) {
+        notify(error.message);
+      }
+      renderDraftObservationsList();
+    });
+    el.querySelector("[data-draft-storage-retry]")?.addEventListener("click", async () => {
+      try {
+        await window.GridWildDraftStorage.retry();
+      } catch (error) {
+        notify(error.message);
+      }
+    });
+    el.querySelector("[data-draft-protect]")?.addEventListener("click", async () => {
+      const granted = await window.GridWildDraftStorage.requestPersistence();
+      notify(
+        granted
+          ? "This browser granted persistent draft storage. Account backups still protect against device loss."
+          : "This browser did not grant persistent storage. Keep account backups up to date."
+      );
+      renderDraftObservationsList();
+    });
+    el.querySelector("[data-draft-adopt]")?.addEventListener("click", async () => {
+      const dialog = window.GridWildQuests?.openQuestConfirmDialog;
+      if (
+        !dialog ||
+        !(await dialog({
+          title: "Recover device drafts into this account?",
+          message:
+            "These older or guest drafts will move into your current GridWild account and back up privately. Only continue if they are your observations.",
+          confirmLabel: "Recover my drafts",
+          cancelLabel: "Keep on this device"
+        }))
+      )
+        return;
+      try {
+        const count = await window.GridWildDraftStorage.adoptGuestDrafts();
+        notify(`${count} draft${count === 1 ? "" : "s"} recovered into this account.`);
+        window.GridWildDraftBackup?.schedule(0);
+      } catch (error) {
+        notify(error.message);
+      }
+      renderDraftObservationsList();
+    });
+    el.querySelectorAll("[data-draft-keep-both]").forEach((button) =>
+      button.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        const dialog = window.GridWildQuests?.openQuestConfirmDialog;
+        if (
+          !dialog ||
+          !(await dialog({
+            title: "Keep both draft versions?",
+            message:
+              "Your device’s version will be saved as a separate draft. The latest account version will also be kept.",
+            confirmLabel: "Keep both",
+            cancelLabel: "Cancel"
+          }))
+        )
+          return;
+        try {
+          await window.GridWildDraftBackup.keepBoth(button.dataset.draftKeepBoth);
+          notify("Both versions have been kept.");
+        } catch (error) {
+          notify(error.message);
+        }
+        renderDraftObservationsList();
+      })
+    );
+    el.querySelectorAll("[data-draft-delete]").forEach((button) =>
+      button.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        const dialog = window.GridWildQuests?.openQuestConfirmDialog;
+        if (
+          !dialog ||
+          !(await dialog({
+            title: "Delete this draft and its backup?",
+            message:
+              "This removes the draft from this device and queues deletion of its private account backup. Any observation already on iNaturalist stays there.",
+            confirmLabel: "Delete draft",
+            cancelLabel: "Keep draft",
+            danger: true
+          }))
+        )
+          return;
+        try {
+          await window.GridWildDraftObservations.deleteDraft(button.dataset.draftDelete);
+          selectedINatDrafts.delete(button.dataset.draftDelete);
+          notify(
+            "Draft deleted on this device. Account backup deletion will finish when connected."
+          );
+        } catch (error) {
+          notify(error.message);
+        }
+        renderDraftObservationsList();
+      })
+    );
+    el.querySelectorAll("[data-draft-edit]").forEach((button) =>
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        window.GridWildObservationEditor?.open?.(button.dataset.draftEdit);
+      })
+    );
+  }
+
   function renderDraftObservationsList() {
     const el = document.getElementById("gwDraftObservationsList");
     if (!el) return;
@@ -484,11 +625,16 @@ window.__gwUser = window.__gwUser || {
     const drafts = window.GridWildDraftObservations?.loadDrafts?.() || [];
 
     if (!drafts.length) {
-      el.innerHTML = `<div class="gw-muted">No draft observations yet.</div>`;
+      const info = window.GridWildDraftStorage?.getState?.();
+      el.innerHTML =
+        draftStorageControls() +
+        `<div class="gw-muted">${info?.loading || info?.error ? "" : "No draft observations yet."}</div>`;
+      bindDraftStorageControls(el);
       return;
     }
 
     el.innerHTML = `
+    ${draftStorageControls()}
     <div style="margin-bottom:10px;">
       <button class="gw-mini-btn" id="gwUploadSelectedINat" ${inatBatchRunning || !selectedINatDrafts.size ? "disabled" : ""}>${inatBatchRunning ? "Uploading…" : "Submit selected to iNaturalist"}</button>
       <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(inatBatchProgress)}</div>
@@ -497,10 +643,11 @@ window.__gwUser = window.__gwUser || {
       ${drafts
         .map((d) => {
           const primary = d.photos.find((p) => p.id === d.primaryPhotoId) || d.photos[0];
+          const backup = window.GridWildDraftBackup?.status?.(d);
 
           return `
-          <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;">
-            ${d.status !== "uploaded" ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning ? "disabled" : ""}>` : ""}
+          <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;">
+            <span>${d.status !== "uploaded" ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning ? "disabled" : ""}>` : ""}</span>
             <span style="display:flex;align-items:center;gap:10px;min-width:0;">
               <span style="
                 width:42px;height:42px;border-radius:10px;overflow:hidden;
@@ -515,7 +662,7 @@ window.__gwUser = window.__gwUser || {
 
               <span style="min-width:0; flex:1 1 0;">
                 <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                  ${d.status === "uploaded" ? "Uploaded observation" : d.handoff?.inatObservationId ? "Upload incomplete — retry to resume" : "Draft observation"}
+                  ${d.recoveredFromDraftId ? "Recovered device version" : d.status === "uploaded" ? "Uploaded observation" : d.handoff?.inatObservationId ? "Upload incomplete — retry to resume" : "Draft observation"}
                 </span>
                   <span class="gw-muted" style="font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                     ${formatDraftObservedAt(d)} · ${d.photos.length} photo${d.photos.length === 1 ? "" : "s"}
@@ -523,7 +670,12 @@ window.__gwUser = window.__gwUser || {
               </span>
             </span>
 
-            <span class="gw-codex-link">Edit ›</span>
+            <span style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0;font-size:11px;">
+              ${backup ? `<span class="gw-muted" style="flex:1 1 96px;min-width:0;overflow-wrap:anywhere;">${escapeHtmlLocal(backup.label)}</span>` : ""}
+              ${backup?.conflict ? `<button class="gw-mini-btn" type="button" data-draft-keep-both="${escapeHtmlLocal(d.id)}">Keep both versions</button>` : ""}
+              <button class="gw-mini-btn" type="button" data-draft-edit="${escapeHtmlLocal(d.id)}">Edit</button>
+              <button class="gw-mini-btn" type="button" data-draft-delete="${escapeHtmlLocal(d.id)}" aria-label="Delete draft observation" ${inatBatchRunning || d.handoff?.status === "uploading" ? "disabled" : ""}>Delete</button>
+            </span>
           </div>
         `;
         })
@@ -533,10 +685,11 @@ window.__gwUser = window.__gwUser || {
 
     el.querySelectorAll(".gw-draft-obs-row").forEach((row) => {
       row.addEventListener("click", (event) => {
-        if (event.target.closest("input")) return;
+        if (event.target.closest("input,button")) return;
         window.GridWildObservationEditor?.open?.(row.dataset.draftId);
       });
     });
+    bindDraftStorageControls(el);
 
     el.querySelectorAll(".gw-select-inat-draft").forEach((input) => {
       input.onchange = () => {
@@ -594,6 +747,7 @@ window.__gwUser = window.__gwUser || {
     window.addEventListener("gwDraftObservationsChanged", () => {
       renderDraftObservationsList();
     });
+    window.addEventListener("gwDraftBackupChanged", renderDraftObservationsList);
     window.addEventListener("gwINatAuthChanged", () => {
       bindINatOAuthButton();
     });

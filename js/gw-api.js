@@ -532,9 +532,10 @@ window.GridWildAPI = {
     return postFunction("get-quests", { player_id: this.getPlayerId() });
   },
 
-  async getDraftObservationMirrors() {
+  async getDraftObservationMirrors(options = {}) {
     return postFunction("get-draft-observations", {
-      player_id: this.getPlayerId()
+      player_id: this.getPlayerId(),
+      offset: options.offset || 0
     });
   },
 
@@ -545,11 +546,15 @@ window.GridWildAPI = {
     });
   },
 
-  async deleteDraftObservationMirror(draftId) {
+  async deleteDraftObservationMirror(draftId, remoteUpdatedAt) {
     return postFunction("delete-draft-observation", {
       player_id: this.getPlayerId(),
-      draft_id: draftId
+      draft_id: draftId,
+      remote_updated_at: remoteUpdatedAt
     });
+  },
+  async draftPhotoBackup(payload) {
+    return postFunction("draft-photo", { player_id: this.getPlayerId(), ...payload });
   },
 
   async getNearbyLocalNiches(lat, lng, options = {}) {

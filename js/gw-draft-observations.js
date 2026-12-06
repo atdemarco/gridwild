@@ -18,6 +18,10 @@
   const SERVER_MIRROR_MAX_DRAFTS = 50;
   const SERVER_PREVIEW_POLICY = "gridwild_preview_linear_5pct";
   const CAPTURE_GPS_MAX_AGE_MS = 60000;
+  const storage = window.GridWildDraftStorage;
+  let pendingCaptureDraft = null;
+  let pendingCaptureOwner = null;
+  const ready = () => storage?.ready() || Promise.resolve();
   let activeDraftId = null;
   let mirrorTimer = null;
   let mirrorSyncInFlight = false;
@@ -54,6 +58,7 @@
   }
 
   function loadDrafts() {
+    if (storage) return storage.list();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -98,6 +103,16 @@
   }
 
   function saveDrafts(drafts, options = {}) {
+    if (storage)
+      return (async () => {
+        await ready();
+        const ids = new Set((drafts || []).map((draft) => draft.id));
+        for (const existing of storage.list())
+          if (!ids.has(existing.id)) await storage.remove(existing.id, existing._storageRevision);
+        for (const draft of drafts || []) await storage.put(draft);
+        window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
+        if (options.mirror !== false) scheduleServerMirror();
+      })();
     const rows = drafts || [];
 
     try {
@@ -282,10 +297,29 @@
   }
 
   function getDraft(id) {
+    if (storage)
+      return (
+        storage.get(id) ||
+        (pendingCaptureDraft?.id === id && pendingCaptureOwner === storage.owner()
+          ? JSON.parse(JSON.stringify(pendingCaptureDraft))
+          : null)
+      );
     return loadDrafts().find((d) => d.id === id) || null;
   }
 
-  function upsertDraft(draft) {
+  function upsertDraft(draft, options = {}) {
+    if (storage)
+      return (async () => {
+        await ready();
+        const next = {
+          ...draft,
+          updatedAt: options.preserveUpdatedAt ? draft.updatedAt : nowISO()
+        };
+        const saved = await storage.put(next);
+        window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
+        if (options.mirror !== false) scheduleServerMirror();
+        return saved;
+      })();
     const drafts = loadDrafts();
     const idx = drafts.findIndex((d) => d.id === draft.id);
 
@@ -418,7 +452,7 @@
       addPhotoRecordToDraft(draft, photo);
 
       try {
-        draft = upsertDraft(draft);
+        draft = await upsertDraft(draft);
         continue;
       } catch (err) {
         if (!isQuotaExceededError(err)) throw err;
@@ -432,7 +466,7 @@
       });
       addPhotoRecordToDraft(draft, photo);
 
-      draft = upsertDraft(draft);
+      draft = await upsertDraft(draft);
     }
 
     return draft;
@@ -441,6 +475,21 @@
   function startCaptureForNewObservation() {
     const draft = makeDraft();
     activeDraftId = draft.id;
+
+    if (storage) {
+      pendingCaptureDraft = draft;
+      pendingCaptureOwner = storage.owner();
+      const input = document.getElementById("cameraInput");
+      if (input) input.click();
+      else {
+        activeDraftId = null;
+        pendingCaptureDraft = null;
+        (window.GridWildObservationEditor?.notify || window.showGridWildToast)?.(
+          "Camera input is missing."
+        );
+      }
+      return;
+    }
 
     try {
       upsertDraft(draft);
@@ -480,12 +529,17 @@
   }
 
   async function addFilesToActiveDraft(files) {
+    await ready();
+    if (storage && pendingCaptureDraft && pendingCaptureOwner === storage.owner()) {
+      await upsertDraft(pendingCaptureDraft);
+      pendingCaptureDraft = null;
+    }
     if (!activeDraftId) {
       const draft = makeDraft();
       activeDraftId = draft.id;
 
       try {
-        upsertDraft(draft);
+        await upsertDraft(draft);
       } catch (err) {
         activeDraftId = null;
         throw err;
@@ -504,6 +558,14 @@
   }
 
   function deleteDraft(draftId) {
+    if (storage)
+      return (async () => {
+        await ready();
+        const draft = getDraft(draftId);
+        if (draft) await storage.remove(draftId, draft._storageRevision);
+        scheduleServerMirror();
+        window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
+      })();
     saveDrafts(loadDrafts().filter((d) => d.id !== draftId));
     deleteServerMirror(draftId);
   }
@@ -691,6 +753,8 @@
   }
 
   async function mirrorDraftsNow() {
+    if (window.GridWildDraftBackup) return window.GridWildDraftBackup.sync();
+    await ready();
     if (!isServerMirrorEligible()) return false;
     if (Date.now() < mirrorUnavailableUntil) return false;
 
@@ -806,6 +870,8 @@
   }
 
   async function hydrateServerMirrors(options = {}) {
+    if (window.GridWildDraftBackup) return window.GridWildDraftBackup.hydrate(options);
+    await ready();
     if (!isServerMirrorEligible()) return [];
     if (Date.now() < mirrorUnavailableUntil && options.force !== true) return [];
 
@@ -819,7 +885,7 @@
 
       const remoteDrafts = Array.isArray(result?.drafts) ? result.drafts : [];
       if (remoteDrafts.length) {
-        saveDrafts(mergeRemoteDrafts(loadDrafts(), remoteDrafts), { mirror: false });
+        await saveDrafts(mergeRemoteDrafts(loadDrafts(), remoteDrafts), { mirror: false });
       }
       serverHydratedForPlayerId = playerId;
       return remoteDrafts;
@@ -859,7 +925,8 @@
     }
   }
 
-  function prepareINaturalistHandoff(draftId) {
+  async function prepareINaturalistHandoff(draftId) {
+    await ready();
     const draft = getDraft(draftId);
     if (!draft) throw new Error("Draft not found.");
     if (!draft.photos?.length) throw new Error("Add at least one photo first.");
@@ -885,7 +952,7 @@
       ...handoff
     };
 
-    upsertDraft(draft);
+    await upsertDraft(draft);
 
     const fieldPacket = {
       species_guess: taxonGuess || "Unknown organism",
@@ -989,8 +1056,48 @@
   }
 
   async function performINatUpload(draftId, expectedOwner) {
-    const draft = getDraft(draftId);
+    await ready();
+    if (window.GridWildDraftBackup) await window.GridWildDraftBackup.restore(draftId);
+    let draft = getDraft(draftId);
     if (!draft) throw new Error("Draft not found.");
+    let savedSnapshot = JSON.parse(JSON.stringify(draft));
+    const receiptContent = (value) => {
+      const copy = JSON.parse(JSON.stringify(value));
+      delete copy._storageRevision;
+      delete copy._storageOwner;
+      delete copy.serverMirror;
+      for (const photo of copy.photos || []) {
+        delete photo.backup;
+        delete photo.contentSha256;
+      }
+      return (storage?.stableJson || JSON.stringify)(copy);
+    };
+    async function saveReceipt() {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const latest = getDraft(draftId);
+        if (!latest || receiptContent(latest) !== receiptContent(savedSnapshot))
+          throw new Error("This draft changed during submission. Reopen it to resume safely.");
+        const photos = new Map((latest.photos || []).map((photo) => [photo.id, photo]));
+        const next = {
+          ...draft,
+          _storageRevision: latest._storageRevision,
+          _storageOwner: latest._storageOwner,
+          serverMirror: latest.serverMirror,
+          photos: draft.photos.map((photo) => ({
+            ...photo,
+            backup: photos.get(photo.id)?.backup,
+            contentSha256: photos.get(photo.id)?.contentSha256
+          }))
+        };
+        try {
+          const saved = await upsertDraft(next);
+          savedSnapshot = JSON.parse(JSON.stringify(saved));
+          return saved;
+        } catch (error) {
+          if (!error.draftStorageConflict || attempt === 2) throw error;
+        }
+      }
+    }
     if (!expectedOwner || expectedOwner !== window.GridWildAPI.getSessionToken())
       throw new Error("GridWild account changed. Sign back in to resume this upload.");
     await getINatJWT();
@@ -1048,7 +1155,7 @@
       draft.handoff.photoUUIDs[photo.id] ||= window.crypto.randomUUID();
     }
     // Save retry identities before the first network write, including lost responses.
-    upsertDraft(draft);
+    draft = await saveReceipt();
 
     async function write(url, options) {
       const wait = Math.max(0, 1100 - (Date.now() - lastWriteAt));
@@ -1061,7 +1168,7 @@
       } catch (error) {
         draft.handoff.status = "incomplete";
         draft.handoff.lastError = error.message;
-        upsertDraft(draft);
+        draft = await saveReceipt();
         throw error;
       }
     }
@@ -1117,7 +1224,7 @@
           "iNaturalist did not return an observation ID. Retry to resume the submission."
         );
       draft.handoff.inatObservationId = obsId;
-      upsertDraft(draft);
+      draft = await saveReceipt();
     }
 
     for (const photo of draft.photos) {
@@ -1137,7 +1244,7 @@
       if (!photoData?.id)
         throw new Error("iNaturalist did not confirm the photo. Retry to resume the upload.");
       draft.handoff.uploadedPhotoIds[photo.id] = photoData.id;
-      upsertDraft(draft);
+      draft = await saveReceipt();
     }
 
     draft.status = "uploaded";
@@ -1149,7 +1256,7 @@
       inatObservationId: obsId
     };
 
-    upsertDraft(draft);
+    draft = await saveReceipt();
 
     window.dispatchEvent(
       new CustomEvent("gwINatObservationUploaded", {
@@ -1170,6 +1277,8 @@
   }
 
   window.GridWildDraftObservations = {
+    draftToMirrorPayload,
+    ready,
     hasUsableLocation,
     getCurrentGpsLocation,
     loadDrafts,
@@ -1195,6 +1304,14 @@
       activeDraftId = id;
     }
   };
+
+  window.addEventListener("gwDraftStorageChanged", () =>
+    window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"))
+  );
+  window.addEventListener("gwAccountChanged", () => {
+    activeDraftId = null;
+    pendingCaptureDraft = null;
+  });
 
   bindServerMirrorLifecycle();
 })();
