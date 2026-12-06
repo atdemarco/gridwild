@@ -5,7 +5,8 @@ Open GridWild online once and keep it open until the connection panel says
 service worker. It can then reopen at `/` or `/index.html` without a connection.
 The camera, saved drafts, and photo editor remain available. Map downloads,
 iNaturalist submissions, private account backups, and quest claims need a connection.
-This does not download an offline map region. Explicitly confirmed submissions
+Small [offline map areas](offline-maps.md) can be downloaded explicitly from the
+connection panel; map readiness is separate from interface readiness. Confirmed submissions
 can now wait in the [observation upload outbox](observation-upload-outbox.md).
 The [active quest](active-quest-continuity.md) also restores its saved target,
 instructions and last server-confirmed progress after an offline restart.

@@ -214,7 +214,7 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 }
 .gw-connection-details {
   position: fixed;
-  z-index: 1420;
+  z-index: 1440;
   top: calc(max(12px, env(safe-area-inset-top)) + 134px);
   right: 12px;
   box-sizing: border-box;
@@ -232,6 +232,36 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 }
 .gw-connection-details[hidden] {
   display: none;
+}
+.gw-offline-map-controls {
+  margin: 12px 0;
+  padding: 10px 0;
+  border-top: 1px solid #a58b5866;
+  border-bottom: 1px solid #a58b5866;
+}
+.gw-offline-map-controls p {
+  font-size: 11px;
+}
+.gw-offline-map-controls progress {
+  width: 100%;
+}
+.gw-offline-map-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gw-offline-map-buttons button {
+  min-height: 40px;
+  flex: 1 1 120px;
+}
+.gw-offline-map-buttons button[hidden] {
+  display: none;
+}
+.gw-offline-map-buttons button:disabled {
+  opacity: 0.5;
+}
+#gwOfflineMapError {
+  color: #efbb91;
 }
 .gw-connection-details .gw-card-title {
   display: flex;

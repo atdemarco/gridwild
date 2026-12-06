@@ -577,6 +577,34 @@
       </div>
       <p id="gwConnectionMessage"></p>
       <p id="gwOfflineMessage" role="status"></p>
+      <div class="gw-offline-map-controls">
+        <strong>Offline map</strong>
+        <p id="gwOfflineMapMessage" role="status">Checking saved map…</p>
+        <p class="gw-muted">
+          Save the target plus 1 km around it, or a 2 × 2 km area at the map center. One area stays
+          on this device, up to 32 MB. Replacing it keeps the old map until the new download
+          finishes. Heat, structure overlays, and directions need a connection.
+        </p>
+        <p id="gwOfflineMapError" role="status"></p>
+        <progress id="gwOfflineMapProgress" hidden></progress>
+        <div class="gw-offline-map-buttons">
+          <button class="gw-mini-btn" type="button" id="gwOfflineMapQuest" disabled>
+            Save quest area
+          </button>
+          <button class="gw-mini-btn" type="button" id="gwOfflineMapCenter" disabled>
+            Save at map center
+          </button>
+          <button class="gw-mini-btn" type="button" id="gwOfflineMapCancel" hidden>
+            Cancel download
+          </button>
+          <button class="gw-mini-btn" type="button" id="gwOfflineMapShow" hidden>
+            View saved area
+          </button>
+          <button class="gw-mini-btn" type="button" id="gwOfflineMapRemove" hidden>
+            Remove saved map
+          </button>
+        </div>
+      </div>
       <p id="gwConnectionUpdate" hidden>
         An update is ready. Save your work, then close all GridWild tabs and reopen to apply it.
       </p>
@@ -918,6 +946,7 @@
     <script src="js/gw-taxonomy.js"></script>
     <script src="js/gw-player-ui.js"></script>
 
+    <script src="js/gw-offline-map.js"></script>
     <script src="js/mapinit.js"></script>
     <script src="js/gw-overview-map.js"></script>
     <script src="js/gw-grid-assets.js"></script>

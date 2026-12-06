@@ -20,7 +20,7 @@ let noNetwork = false,
 let responseTransform = (body) => body;
 const checks = [],
   calls = [];
-const profile = path.join(output, "offline-browser-" + Date.now());
+const profile = path.join(output, "offline-browser-" + Date.now() + "-" + process.pid);
 const playerId = "a55381c0-594c-49ea-9558-dda6687686ad";
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://local");
@@ -94,7 +94,8 @@ const server = http.createServer(async (req, res) => {
 function connection(url) {
   const socket = new globalThis.WebSocket(url),
     pending = new Map(),
-    errors = [];
+    errors = [],
+    listeners = new Map();
   let id = 0;
   const ready = new Promise((resolve, reject) => {
     socket.onopen = resolve;
@@ -112,6 +113,7 @@ function connection(url) {
         message.params.exceptionDetails.exception?.description ||
           message.params.exceptionDetails.text
       );
+    for (const listener of listeners.get(message.method) || []) listener(message.params);
   };
   const rpc = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -123,6 +125,11 @@ function connection(url) {
     ready,
     rpc,
     errors,
+    on(method, listener) {
+      if (!listeners.has(method)) listeners.set(method, new Set());
+      listeners.get(method).add(listener);
+      return () => listeners.get(method).delete(listener);
+    },
     evaluate: async (expression) => {
       const result = await rpc("Runtime.evaluate", {
         expression,
@@ -213,11 +220,18 @@ async function launch() {
     { windowsHide: true, stdio: "ignore" }
   );
   const portFile = path.join(profile, "DevToolsActivePort");
-  for (let n = 0; !fs.existsSync(portFile); n++) {
+  let lines;
+  for (let n = 0; !lines; n++) {
     if (n > 300) throw Error("Chrome did not start");
+    try {
+      const current = fs.readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+      if (current.length >= 2 && Number(current[0]) > 0) lines = current;
+    } catch (error) {
+      if (!["ENOENT", "EBUSY"].includes(error.code)) throw error;
+    }
+    if (lines) break;
     await pause(100);
   }
-  const lines = fs.readFileSync(portFile, "utf8").trim().split(/\r?\n/);
   port = lines[0];
   browser = connection("ws://127.0.0.1:" + port + lines[1]);
   await browser.ready;
@@ -419,19 +433,19 @@ if (require.main === module)
   });
 async function closeBrowser() {
   if (!chrome) return;
-  const exited =
-    chrome.exitCode !== null
-      ? Promise.resolve()
-      : new Promise((resolve) => chrome.once("exit", resolve));
+  const running = () => chrome.exitCode === null && chrome.signalCode === null;
+  const exited = !running()
+    ? Promise.resolve()
+    : new Promise((resolve) => chrome.once("exit", resolve));
   await Promise.race([browser?.rpc("Browser.close").catch(() => {}), pause(500)]);
   tab?.socket.close();
   browser?.socket.close();
   await Promise.race([exited, pause(20000)]);
-  if (chrome.exitCode === null) {
+  if (running()) {
     chrome.kill();
     await Promise.race([exited, pause(8000)]);
   }
-  if (chrome.exitCode === null) throw Error("Disposable Chrome did not shut down.");
+  if (running()) throw Error("Disposable Chrome did not shut down.");
   await pause(2500);
 }
 module.exports = {

@@ -678,6 +678,14 @@ function normalizeGridWildBasemapShardManifest(data, manifestUrl) {
 }
 
 function loadGridWildBasemapShardManifest() {
+  const offlineMap = window.GridWildOfflineMap;
+  if (offlineMap?.preferSaved()) {
+    return offlineMap.ready().then(() => {
+      const data = offlineMap.manifest();
+      if (!data) throw new Error("No saved map area is ready on this device.");
+      return normalizeGridWildBasemapShardManifest(data, gridWildOsmBasemapManifestUrlConfig().url);
+    });
+  }
   if (gridWildBasemapShardManifest) return Promise.resolve(gridWildBasemapShardManifest);
   if (gridWildBasemapShardManifestPromise) return gridWildBasemapShardManifestPromise;
 
@@ -719,9 +727,13 @@ function loadGridWildBasemapShardManifest() {
       gridWildBasemapShardManifestError = null;
       return gridWildBasemapShardManifest;
     })
-    .catch((error) => {
+    .catch(async (error) => {
       gridWildBasemapShardManifest = null;
       gridWildBasemapShardManifestError = describeGridWildBasemapError(error);
+      await offlineMap?.ready();
+      const savedManifest = offlineMap?.manifest();
+      if (savedManifest)
+        return normalizeGridWildBasemapShardManifest(savedManifest, manifestConfig.url);
       publishGridWildBasemapStatus({
         source: "pending",
         fallback: true,
@@ -1018,11 +1030,21 @@ function createGridWildBasemapPMTilesArchive(url) {
     },
 
     async getHeader() {
+      const offlineMap = window.GridWildOfflineMap;
+      if (offlineMap?.preferSaved()) {
+        const header = await offlineMap.readHeader(sourceUrl);
+        if (header) return header;
+        throw new Error("This map area was not saved for offline use.");
+      }
       const pmtiles = await ensureArchive();
       return pmtiles.getHeader();
     },
 
     async getZxy(z, x, y, signal) {
+      const offlineMap = window.GridWildOfflineMap;
+      const tile = await offlineMap?.readTile(sourceUrl, z, x, y);
+      if (tile) return tile.data ? { data: tile.data } : undefined;
+      if (offlineMap?.preferSaved()) return undefined;
       const pmtiles = await ensureArchive();
       return pmtiles.getZxy(z, x, y, signal);
     }
@@ -1055,6 +1077,30 @@ function createGridWildBasemapPMTilesArchive(url) {
 
   gridWildBasemapPMTilesArchives.set(sourceUrl, archiveLike);
   return archiveLike;
+}
+
+async function createGridWildBasemapDownloadArchive(url, signal) {
+  const PMTilesCtor = await loadGridWildBasemapPMTilesCtor();
+  const source = createGridWildBasemapRangeSource(url);
+  return new PMTilesCtor({
+    getKey: () => source.getKey(),
+    async getBytes(offset, length, requestSignal, expectedEtag) {
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      for (const input of [signal, requestSignal]) {
+        if (input?.aborted) controller.abort();
+        else input?.addEventListener("abort", abort, { once: true });
+      }
+      const timeout = window.setTimeout(abort, 15000);
+      try {
+        return await source.getBytes(offset, length, controller.signal, expectedEtag);
+      } finally {
+        window.clearTimeout(timeout);
+        signal?.removeEventListener("abort", abort);
+        requestSignal?.removeEventListener("abort", abort);
+      }
+    }
+  });
 }
 
 function gridWildBasemapSourceIsVector(source) {
@@ -1321,12 +1367,23 @@ function createGridWildOsmBasemapLayer(options = {}) {
     return null;
   }
 
+  const offlineMap = window.GridWildOfflineMap;
+  const savedManifest = offlineMap?.preferSaved() ? offlineMap.manifest() : null;
+  if (offlineMap?.preferSaved() && !savedManifest) return null;
+  const savedShard = savedManifest
+    ? normalizeGridWildBasemapShardManifest(
+        savedManifest,
+        gridWildOsmBasemapManifestUrlConfig().url
+      ).shards[0]
+    : null;
   const selectedShard =
-    targetMap && targetMap !== map && !gridWildOsmBasemapOverrideUrlConfig()
-      ? chooseGridWildBasemapShard(gridWildBasemapShardManifest, targetMap)
-      : gridWildBasemapActiveShard;
+    savedShard ||
+    (targetMap && targetMap !== map && !gridWildOsmBasemapOverrideUrlConfig()
+      ? chooseGridWildBasemapShard(gridWildBasemapShardManifest, targetMap) ||
+        gridWildBasemapActiveShard
+      : gridWildBasemapActiveShard);
   const urlConfig =
-    selectedShard && !gridWildOsmBasemapOverrideUrlConfig()
+    selectedShard && (savedShard || !gridWildOsmBasemapOverrideUrlConfig())
       ? { url: selectedShard.url, source: "shard-manifest" }
       : gridWildOsmBasemapUrlConfig();
   const url = urlConfig.url;
@@ -1334,7 +1391,7 @@ function createGridWildOsmBasemapLayer(options = {}) {
     if (reportStatus) scheduleGridWildBasemapShardSelection("awaiting-shard-manifest");
     return null;
   }
-  const byteServingFailure = gridWildBasemapByteServingFailureFor(url);
+  const byteServingFailure = savedShard ? null : gridWildBasemapByteServingFailureFor(url);
   if (byteServingFailure) {
     const fallbackLayer = createBlankBaseLayer(
       "byte-serving-unavailable",
@@ -1672,6 +1729,7 @@ window.GridWildOsmBasemap = {
   urlSource: () => gridWildOsmBasemapUrlConfig().source,
   defaultUrl: () => GRIDWILD_OSM_BASEMAP_PMTILES_URL,
   defaultManifestUrl: () => GRIDWILD_OSM_BASEMAP_MANIFEST_URL,
+  downloadArchive: createGridWildBasemapDownloadArchive,
   bounds: () => GRIDWILD_OSM_BASEMAP_BOUNDS.map((point) => point.slice()),
   enabled: gridWildVectorBasemapEnabled,
   activeLayer: () => ({
@@ -1689,6 +1747,7 @@ window.GridWildOsmBasemap = {
   expectedCacheControl: () => GRIDWILD_OSM_BASEMAP_CACHE_CONTROL,
   fetchCacheMode: gridWildBasemapFetchCacheMode,
   manifest: () => gridWildBasemapShardManifest,
+  loadManifest: loadGridWildBasemapShardManifest,
   manifestError: () => gridWildBasemapShardManifestError,
   manifestUrl: () => gridWildOsmBasemapManifestUrlConfig().url,
   pmtilesModuleUrl: () => GRIDWILD_OSM_BASEMAP_PMTILES_MODULE_URL,

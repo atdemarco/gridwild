@@ -47,7 +47,7 @@
           ? "Your GridWild login needs renewal. Saved drafts remain on this device. Open Me to sign in."
           : state.status === "checking"
             ? "Checking GridWild and restoring the connection. Your drafts stay on this device."
-            : "You can capture photos and save drafts on this device. Maps may be unavailable. Submissions, account backups, and quest claims need a connection.";
+            : "You can capture photos and save drafts on this device. Saved map areas work offline; other areas may be unavailable. Submissions, account backups, and quest claims need a connection.";
     document.getElementById("gwOfflineMessage").textContent = state.offlineReady
       ? "Ready to reopen offline on this device."
       : state.preparing

@@ -7,6 +7,8 @@
     "build:offline": "node scripts/build-offline.js",
     "test:offline": "node scripts/build-offline.js && node scripts/test-offline.js",
     "test:offline:browser": "node scripts/test-offline-browser.js",
+    "test:offline-map": "node scripts/test-offline-map.js",
+    "test:offline-map:browser": "node scripts/test-offline-map-browser.js",
     "audit:economy-authority": "node scripts/audit-economy-authority.js",
     "audit:function-auth": "node scripts/audit-function-auth.js",
     "test:inat": "node scripts/test-inat-integration.js",
@@ -40,7 +42,7 @@
     "format:check": "prettier --check \"index.html\" \"css/**/*.css\" \"js/**/*.js\" \"netlify/functions/**/*.js\" \"scripts/**/*.js\" \"*.json\" \"docs/**/*.md\"",
     "lint": "eslint \"js/**/*.js\" \"netlify/functions/**/*.js\" \"scripts/**/*.js\" \"eslint.config.mjs\"",
     "publish:grid-assets": "node scripts/publish-grid-assets.js",
-    "test": "node scripts/test-playable-taxonomy.js && node scripts/audit-function-auth.js && node scripts/audit-economy-authority.js && node scripts/test-inat-integration.js && node scripts/test-inat-identifications.js && node scripts/test-observation-editor.js && node scripts/test-draft-backup.js && node scripts/test-observation-outbox.js && node scripts/test-quest-evidence.js && node scripts/test-quest-continuity.js && node scripts/test-overview-map.js && node scripts/test-building-tile-overlap.js && node scripts/test-map-release.js && npm run test:offline"
+    "test": "node scripts/test-playable-taxonomy.js && node scripts/audit-function-auth.js && node scripts/audit-economy-authority.js && node scripts/test-inat-integration.js && node scripts/test-inat-identifications.js && node scripts/test-observation-editor.js && node scripts/test-draft-backup.js && node scripts/test-observation-outbox.js && node scripts/test-quest-evidence.js && node scripts/test-quest-continuity.js && node scripts/test-overview-map.js && node scripts/test-building-tile-overlap.js && node scripts/test-map-release.js && node scripts/test-offline-map.js && npm run test:offline"
   },
   "repository": {
     "type": "git",
