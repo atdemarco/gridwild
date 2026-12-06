@@ -529,7 +529,7 @@
     state.deletionConflicts = 0;
     schedule();
   });
-  ["online", "focus", "gwBootstrapReady"].forEach((name) =>
+  ["online", "focus", "gwBootstrapReady", "gwConnectionRestored"].forEach((name) =>
     window.addEventListener(name, () => schedule(0))
   );
   window.GridWildDraftBackup = {

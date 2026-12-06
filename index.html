@@ -528,6 +528,16 @@
       </div>
 
       <div class="gw-topbar-right">
+        <button
+          class="gw-pill gw-connection-button"
+          id="gwConnectionButton"
+          type="button"
+          aria-expanded="false"
+          aria-controls="gwConnectionDetails"
+        >
+          <span class="gw-connection-dot" aria-hidden="true"></span
+          ><span id="gwConnectionLabel" role="status">Checking connection</span>
+        </button>
         <button class="gw-pill" id="gwWildPointsPill" type="button">
           🍃 <span id="gwWildPointsValue">0</span>
         </button>
@@ -548,6 +558,30 @@
       <div class="gw-map-scale-hatch-line"></div>
       <div class="gw-map-scale-hatch-label" id="gwMapScaleHatchLabel"></div>
     </div>
+    <section
+      class="gw-connection-details"
+      id="gwConnectionDetails"
+      aria-label="Connection and offline access"
+      hidden
+    >
+      <div class="gw-card-title">
+        Connection
+        <button
+          type="button"
+          class="gw-mini-btn"
+          id="gwConnectionClose"
+          aria-label="Close connection details"
+        >
+          Close
+        </button>
+      </div>
+      <p id="gwConnectionMessage"></p>
+      <p id="gwOfflineMessage" role="status"></p>
+      <p id="gwConnectionUpdate" hidden>
+        An update is ready. Save your work, then close all GridWild tabs and reopen to apply it.
+      </p>
+      <button class="gw-mini-btn" type="button" id="gwConnectionRetry">Retry connection</button>
+    </section>
 
     <!-- Backdrop -->
     <div class="gw-backdrop" id="gwBackdrop"></div>
@@ -880,6 +914,7 @@
     </script>
 
     <script src="js/gw-api.js"></script>
+    <script src="js/gw-connectivity.js"></script>
     <script src="js/gw-taxonomy.js"></script>
     <script src="js/gw-player-ui.js"></script>
 

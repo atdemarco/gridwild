@@ -110,6 +110,8 @@ function setUserLocation(lat, lng, accuracyMeters) {
 
 // Geolocation
 let lastFix = null;
+let locationWatchId = null;
+let locationWatchGeneration = 0;
 let lastHeading = null; // degrees, 0 = north
 let compassListenersAttached = false;
 let compassPermissionState = "unknown";
@@ -315,7 +317,7 @@ function updateGpsHealthBadge(accuracyMeters) {
 
   const n = Number(accuracyMeters);
 
-  if (!Number.isFinite(n)) {
+  if (accuracyMeters == null || !Number.isFinite(n)) {
     badge.classList.add("gps-unknown");
     badge.textContent = "?";
     badge.title = "GPS accuracy unknown";
@@ -645,9 +647,12 @@ map.on("zoomstart", disableAutoCenterFromUserGesture);
 // Live tracking (optional but usually what you want on a phone)
 function startWatchingLocation() {
   if (!("geolocation" in navigator)) return null;
+  if (locationWatchId !== null) return locationWatchId;
+  const generation = ++locationWatchGeneration;
 
-  return navigator.geolocation.watchPosition(
+  locationWatchId = navigator.geolocation.watchPosition(
     (pos) => {
+      if (generation !== locationWatchGeneration) return;
       const { latitude, longitude, accuracy, heading, speed } = pos.coords;
       lastFix = { latitude, longitude, accuracy, timestamp: pos.timestamp };
       updateHeadingFromGps(heading, speed);
@@ -664,6 +669,8 @@ function startWatchingLocation() {
       }
     },
     (err) => {
+      if (generation !== locationWatchGeneration) return;
+      updateGpsHealthBadge(null);
       hud.textContent = `Location error: ${err.message}`;
     },
     {
@@ -672,6 +679,26 @@ function startWatchingLocation() {
       maximumAge: 5000
     }
   );
+  window.__gwWatchId = locationWatchId;
+  return locationWatchId;
+}
+
+function pauseGridWildLocation() {
+  locationWatchGeneration++;
+  if (locationWatchId !== null) navigator.geolocation?.clearWatch(locationWatchId);
+  locationWatchId = null;
+  window.__gwWatchId = null;
+  stopCompassTracking();
+}
+function resumeGridWildLocation() {
+  pauseGridWildLocation();
+  if (!lastFix || Date.now() - Number(lastFix.timestamp) > 60000) {
+    lastFix = null;
+    window.__gwLastUserLocation = null;
+    updateGpsHealthBadge(null);
+  }
+  startWatchingLocation();
+  syncCompassTracking();
 }
 
 function normalizeHeading(deg) {
@@ -1316,6 +1343,8 @@ window.disableLocationLock = disableLocationLock;
 window.setLockButtonVisual = setLockButtonVisual;
 window.requestLocationOnce = requestLocationOnce;
 window.startWatchingLocation = startWatchingLocation;
+window.pauseGridWildLocation = pauseGridWildLocation;
+window.resumeGridWildLocation = resumeGridWildLocation;
 window.animateLockedUserView = animateLockedUserView;
 window.startCompassTracking = startCompassTracking;
 window.stopCompassTracking = stopCompassTracking;

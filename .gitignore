@@ -18,3 +18,6 @@ assets/playable_taxonomy/*.parquet
 # Generated OSM/Protomaps basemap mirrors should live on R2/CDN, not in git.
 assets/osm_basemap/
 assets/osm_context/
+
+# Generated from the deployed file bytes by the Netlify build.
+/offline-manifest.js

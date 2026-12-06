@@ -71,6 +71,7 @@ function markGridWildOnlinePending() {
   if (!isGridWildOnlineCircuitOpen()) {
     gridWildOnlineState.degraded = false;
   }
+  window.dispatchEvent(new CustomEvent("gwOnlineStateChanged"));
 }
 
 function markGridWildOnlineReady() {
@@ -84,6 +85,7 @@ function markGridWildOnlineReady() {
   window.__gwState = window.__gwState || {};
   window.__gwState.bootstrapReady = true;
   window.__gwState.onlineGameplayReady = true;
+  window.dispatchEvent(new CustomEvent("gwOnlineStateChanged"));
 }
 
 function markGridWildOnlineFailure(functionName, err) {
@@ -98,7 +100,10 @@ function markGridWildOnlineFailure(functionName, err) {
   gridWildOnlineState.lastError = serializeGridWildError(err);
   gridWildOnlineState.lastFailedFunction = functionName;
 
-  if (!isTransientGridWildApiError(err)) return;
+  if (!isTransientGridWildApiError(err)) {
+    window.dispatchEvent(new CustomEvent("gwOnlineStateChanged"));
+    return;
+  }
 
   gridWildOnlineState.bootstrapReady = false;
   gridWildOnlineState.degraded = true;
@@ -107,6 +112,7 @@ function markGridWildOnlineFailure(functionName, err) {
   window.__gwState = window.__gwState || {};
   window.__gwState.bootstrapReady = false;
   window.__gwState.onlineGameplayReady = false;
+  window.dispatchEvent(new CustomEvent("gwOnlineStateChanged"));
 }
 
 function shouldRequireGridWildOnline(functionName, options = {}) {
@@ -129,10 +135,13 @@ async function fetchGridWildFunction(functionName, fetchOptions = {}, options = 
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
 
   try {
-    return await fetch(`/.netlify/functions/${functionName}`, {
+    const response = await fetch(`/.netlify/functions/${functionName}`, {
       ...fetchOptions,
       ...(controller ? { signal: controller.signal } : {})
     });
+    // Keep the deadline active through a stalled response body after phone sleep.
+    if (response.clone) await response.clone().arrayBuffer();
+    return response;
   } catch (err) {
     if (err?.name === "AbortError") {
       const timeoutError = new Error(`${functionName} timed out after ${timeoutMs}ms.`);
@@ -266,6 +275,11 @@ function gridWildReloginError(error) {
 }
 
 async function postFunction(name, payload = {}, options = {}) {
+  if (window.navigator?.onLine === false) {
+    const error = gridWildOnlineUnavailableError(name);
+    error.message = "You are offline. Your drafts remain on this device; reconnect to continue.";
+    throw error;
+  }
   if (name === "get-bootstrap" && isGridWildOnlineCircuitOpen() && options.force !== true) {
     throw gridWildOnlineUnavailableError(name);
   }
@@ -362,7 +376,8 @@ function gridWildINatHeaders() {
 
 window.GridWildAPI = {
   async getBootstrap(options = {}) {
-    if (gridWildBootstrapPromise && options.force !== true) return gridWildBootstrapPromise;
+    if (gridWildBootstrapPromise) return gridWildBootstrapPromise;
+    const owner = [this.getPlayerId(), this.getSessionToken()].join(":");
     markGridWildOnlinePending();
 
     gridWildBootstrapPromise = postFunction(
@@ -376,6 +391,8 @@ window.GridWildAPI = {
       }
     )
       .then((data) => {
+        if (owner !== [this.getPlayerId(), this.getSessionToken()].join(":"))
+          throw new Error("GridWild account changed during reconnection. Please retry.");
         if (options.applySession !== false) {
           if (data?.player?.id) this.setPlayerId(data.player.id);
           if (data?.player_session) this.setPlayerSession(data.player_session);

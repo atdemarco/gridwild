@@ -286,7 +286,9 @@ function applyGridWildBootstrapData(data) {
 }
 
 function startGridWildOnlineBootstrap(options = {}) {
-  if (gwOnlineBootstrapPromise && options.force !== true) return gwOnlineBootstrapPromise;
+  if (gwOnlineBootstrapPromise) return gwOnlineBootstrapPromise;
+  if (navigator.onLine === false) return Promise.resolve(null);
+  const owner = window.GridWildAPI.getSessionToken();
 
   window.__gwState = window.__gwState || {};
   window.__gwState.onlineBootstrapDeferred = false;
@@ -298,6 +300,11 @@ function startGridWildOnlineBootstrap(options = {}) {
     timeoutMs: options.timeoutMs || GRIDWILD_ONLINE_BOOT_TIMEOUT_MS
   })
     .then((data) => {
+      if (
+        owner !== window.GridWildAPI.getSessionToken() ||
+        data?.player?.id !== window.GridWildAPI.getPlayerId()
+      )
+        return null;
       applyGridWildBootstrapData(data);
       return data;
     })
@@ -352,6 +359,7 @@ function refreshGridWildAfterResumeBootstrap() {
 }
 
 function requestGridWildResumeBootstrap(reason = "resume") {
+  if (window.GridWildConnectivity) return window.GridWildConnectivity.check(reason);
   if (document.visibilityState === "hidden") return null;
   if (!hasGridWildResumeSession()) return null;
 
@@ -377,6 +385,7 @@ function requestGridWildResumeBootstrap(reason = "resume") {
 }
 
 window.requestGridWildResumeBootstrap = requestGridWildResumeBootstrap;
+window.refreshGridWildAfterResumeBootstrap = refreshGridWildAfterResumeBootstrap;
 
 let gwPlayerDetailsPromise = null;
 async function ensurePlayerBootstrapDetailsLoaded(options = {}) {
@@ -2173,36 +2182,38 @@ recenterFab?.addEventListener("click", () => {
 // --------------------------------------------------------------------
 // Init
 // --------------------------------------------------------------------
-window.addEventListener("pageshow", (evt) => {
-  if (evt.persisted || gwLastPageHiddenAt) {
-    requestGridWildResumeBootstrap("pageshow");
-  }
-});
+if (!window.GridWildConnectivity) {
+  window.addEventListener("pageshow", (evt) => {
+    if (evt.persisted || gwLastPageHiddenAt) {
+      requestGridWildResumeBootstrap("pageshow");
+    }
+  });
 
-window.addEventListener("focus", () => {
-  requestGridWildResumeBootstrap("focus");
-});
+  window.addEventListener("focus", () => {
+    requestGridWildResumeBootstrap("focus");
+  });
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") {
-    gwLastPageHiddenAt = Date.now();
-    return;
-  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      gwLastPageHiddenAt = Date.now();
+      return;
+    }
 
-  if (gwLastPageHiddenAt) {
-    requestGridWildResumeBootstrap("visibility");
-  }
-});
+    if (gwLastPageHiddenAt) {
+      requestGridWildResumeBootstrap("visibility");
+    }
+  });
 
-window.addEventListener("online", () => {
-  requestGridWildResumeBootstrap("online");
-});
+  window.addEventListener("online", () => {
+    requestGridWildResumeBootstrap("online");
+  });
 
-window.addEventListener("gwBootstrapRefreshRequested", () => {
-  requestGridWildResumeBootstrap("account-refresh");
-});
+  window.addEventListener("gwBootstrapRefreshRequested", () => {
+    requestGridWildResumeBootstrap("account-refresh");
+  });
+}
 
 (function initGridWildMobileShell() {
   bootGridWildLocalMapShell();
-  scheduleGridWildOnlineBootstrap();
+  if (!window.GridWildConnectivity) scheduleGridWildOnlineBootstrap();
 })();

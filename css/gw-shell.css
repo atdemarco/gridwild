@@ -185,6 +185,60 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   flex-direction: column;
   align-items: flex-start;
 }
+.gw-pill.gw-connection-button {
+  position: absolute;
+  right: 0;
+  top: 94px;
+  max-width: calc(100vw - 180px);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  padding: 6px 8px;
+  min-height: 32px;
+  text-align: left;
+}
+.gw-connection-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #d2ab62;
+}
+.gw-connection-button[data-connection="online"] .gw-connection-dot {
+  background: #98ce8b;
+}
+.gw-connection-button[data-connection="offline"] .gw-connection-dot,
+.gw-connection-button[data-connection="limited"] .gw-connection-dot {
+  background: #e2a077;
+}
+.gw-connection-details {
+  position: fixed;
+  z-index: 1420;
+  top: calc(max(12px, env(safe-area-inset-top)) + 134px);
+  right: 12px;
+  box-sizing: border-box;
+  width: min(330px, calc(100vw - 24px));
+  max-height: calc(100dvh - 220px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid #a58b58;
+  border-radius: 12px;
+  background: #25221c;
+  color: #efe6d3;
+  box-shadow: 0 8px 28px #0008;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.gw-connection-details[hidden] {
+  display: none;
+}
+.gw-connection-details .gw-card-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
 
 .gw-topbar-left {
   --gw-hud-control-width: 142px;

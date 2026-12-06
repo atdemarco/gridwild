@@ -67,5 +67,5 @@ Deleting a draft does not delete an observation already submitted to iNaturalist
 - The browser check finds Chrome/Chromium or accepts `GRIDWILD_TEST_CHROME`.
 
 Persistent browser storage can be requested from the draft list. A completed
-account backup is still needed for device-loss recovery. Fresh offline startup
-of the application remains outside this change.
+account backup is still needed for device-loss recovery. For reopening the app
+offline and recovery after phone sleep, see [Offline field reliability](offline-field-reliability.md).

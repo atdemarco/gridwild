@@ -702,9 +702,14 @@
     return queueWorker;
   }
 
-  ["online", "focus", "DOMContentLoaded", "gwINatAuthChanged", "gwAccountChanged"].forEach(
-    (event) => window.addEventListener(event, () => scheduleQueue())
-  );
+  [
+    "online",
+    "focus",
+    "DOMContentLoaded",
+    "gwINatAuthChanged",
+    "gwAccountChanged",
+    "gwConnectionRestored"
+  ].forEach((event) => window.addEventListener(event, () => scheduleQueue()));
   window.addEventListener("storage", (event) => {
     if (event.key !== QUEUE_STORAGE_KEY) return;
     window.dispatchEvent(new CustomEvent("gwIdentificationQueueChanged"));

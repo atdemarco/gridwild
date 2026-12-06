@@ -1,2 +1,18 @@
 [dev]
   edge_functions = false
+
+[build]
+  command = "npm run build:offline"
+
+[[headers]]
+  for = "/gridwild-sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+[[headers]]
+  for = "/offline-manifest.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+[[headers]]
+  for = "/connection-check.json"
+  [headers.values]
+    Cache-Control = "no-store"
