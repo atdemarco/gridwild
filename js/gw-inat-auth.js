@@ -125,7 +125,10 @@
           localStorage.setItem(USER_KEY, connection.user.login);
           window.__gwUser = window.__gwUser || {};
           window.__gwUser.username = connection.user.login;
-        } else localStorage.removeItem(USER_KEY);
+        } else {
+          localStorage.removeItem(USER_KEY);
+          window.dispatchEvent(new CustomEvent("gwINatDisconnected"));
+        }
         notify();
         return connection;
       })
@@ -156,6 +159,7 @@
       generation++;
       pending = null;
       clear();
+      window.dispatchEvent(new CustomEvent("gwINatDisconnected"));
     }
   }
 

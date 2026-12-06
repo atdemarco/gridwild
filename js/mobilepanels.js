@@ -499,6 +499,35 @@ window.__gwUser = window.__gwUser || {
   }
   function bindDraftStorageControls(el) {
     const notify = (message) => window.showGridWildToast?.(message);
+    el.querySelectorAll("[data-outbox-action]").forEach((button) =>
+      button.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        const outbox = window.GridWildObservationOutbox,
+          id = button.dataset.outboxId;
+        try {
+          if (button.dataset.outboxAction === "remove") {
+            const dialog = window.GridWildQuests?.openQuestConfirmDialog;
+            if (
+              !dialog ||
+              !(await dialog({
+                title: "Remove this submission from the outbox?",
+                message:
+                  "Your draft stays on this device and becomes editable. Any observation or photos already submitted to iNaturalist stay there.",
+                confirmLabel: "Remove from outbox",
+                cancelLabel: "Keep queued"
+              }))
+            )
+              return;
+            await outbox.remove(id);
+          } else if (button.dataset.outboxAction === "process") await outbox.process();
+          else if (button.dataset.outboxAction === "pause") await outbox.pause(id);
+          else await outbox.retry(id);
+        } catch (error) {
+          notify(error.message);
+        }
+        renderDraftObservationsList();
+      })
+    );
     el.querySelector("[data-draft-recover-changed]")?.addEventListener("click", async () => {
       try {
         await window.GridWildDraftBackup.recoverChangedDeletions();
@@ -635,6 +664,8 @@ window.__gwUser = window.__gwUser || {
 
     el.innerHTML = `
     ${draftStorageControls()}
+    ${window.GridWildObservationOutbox?.getState().error ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Outbox paused: ${escapeHtmlLocal(window.GridWildObservationOutbox.getState().error)} <button type="button" class="gw-mini-btn" data-outbox-action="process">Retry pending uploads</button></div>` : ""}
+    ${window.GridWildObservationOutbox ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Observation outbox: ${window.GridWildObservationOutbox.getJobs().filter((job) => job.status === "queued").length} waiting · ${window.GridWildObservationOutbox.getJobs().filter((job) => job.status === "uploading").length} uploading · ${window.GridWildObservationOutbox.getJobs().filter((job) => ["needs_attention", "paused"].includes(job.status)).length} need attention. Submissions resume while GridWild is open and connected.</div>` : ""}
     <div style="margin-bottom:10px;">
       <button class="gw-mini-btn" id="gwUploadSelectedINat" ${inatBatchRunning || !selectedINatDrafts.size ? "disabled" : ""}>${inatBatchRunning ? "Uploading…" : "Submit selected to iNaturalist"}</button>
       <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(inatBatchProgress)}</div>
@@ -644,10 +675,11 @@ window.__gwUser = window.__gwUser || {
         .map((d) => {
           const primary = d.photos.find((p) => p.id === d.primaryPhotoId) || d.photos[0];
           const backup = window.GridWildDraftBackup?.status?.(d);
+          const upload = window.GridWildObservationOutbox?.status(d.id);
 
           return `
           <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;">
-            <span>${d.status !== "uploaded" ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning ? "disabled" : ""}>` : ""}</span>
+            <span>${d.status !== "uploaded" ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning || upload?.pending ? "disabled" : ""}>` : ""}</span>
             <span style="display:flex;align-items:center;gap:10px;min-width:0;">
               <span style="
                 width:42px;height:42px;border-radius:10px;overflow:hidden;
@@ -672,10 +704,23 @@ window.__gwUser = window.__gwUser || {
 
             <span style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0;font-size:11px;">
               ${backup ? `<span class="gw-muted" style="flex:1 1 96px;min-width:0;overflow-wrap:anywhere;">${escapeHtmlLocal(backup.label)}</span>` : ""}
-              ${backup?.conflict ? `<button class="gw-mini-btn" type="button" data-draft-keep-both="${escapeHtmlLocal(d.id)}">Keep both versions</button>` : ""}
-              <button class="gw-mini-btn" type="button" data-draft-edit="${escapeHtmlLocal(d.id)}">Edit</button>
-              <button class="gw-mini-btn" type="button" data-draft-delete="${escapeHtmlLocal(d.id)}" aria-label="Delete draft observation" ${inatBatchRunning || d.handoff?.status === "uploading" ? "disabled" : ""}>Delete</button>
+              ${backup?.conflict ? `<button class="gw-mini-btn" type="button" data-draft-keep-both="${escapeHtmlLocal(d.id)}" ${upload?.pending ? "disabled" : ""}>Keep both versions</button>` : ""}
+              <button class="gw-mini-btn" type="button" data-draft-edit="${escapeHtmlLocal(d.id)}" ${upload?.pending ? "disabled" : ""}>Edit</button>
+              <button class="gw-mini-btn" type="button" data-draft-delete="${escapeHtmlLocal(d.id)}" aria-label="Delete draft observation" ${inatBatchRunning || upload?.pending || window.GridWildDraftObservations?.isUploading?.(d.id) ? "disabled" : ""}>Delete</button>
             </span>
+            ${
+              upload
+                ? `<div style="grid-column:1/-1;font-size:12px;overflow-wrap:anywhere;" role="status">
+              <strong>${escapeHtmlLocal(upload.label)}</strong> · @${escapeHtmlLocal(upload.inatLogin)}
+              ${upload.error ? `<div class="gw-muted">${escapeHtmlLocal(upload.error)}</div>` : ""}
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                ${["paused", "needs_attention"].includes(upload.status) ? `<button type="button" class="gw-mini-btn" data-outbox-action="retry" data-outbox-id="${escapeHtmlLocal(d.id)}" ${upload.busy ? "disabled" : ""}>Retry upload</button>` : ""}
+                ${upload.status === "uploading" ? `<button type="button" class="gw-mini-btn" data-outbox-action="pause" data-outbox-id="${escapeHtmlLocal(d.id)}">Pause upload</button>` : ""}
+                ${upload.pending ? `<button type="button" class="gw-mini-btn" data-outbox-action="remove" data-outbox-id="${escapeHtmlLocal(d.id)}" ${upload.busy ? "disabled" : ""}>Remove from outbox</button>` : ""}
+                ${d.handoff?.inatObservationId ? `<a href="https://www.inaturalist.org/observations/${encodeURIComponent(d.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}
+              </div></div>`
+                : ""
+            }
           </div>
         `;
         })
@@ -702,9 +747,46 @@ window.__gwUser = window.__gwUser || {
     el.querySelector("#gwUploadSelectedINat").onclick = async () => {
       if (inatBatchRunning) return;
       const ids = [...selectedINatDrafts].filter((id) =>
-        drafts.some((draft) => draft.id === id && draft.status !== "uploaded")
+        drafts.some(
+          (draft) =>
+            draft.id === id &&
+            draft.status !== "uploaded" &&
+            !window.GridWildObservationOutbox?.isPending(id)
+        )
       );
       try {
+        const outbox = window.GridWildObservationOutbox;
+        if (outbox) {
+          const identity = await outbox.submissionIdentity();
+          const dialog = window.GridWildQuests?.openQuestConfirmDialog;
+          if (
+            !ids.length ||
+            !dialog ||
+            !(await dialog({
+              title: "Queue observations for iNaturalist?",
+              message: `Queue ${ids.length} reviewed observation(s) and their photos for @${identity.login}? They will upload when GridWild is open and connected.`,
+              confirmLabel: "Queue submissions",
+              cancelLabel: "Keep drafts"
+            }))
+          )
+            return;
+          inatBatchRunning = true;
+          renderDraftObservationsList();
+          let queued = 0;
+          const errors = [];
+          for (const id of ids) {
+            try {
+              await outbox.enqueue(id, identity);
+              queued++;
+              selectedINatDrafts.delete(id);
+            } catch (error) {
+              errors.push(error.message);
+            }
+          }
+          inatBatchProgress = `${queued} queued for submission${errors.length ? `; ${errors.length} need attention` : ""}.`;
+          if (errors.length) window.showGridWildToast?.(errors.join(" "));
+          return;
+        }
         const connection = await window.GridWildINatAuth.refresh();
         if (!connection) {
           await window.GridWildINatAuth.connect();
@@ -733,7 +815,7 @@ window.__gwUser = window.__gwUser || {
         inatBatchProgress = `${uploaded.length} uploaded; ${ids.length - uploaded.length} remaining.`;
         if (failed.length) alert(failed.map((result) => result.error).join("\n"));
       } catch (error) {
-        alert(error.message);
+        window.showGridWildToast?.(error.message);
       } finally {
         inatBatchRunning = false;
         renderDraftObservationsList();
@@ -748,6 +830,7 @@ window.__gwUser = window.__gwUser || {
       renderDraftObservationsList();
     });
     window.addEventListener("gwDraftBackupChanged", renderDraftObservationsList);
+    window.addEventListener("gwObservationOutboxChanged", renderDraftObservationsList);
     window.addEventListener("gwINatAuthChanged", () => {
       bindINatOAuthButton();
     });

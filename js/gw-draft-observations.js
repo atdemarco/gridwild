@@ -1001,12 +1001,12 @@
   let uploadTail = Promise.resolve();
   let lastWriteAt = 0;
 
-  function uploadToINaturalist(draftId) {
+  function uploadToINaturalist(draftId, options = {}) {
     if (activeUploads.has(draftId)) return activeUploads.get(draftId);
     const owner = window.GridWildAPI.getSessionToken();
     const operation = uploadTail
       .catch(() => {})
-      .then(() => performINatUpload(draftId, owner))
+      .then(() => performINatUpload(draftId, owner, options))
       .finally(() => activeUploads.delete(draftId));
     activeUploads.set(draftId, operation);
     uploadTail = operation;
@@ -1050,12 +1050,21 @@
               `iNaturalist upload failed (HTTP ${response.status}). Retry to resume this observation.`
       );
       error.status = response.status;
+      const retryAfter = response.headers?.get?.("Retry-After");
+      if (retryAfter)
+        error.retryAfterMs = /^\d+$/.test(retryAfter)
+          ? Number(retryAfter) * 1000
+          : Math.max(0, Date.parse(retryAfter) - Date.now());
       throw error;
     }
     return Array.isArray(data) ? data[0] : data?.results?.[0] || data;
   }
 
-  async function performINatUpload(draftId, expectedOwner) {
+  function validateSubmission(draft) {
+    if (!draft?.photos?.length) throw new Error("Add at least one photo first.");
+    if (!draft.handoff?.inatObservationId) submissionLocation(draft);
+  }
+  async function performINatUpload(draftId, expectedOwner, options = {}) {
     await ready();
     if (window.GridWildDraftBackup) await window.GridWildDraftBackup.restore(draftId);
     let draft = getDraft(draftId);
@@ -1162,9 +1171,12 @@
       if (wait) await new Promise((resolve) => window.setTimeout(resolve, wait));
       if (owner !== window.GridWildAPI.getSessionToken())
         throw new Error("GridWild account changed. Sign back in to resume this upload.");
+      await uploadGuard();
       lastWriteAt = Date.now();
       try {
-        return await readINatResponse(await window.GridWildINatAuth.apiFetch(url, options));
+        return await readINatResponse(
+          await window.GridWildINatAuth.apiFetch(url, { ...options, signal: uploadSignal })
+        );
       } catch (error) {
         draft.handoff.status = "incomplete";
         draft.handoff.lastError = error.message;
@@ -1172,6 +1184,11 @@
         throw error;
       }
     }
+    const uploadSignal = options.signal;
+    const uploadGuard = async () => {
+      if (uploadSignal?.aborted) throw uploadSignal.reason || new Error("Upload paused.");
+      await options.guard?.();
+    };
 
     const taxonGuess =
       draft.suggestedId?.taxonName ||
@@ -1279,6 +1296,7 @@
   window.GridWildDraftObservations = {
     draftToMirrorPayload,
     ready,
+    validateSubmission,
     hasUsableLocation,
     getCurrentGpsLocation,
     loadDrafts,
@@ -1293,6 +1311,7 @@
     startCaptureForNewObservation,
     addPhotoToExistingDraft,
     uploadToINaturalist,
+    isUploading: (id) => activeUploads.has(id),
     uploadDraftsToINaturalist,
     addFilesToActiveDraft,
     addFilesToWorkingDraft,

@@ -230,6 +230,13 @@
     const sequence = ++openSequence;
     try {
       await store()?.ready?.();
+      await window.GridWildObservationOutbox?.load?.();
+      if (window.GridWildObservationOutbox?.isPending(draftId)) {
+        notify(
+          "This observation is in the upload outbox. Use Me → Draft Observations to pause, retry, or remove it before editing."
+        );
+        return;
+      }
     } catch (error) {
       notify(error.message);
       return;
@@ -595,6 +602,10 @@
   }
 
   async function persist(s) {
+    if (window.GridWildObservationOutbox?.isPending(s.working.id))
+      throw new Error(
+        "Remove this observation from the outbox before editing its submitted contents. Your working edits are still here."
+      );
     readFields(s);
     await bakeEdits(s);
     if (session !== s) throw new Error("The editor was closed before saving.");
@@ -653,6 +664,44 @@
     }
     setBusy(s, true);
     try {
+      const outbox = window.GridWildObservationOutbox;
+      if (outbox) {
+        let identity;
+        try {
+          identity = await outbox.submissionIdentity();
+        } catch (error) {
+          if (error.code !== "OUTBOX_CONNECT") throw error;
+          await persist(s);
+          savedForUpload = true;
+          if (navigator.onLine === false) {
+            notify(error.message);
+            return;
+          }
+          notify("Draft saved. Connecting to iNaturalist…");
+          await window.GridWildINatAuth.connect();
+          return;
+        }
+        const confirmed = await ask(
+          {
+            title: "Submit to iNaturalist?",
+            message: `Queue this observation and its photos for @${identity.login}? It will upload when GridWild is open and connected. Your reviewed draft will be saved first.`,
+            confirmLabel: "Queue submission",
+            cancelLabel: "Keep editing"
+          },
+          s
+        );
+        if (!confirmed || session !== s) return;
+        await persist(s);
+        savedForUpload = true;
+        await outbox.enqueue(s.working.id, identity);
+        if (session === s) {
+          close(s);
+          notify(
+            "Submission saved in the outbox. It will upload when GridWild is open and connected."
+          );
+        }
+        return;
+      }
       const connection = await window.GridWildINatAuth.refresh();
       if (session !== s) return;
       if (!connection) {

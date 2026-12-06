@@ -12,6 +12,8 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fixture = database(),
   checks = [];
 let origin, chrome, port, browserConnection, active;
+let htmlTransform = (value) => value,
+  requestExtension = null;
 let failPhoto = false,
   corruptDownload = false;
 const uploadCounts = new Map();
@@ -44,9 +46,10 @@ if(new URLSearchParams(location.search).has('failMigration'))IDBObjectStore.prot
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://local");
+    if (requestExtension && (await requestExtension(req, res, url))) return;
     if (url.pathname === "/fixture") {
       res.writeHead(200, { "Content-Type": "text/html" });
-      res.end(html);
+      res.end(htmlTransform(html));
       return;
     }
     if (url.pathname === "/css/gw-shell.css") {
@@ -214,7 +217,7 @@ async function launch(url) {
   );
   port = null;
   for (let n = 0; !port; n++) {
-    if (n > 300) throw Error("Chrome did not start");
+    if (n > 300) throw Error(`Chrome did not start (exit ${chrome.exitCode ?? "still starting"})`);
     try {
       port = fs.readFileSync(portFile, "utf8").split("\n")[0];
     } catch {}
@@ -234,8 +237,12 @@ async function closeBrowser() {
   await Promise.race([browserConnection.rpc("Browser.close").catch(() => {}), pause(500)]);
   active?.socket.close();
   browserConnection.socket.close();
-  await Promise.race([exited, pause(8000)]);
-  if (chrome.exitCode === null) chrome.kill();
+  await Promise.race([exited, pause(20000)]);
+  if (chrome.exitCode === null) {
+    chrome.kill();
+    await Promise.race([exited, pause(8000)]);
+  }
+  if (chrome.exitCode === null) throw Error("Disposable Chrome process did not shut down.");
   for (let n = 0; n < 50; n++) {
     try {
       await fetch(`http://127.0.0.1:${port}/json/version`, {
@@ -246,7 +253,7 @@ async function closeBrowser() {
       break;
     }
   }
-  await pause(1500);
+  await pause(2500);
 }
 function check(name, passed) {
   assert(passed, name);
@@ -262,7 +269,7 @@ async function offline(page, enabled) {
     uploadThroughput: 0
   });
 }
-(async () => {
+async function runDraftStorageChecks() {
   try {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     origin = "http://127.0.0.1:" + server.address().port;
@@ -563,7 +570,36 @@ async function offline(page, enabled) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
-})().catch((error) => {
-  console.error(error.stack);
-  process.exitCode = 1;
-});
+}
+if (require.main === module)
+  runDraftStorageChecks().catch((error) => {
+    console.error(error.stack);
+    process.exitCode = 1;
+  });
+module.exports = {
+  server,
+  fixture,
+  page,
+  launch,
+  closeBrowser,
+  offline,
+  waitFor,
+  check,
+  get active() {
+    return active;
+  },
+  get browser() {
+    return browserConnection;
+  },
+  get origin() {
+    return origin;
+  },
+  configure: ({ transform, request }) => {
+    if (transform) htmlTransform = transform;
+    if (request) requestExtension = request;
+  },
+  start: async () => {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = "http://127.0.0.1:" + server.address().port;
+  }
+};

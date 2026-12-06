@@ -408,6 +408,17 @@
     return enqueue(async () => {
       assertOwner(scope);
       if (state.mode === "legacy") {
+        const pending = JSON.parse(
+          localStorage.getItem(metaKey(scope, "observation-outbox")) || "null"
+        )?.jobs?.some((job) => job.draftId === id && job.status !== "completed");
+        if (pending)
+          throw new Error("Remove this observation from the outbox before deleting its draft.");
+        const outboxKey = metaKey(scope, "observation-outbox"),
+          outbox = JSON.parse(localStorage.getItem(outboxKey) || "null");
+        if (outbox) {
+          outbox.jobs = outbox.jobs.filter((job) => job.draftId !== id);
+          localStorage.setItem(outboxKey, JSON.stringify(outbox));
+        }
         localStorage.setItem(
           LEGACY_KEY,
           JSON.stringify(
@@ -421,25 +432,52 @@
         let failure;
         const req = tx.objectStore("drafts").get(key(scope, id));
         req.onsuccess = () => {
-          const row = req.result;
-          if (!row) return;
-          if (revision !== undefined && row.revision !== revision) {
-            failure = conflict();
-            tx.abort();
-            return;
-          }
-          if (row.draft.editorSavedAt !== null || row.draft.handoff?.inatObservationId)
-            tx.objectStore("meta").put({
-              key: `delete:${row.key}`,
-              owner: scope,
-              draftId: id,
-              remoteUpdatedAt: row.draft.serverMirror?.remoteUpdatedAt || null,
-              clientUpdatedAt: row.draft.updatedAt,
-              deletedAt: new Date().toISOString()
-            });
-          for (const photo of row.draft.photos || [])
-            if (photo.blobKey) tx.objectStore("photos").delete(photo.blobKey);
-          tx.objectStore("drafts").delete(row.key);
+          const outbox = tx.objectStore("meta").get(metaKey(scope, "observation-outbox"));
+          outbox.onsuccess = () => {
+            try {
+              if (
+                outbox.result?.value?.jobs?.some(
+                  (job) => job.draftId === id && job.status !== "completed"
+                )
+              ) {
+                failure = new Error(
+                  "Remove this observation from the outbox before deleting its draft."
+                );
+                tx.abort();
+                return;
+              }
+              const row = req.result;
+              if (!row) return;
+              if (revision !== undefined && row.revision !== revision) {
+                failure = conflict();
+                tx.abort();
+                return;
+              }
+              if (outbox.result)
+                tx.objectStore("meta").put({
+                  ...outbox.result,
+                  value: {
+                    ...outbox.result.value,
+                    jobs: outbox.result.value.jobs.filter((job) => job.draftId !== id)
+                  }
+                });
+              if (row.draft.editorSavedAt !== null || row.draft.handoff?.inatObservationId)
+                tx.objectStore("meta").put({
+                  key: `delete:${row.key}`,
+                  owner: scope,
+                  draftId: id,
+                  remoteUpdatedAt: row.draft.serverMirror?.remoteUpdatedAt || null,
+                  clientUpdatedAt: row.draft.updatedAt,
+                  deletedAt: new Date().toISOString()
+                });
+              for (const photo of row.draft.photos || [])
+                if (photo.blobKey) tx.objectStore("photos").delete(photo.blobKey);
+              tx.objectStore("drafts").delete(row.key);
+            } catch (error) {
+              failure = error;
+              tx.abort();
+            }
+          };
         };
         try {
           await completion;
@@ -448,6 +486,9 @@
         }
       }
       if (scope === owner()) cache.delete(id);
+      window.dispatchEvent(
+        new CustomEvent("gwDraftMetaChanged", { detail: { name: "observation-outbox" } })
+      );
       notify();
       channel?.postMessage({ owner: scope });
     });
@@ -477,6 +518,76 @@
       completion = done(tx);
     tx.objectStore("meta").delete(`delete:${key(owner(), id)}`);
     await completion;
+  }
+  const metaKey = (scope, name) => `state:${key(scope, name)}`;
+  async function readMeta(name) {
+    const scope = owner();
+    await ready();
+    assertOwner(scope);
+    if (state.mode === "legacy")
+      return JSON.parse(localStorage.getItem(metaKey(scope, name)) || "null");
+    const db = await openDb(),
+      tx = db.transaction("meta", "readonly"),
+      completion = done(tx);
+    const row = await request(tx.objectStore("meta").get(metaKey(scope, name)));
+    await completion;
+    assertOwner(scope);
+    return row?.value || null;
+  }
+  async function changeMeta(name, update, expectedDraft) {
+    const scope = owner();
+    await ready();
+    assertOwner(scope);
+    return enqueue(async () => {
+      assertOwner(scope);
+      let value;
+      if (state.mode === "legacy") {
+        if (
+          expectedDraft &&
+          get(expectedDraft.id)?._storageRevision !== expectedDraft._storageRevision
+        )
+          throw conflict();
+        value = update(JSON.parse(localStorage.getItem(metaKey(scope, name)) || "null"));
+        localStorage.setItem(metaKey(scope, name), JSON.stringify(value));
+      } else {
+        const db = await openDb(),
+          tx = db.transaction(["meta", "drafts"], "readwrite"),
+          completion = done(tx);
+        const meta = tx.objectStore("meta"),
+          req = meta.get(metaKey(scope, name));
+        let failure;
+        req.onsuccess = () => {
+          const commit = () => {
+            try {
+              assertOwner(scope);
+              value = update(req.result?.value || null);
+              meta.put({ key: metaKey(scope, name), owner: scope, value });
+            } catch (error) {
+              failure = error;
+              tx.abort();
+            }
+          };
+          if (expectedDraft) {
+            const check = tx.objectStore("drafts").get(key(scope, expectedDraft.id));
+            check.onsuccess = () => {
+              if (!check.result || check.result.revision !== expectedDraft._storageRevision) {
+                failure = conflict();
+                tx.abort();
+              } else commit();
+            };
+          } else commit();
+        };
+        try {
+          await completion;
+        } catch (error) {
+          throw failure || error;
+        }
+      }
+      assertOwner(scope);
+      window.dispatchEvent(new CustomEvent("gwDraftMetaChanged", { detail: { name } }));
+      channel?.postMessage({ owner: scope, meta: name });
+      return clone(value);
+    });
   }
   async function adoptGuestDrafts() {
     const scope = owner();
@@ -551,7 +662,12 @@
       });
   };
   channel?.addEventListener("message", (event) => {
-    if (event.data?.owner === owner()) refresh();
+    if (event.data?.owner !== owner()) return;
+    if (event.data.meta)
+      window.dispatchEvent(
+        new CustomEvent("gwDraftMetaChanged", { detail: { name: event.data.meta } })
+      );
+    else refresh();
   });
   window.addEventListener("gwAccountChanged", () => {
     activeReset();
@@ -577,6 +693,8 @@
     photoBlob,
     deletions,
     finishDeletion,
+    readMeta,
+    changeMeta,
     getState: () => ({ ...state, owner: owner() }),
     retry: () => {
       readyPromise = null;
