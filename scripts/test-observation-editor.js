@@ -10,6 +10,7 @@ const original = () => ({
   status: "draft",
   editorSavedAt: "2026-12-05T12:00:00Z",
   observedAt: "2026-12-05T12:01:37Z",
+  location: { lat: 38.9, lng: -77, accuracyMeters: 8 },
   notes: "Saved note",
   suggestedId: { kingdom: "Unknown" },
   captiveCultivated: "unsure",
@@ -102,7 +103,7 @@ function harness(draft = original()) {
   vm.runInContext(
     read("js/gw-observation-editor.js").replace(
       "  window.GridWildObservationEditor = {",
-      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
+      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, useCurrentGps, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
     ),
     context
   );
@@ -271,6 +272,75 @@ test("an interrupted upload keeps its saved retry identity when the editor is ca
   await app.ui.requestCancel();
   assert.equal(app.api.getDraft("draft-1").handoff.inatObservationId, 9001);
   assert.equal(app.api.getDraft("draft-1").handoff.observationUUID, "retry-uuid");
+});
+
+test("GPS repair is confirmed and staged, and cancelling preserves the last-saved location", async () => {
+  const location = { lat: null, lng: null, accuracyMeters: null, source: "missing" };
+  const app = harness({ ...original(), location });
+  let lookups = 0;
+  app.api.getCurrentGpsLocation = async () => {
+    lookups++;
+    return { lat: 39, lng: -76, accuracyMeters: 8, source: "gps" };
+  };
+  app.decision(false);
+  await app.core.useCurrentGps();
+  assert.equal(lookups, 0);
+  app.decision(true);
+  await app.core.useCurrentGps();
+  assert.equal(app.s.working.location.lat, 39);
+  assert.equal(app.api.getDraft("draft-1").location.lat, null);
+  await app.ui.requestCancel();
+  assert.equal(app.dialogs.at(-1).title, "Discard unsaved edits?");
+  assert.equal(app.api.getDraft("draft-1").location.lat, null);
+});
+
+test("submitting without a capture location opens Details before authorization or a submission prompt", async () => {
+  const app = harness({ ...original(), location: { lat: null, lng: null, source: "missing" } });
+  app.window.GridWildINatAuth.refresh = async () => {
+    throw Error("Must not request authorization");
+  };
+  app.fields["#gwObsNotes"].value = "Keep my notes";
+  await app.core.submit();
+  assert.equal(app.s.tab, "details");
+  assert.equal(app.s.busy, false);
+  assert.equal(app.s.working.notes, "Keep my notes");
+  assert.equal(app.uploads(), 0);
+  assert.equal(app.dialogs.length, 0);
+});
+
+test("saving commits staged GPS, while a failed GPS lookup keeps working edits intact", async () => {
+  const app = harness({ ...original(), location: { lat: null, lng: null, source: "missing" } });
+  app.fields["#gwObsNotes"].value = "Keep this field note";
+  app.api.getCurrentGpsLocation = async () => {
+    throw new Error("GPS permission is blocked");
+  };
+  await app.core.useCurrentGps();
+  assert.equal(app.s.busy, false);
+  assert.equal(app.s.working.notes, "Keep this field note");
+  assert.equal(app.s.working.location.lat, null);
+  app.api.getCurrentGpsLocation = async () => ({
+    lat: 39,
+    lng: -76,
+    source: "gps",
+    accuracyMeters: 8
+  });
+  await app.core.useCurrentGps();
+  await app.core.persist(app.s);
+  assert.equal(app.api.getDraft("draft-1").location.lat, 39);
+  assert.equal(app.api.getDraft("draft-1").notes, "Keep this field note");
+});
+
+test("a timed-out connection check restores editor controls without losing unsaved edits", async () => {
+  const app = harness();
+  app.fields["#gwObsNotes"].value = "Unsaved outdoors";
+  app.window.GridWildINatAuth.refresh = async () => {
+    throw new Error("The iNaturalist connection check timed out.");
+  };
+  await app.core.submit();
+  assert.equal(app.s.busy, false);
+  assert.equal(app.s.working.notes, "Unsaved outdoors");
+  assert.equal(app.uploads(), 0);
+  assert(app.messages.at(-1).includes("timed out"));
 });
 
 test("a missing themed dialog never falls back to native confirmation or discards data", async () => {

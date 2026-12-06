@@ -353,7 +353,7 @@ function requestLocationOnce(options = {}) {
     (pos) => {
       const { latitude, longitude, accuracy } = pos.coords;
 
-      lastFix = { latitude, longitude, accuracy };
+      lastFix = { latitude, longitude, accuracy, timestamp: pos.timestamp };
       setUserLocation(latitude, longitude, accuracy);
       setLockButtonVisual();
       window.dispatchEvent(
@@ -649,7 +649,7 @@ function startWatchingLocation() {
   return navigator.geolocation.watchPosition(
     (pos) => {
       const { latitude, longitude, accuracy, heading, speed } = pos.coords;
-      lastFix = { latitude, longitude, accuracy };
+      lastFix = { latitude, longitude, accuracy, timestamp: pos.timestamp };
       updateHeadingFromGps(heading, speed);
       setUserLocation(latitude, longitude, accuracy);
       setLockButtonVisual();

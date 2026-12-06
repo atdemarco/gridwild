@@ -4,6 +4,47 @@
   let connection = null;
   let pending = null;
   let generation = 0;
+  const CONNECTION_TIMEOUT_MS = 15000;
+  const API_TIMEOUT_MS = 30000;
+  const PHOTO_TIMEOUT_MS = 60000;
+
+  async function withDeadline(operation, { signal, timeoutMs, message }) {
+    const controller = new AbortController();
+    let rejectStopped;
+    let timedOut = false;
+    const timeoutError = new Error(message);
+    timeoutError.code = "GRIDWILD_INAT_TIMEOUT";
+    const stopped = new Promise((_, reject) => {
+      rejectStopped = reject;
+    });
+    const abort = () => {
+      const error =
+        signal.reason || Object.assign(new Error("Request cancelled."), { name: "AbortError" });
+      controller.abort(error);
+      rejectStopped(error);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort(timeoutError);
+      rejectStopped(timeoutError);
+    }, timeoutMs);
+    try {
+      return await Promise.race([
+        stopped,
+        Promise.resolve().then(() => {
+          if (controller.signal.aborted) throw controller.signal.reason;
+          return operation(controller.signal);
+        })
+      ]);
+    } catch (error) {
+      throw timedOut ? timeoutError : error;
+    } finally {
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
+  }
 
   // OAuth credentials stay on the server. API JWTs live only in memory.
   localStorage.removeItem("gw_inat_jwt_token");
@@ -43,19 +84,28 @@
 
   async function request(name, owner = credentials()) {
     if (!owner) throw new Error("Log in to your GridWild account before connecting iNaturalist.");
-    const response = await fetch(`/.netlify/functions/${name}`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(owner)
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      const error = new Error(data.error || "Could not connect to iNaturalist.");
-      error.status = response.status;
-      throw error;
-    }
-    return data;
+    return withDeadline(
+      async (signal) => {
+        const response = await fetch(`/.netlify/functions/${name}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(owner),
+          signal
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          const error = new Error(data.error || "Could not connect to iNaturalist.");
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      },
+      {
+        timeoutMs: CONNECTION_TIMEOUT_MS,
+        message: "The iNaturalist connection check timed out. Check your connection and try again."
+      }
+    );
   }
 
   function refresh(force = false) {
@@ -121,25 +171,43 @@
     const target = new URL(url);
     if (target.origin !== "https://api.inaturalist.org")
       throw new Error("Invalid iNaturalist API address.");
-    const owner = credentials();
-    let token = await getAPIToken();
-    if (!sameAccount(owner, credentials()))
-      throw new Error("GridWild account changed. Please try again.");
-    let response = await fetch(url, {
-      ...options,
-      headers: { ...options.headers, Authorization: `Bearer ${token}` }
-    });
-    if (response.status === 401 && sameAccount(owner, credentials())) {
-      await refresh(true);
-      token = await getAPIToken();
-      if (!sameAccount(owner, credentials()))
-        throw new Error("GridWild account changed. Please try again.");
-      response = await fetch(url, {
-        ...options,
-        headers: { ...options.headers, Authorization: `Bearer ${token}` }
-      });
-    }
-    return response;
+    return withDeadline(
+      async (signal) => {
+        const owner = credentials();
+        let token = await getAPIToken();
+        if (signal.aborted) throw signal.reason;
+        if (!sameAccount(owner, credentials()))
+          throw new Error("GridWild account changed. Please try again.");
+        const send = async () => {
+          const response = await fetch(url, {
+            ...options,
+            signal,
+            headers: { ...options.headers, Authorization: `Bearer ${token}` }
+          });
+          // Keep the deadline active through the response body, not only its headers.
+          if (response.clone) await response.clone().arrayBuffer();
+          return response;
+        };
+        let response = await send();
+        if (response.status === 401 && sameAccount(owner, credentials())) {
+          await refresh(true);
+          token = await getAPIToken();
+          if (signal.aborted) throw signal.reason;
+          if (!sameAccount(owner, credentials()))
+            throw new Error("GridWild account changed. Please try again.");
+          response = await send();
+        }
+        return response;
+      },
+      {
+        signal: options.signal,
+        timeoutMs:
+          target.pathname === "/v1/observation_photos" && options.method === "POST"
+            ? PHOTO_TIMEOUT_MS
+            : API_TIMEOUT_MS,
+        message: "iNaturalist did not respond in time. Check your connection and retry to resume."
+      }
+    );
   }
 
   window.GridWildINatAuth = {

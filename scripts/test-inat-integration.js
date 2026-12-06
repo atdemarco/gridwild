@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
+const { setImmediate } = require("node:timers");
 const root = path.resolve(__dirname, "..");
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 const playerId = "a55381c0-594c-49ea-9558-dda6687686ad";
@@ -243,6 +244,8 @@ test("denied, conflicting, and revoked authorizations never claim success", asyn
 function browser(script, fetch) {
   const storage = new Map();
   const listeners = new Map();
+  const deadlines = new Map();
+  let timerId = 0;
   const localStorage = {
     getItem: (key) => storage.get(key) || null,
     setItem: (key, value) => storage.set(key, String(value)),
@@ -258,11 +261,16 @@ function browser(script, fetch) {
       listeners.set(name, listener);
     },
     dispatchEvent() {},
-    setTimeout: (fn) => {
+    setTimeout: (fn, delay) => {
+      if (delay >= 10000) {
+        const id = ++timerId;
+        deadlines.set(id, { fn, delay });
+        return id;
+      }
       fn();
-      return 1;
+      return 0;
     },
-    clearTimeout() {}
+    clearTimeout: (id) => deadlines.delete(id)
   };
   const document = { readyState: "loading", addEventListener() {} };
   const context = {
@@ -272,6 +280,7 @@ function browser(script, fetch) {
     fetch,
     URL,
     URLSearchParams,
+    AbortController: globalThis.AbortController,
     console,
     CustomEvent: class {
       constructor(type) {
@@ -296,6 +305,13 @@ function browser(script, fetch) {
     storage,
     listeners,
     run,
+    context,
+    deadlines,
+    expire(delay) {
+      const entry = [...deadlines].find(([, timer]) => timer.delay === delay);
+      assert(entry, `No ${delay}ms deadline is active`);
+      entry[1].fn();
+    },
     setSession: (value) => {
       session = value;
     }
@@ -358,6 +374,76 @@ test("expired API authorization is renewed once before retrying a provider reque
   assert.equal(result.status, 200);
   assert.equal(tokenRequests, 2);
   assert.equal(providerRequests, 2);
+});
+
+test("a stalled connection response body times out and the next connection check can succeed", async () => {
+  let requests = 0;
+  const b = browser("gw-inat-auth.js", async () =>
+    ++requests === 1 ? { ok: true, json: () => new Promise(() => {}) } : authResponse()
+  );
+  const pending = b.window.GridWildINatAuth.refresh();
+  const rejected = assert.rejects(pending, { code: "GRIDWILD_INAT_TIMEOUT" });
+  await new Promise(setImmediate);
+  b.expire(15000);
+  await rejected;
+  assert.equal(b.deadlines.size, 0);
+  await b.window.GridWildINatAuth.refresh();
+  assert.equal(b.window.GridWildINatAuth.isConnected(), true);
+});
+
+test("provider requests time out through a stalled response body without disconnecting the account", async () => {
+  let stalledSignal;
+  let stall = true;
+  const b = browser("gw-inat-auth.js", async (url, options) => {
+    if (url.includes("inat-token")) return authResponse();
+    stalledSignal = options.signal;
+    return stall
+      ? { ...response({}), clone: () => ({ arrayBuffer: () => new Promise(() => {}) }) }
+      : response({ id: 1 });
+  });
+  await b.window.GridWildINatAuth.refresh();
+  const pending = b.window.GridWildINatAuth.apiFetch(
+    "https://api.inaturalist.org/v1/observations/1"
+  );
+  const rejected = assert.rejects(pending, { code: "GRIDWILD_INAT_TIMEOUT" });
+  await new Promise(setImmediate);
+  b.expire(30000);
+  await rejected;
+  assert(stalledSignal.aborted);
+  assert(b.window.GridWildINatAuth.isConnected());
+  assert.equal(b.deadlines.size, 0);
+  stall = false;
+  assert.equal(
+    (await b.window.GridWildINatAuth.apiFetch("https://api.inaturalist.org/v1/observations/1"))
+      .status,
+    200
+  );
+});
+
+test("cancelling during a connection check cannot issue a late provider write", async () => {
+  let deliver;
+  let writes = 0;
+  const b = browser("gw-inat-auth.js", (url) => {
+    if (url.includes("inat-token"))
+      return new Promise((resolve) => {
+        deliver = resolve;
+      });
+    writes++;
+    return response({ id: 1 });
+  });
+  const controller = new globalThis.AbortController();
+  const pending = b.window.GridWildINatAuth.apiFetch(
+    "https://api.inaturalist.org/v1/observations",
+    { method: "POST", signal: controller.signal }
+  );
+  const rejected = assert.rejects(pending, { name: "AbortError" });
+  await new Promise(setImmediate);
+  controller.abort();
+  await rejected;
+  deliver(authResponse());
+  await new Promise(setImmediate);
+  assert.equal(writes, 0);
+  assert.equal(b.deadlines.size, 0);
 });
 
 function draft(id = "draft-1") {
@@ -482,10 +568,160 @@ test("uploads reject missing coordinates, another iNat owner, and preview-only m
     writes++;
     return response({ id: 1 });
   }, examples);
-  await assert.rejects(b.api.uploadToINaturalist("no-location"), /coordinates/);
+  await assert.rejects(b.api.uploadToINaturalist("no-location"), /confirmed capture location/);
   await assert.rejects(b.api.uploadToINaturalist("wrong-owner"), /different iNaturalist account/);
   await assert.rejects(b.api.uploadToINaturalist("preview"), /only draft previews/);
   assert.equal(writes, 0);
+});
+
+test("capture never uses the map center when GPS is missing, stale, or invalid", () => {
+  const b = browser("gw-draft-observations.js", async () => response({}));
+  b.context.document.getElementById = () => ({ click() {} });
+  b.context.map = {
+    getCenter() {
+      throw Error("The map center is not capture GPS");
+    }
+  };
+  for (const fix of [
+    null,
+    { latitude: 39, longitude: -76, accuracy: 8, timestamp: Date.now() - 120000 },
+    { latitude: null, longitude: -76, accuracy: 8, timestamp: Date.now() }
+  ]) {
+    b.context.lastFix = fix;
+    b.window.GridWildDraftObservations.startCaptureForNewObservation();
+    const capture = b.window.GridWildDraftObservations.getDraft(
+      b.window.GridWildDraftObservations.getActiveDraftId()
+    );
+    assert.equal(capture.location.lat, null);
+    assert.equal(capture.location.lng, null);
+    assert.equal(capture.location.accuracyMeters, null);
+    assert.equal(capture.location.source, "missing");
+  }
+  b.context.lastFix = { latitude: 0, longitude: 0, accuracy: 8, timestamp: Date.now() };
+  b.window.GridWildDraftObservations.startCaptureForNewObservation();
+  const fresh = b.window.GridWildDraftObservations.getDraft(
+    b.window.GridWildDraftObservations.getActiveDraftId()
+  );
+  assert.equal(fresh.location.lat, 0);
+  assert.equal(fresh.location.lng, 0);
+  assert.equal(fresh.location.source, "gps");
+});
+
+test("unconfirmed legacy locations cannot upload and unknown GPS accuracy never becomes zero", async () => {
+  const legacy = draft("legacy");
+  legacy.location.accuracyMeters = null;
+  const gps = draft("gps");
+  gps.location = { ...gps.location, source: "gps", accuracyMeters: null };
+  let payload,
+    writes = 0;
+  const b = await uploader(
+    async (url, options) => {
+      writes++;
+      if (url.endsWith("/observations")) payload = JSON.parse(options.body).observation;
+      return response({ id: writes });
+    },
+    [legacy, gps]
+  );
+  await assert.rejects(b.api.uploadToINaturalist("legacy"), /confirmed capture location/);
+  assert.equal(writes, 0);
+  await b.api.uploadToINaturalist("gps");
+  assert.equal(payload.positional_accuracy, null);
+});
+
+test("explicit GPS lookup rejects denied or stale fixes, times out, and requests an uncached position", async () => {
+  const b = browser("gw-draft-observations.js", async () => response({}));
+  const api = b.window.GridWildDraftObservations;
+  let options, deliver;
+  b.window.navigator = {
+    geolocation: {
+      getCurrentPosition(success, failure, settings) {
+        options = settings;
+        success({ coords: { latitude: 39, longitude: -76, accuracy: 65 }, timestamp: Date.now() });
+      }
+    }
+  };
+  const location = await api.getCurrentGpsLocation();
+  assert.equal(location.accuracyMeters, 65);
+  assert.equal(location.source, "gps");
+  assert.equal(options.maximumAge, 0);
+  assert.equal(b.deadlines.size, 0);
+  b.window.navigator.geolocation.getCurrentPosition = (success) =>
+    success({ coords: { latitude: 39, longitude: -76 }, timestamp: Date.now() - 120000 });
+  await assert.rejects(api.getCurrentGpsLocation(), /fresh, usable/);
+  b.window.navigator.geolocation.getCurrentPosition = (_, failure) => failure({ code: 1 });
+  await assert.rejects(api.getCurrentGpsLocation(), /permission is blocked/);
+  b.window.navigator.geolocation.getCurrentPosition = (success) => {
+    deliver = success;
+  };
+  const pending = api.getCurrentGpsLocation();
+  const rejected = assert.rejects(pending, /GPS did not respond in time/);
+  b.expire(15000);
+  await rejected;
+  deliver({ coords: { latitude: 1, longitude: 2 }, timestamp: Date.now() });
+  assert.equal(b.deadlines.size, 0);
+});
+
+test("a saved observation receipt can resume remaining photos even when legacy capture GPS is unknown", async () => {
+  const partial = draft("legacy-partial");
+  partial.location = { lat: null, lng: null, accuracyMeters: null };
+  partial.handoff = { inatObservationId: 123, uploadedPhotoIds: { "photo-1": 456 } };
+  let writes = 0;
+  const b = await uploader(
+    async (url, options) => {
+      writes++;
+      assert(url.endsWith("/observation_photos"));
+      assert.equal(options.body.get("observation_photo[observation_id]"), "123");
+      return response({ id: 457 });
+    },
+    [partial]
+  );
+  await b.api.uploadToINaturalist("legacy-partial");
+  assert.equal(writes, 1);
+  assert.equal(b.api.getDraft("legacy-partial").status, "uploaded");
+});
+
+test("a timed-out photo response retains retry identities and skips confirmed photos on retry", async () => {
+  const photos = new Map();
+  let photoCalls = 0,
+    creates = 0,
+    stall = true;
+  const b = browser("gw-inat-auth.js", async (url, options) => {
+    if (url.includes("inat-token")) return authResponse();
+    if (url.endsWith("/observations")) {
+      creates++;
+      return response({ id: 123 });
+    }
+    photoCalls++;
+    const uuid = options.body.get("observation_photo[uuid]");
+    if (!photos.has(uuid)) photos.set(uuid, 500 + photos.size);
+    const result = response({ id: photos.get(uuid) });
+    return photoCalls === 2 && stall
+      ? { ...result, clone: () => ({ arrayBuffer: () => new Promise(() => {}) }) }
+      : result;
+  });
+  b.storage.set("gw_draft_observations_v1", JSON.stringify([draft()]));
+  b.run("gw-draft-observations.js");
+  const api = b.window.GridWildDraftObservations;
+  const pending = api.uploadToINaturalist("draft-1");
+  const rejected = assert.rejects(pending, { code: "GRIDWILD_INAT_TIMEOUT" });
+  for (let n = 0; photoCalls < 2; n++) {
+    assert(n < 20);
+    await new Promise(setImmediate);
+  }
+  b.expire(60000);
+  await rejected;
+  const partial = api.getDraft("draft-1");
+  assert.equal(partial.handoff.status, "incomplete");
+  assert.equal(partial.handoff.inatObservationId, 123);
+  assert.equal(Object.keys(partial.handoff.uploadedPhotoIds).length, 1);
+  const retryUuid = partial.handoff.photoUUIDs["photo-2"];
+  stall = false;
+  await api.uploadToINaturalist("draft-1");
+  assert.equal(api.getDraft("draft-1").handoff.photoUUIDs["photo-2"], retryUuid);
+  assert.equal(creates, 1);
+  assert.equal(photos.size, 2);
+  assert.equal(photoCalls, 3);
+  assert.equal(api.getDraft("draft-1").status, "uploaded");
 });
 
 test("batch submission retains failures and continues with other selected observations", async () => {

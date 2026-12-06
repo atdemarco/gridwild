@@ -17,6 +17,7 @@
   const SERVER_MIRROR_DEBOUNCE_MS = 1400;
   const SERVER_MIRROR_MAX_DRAFTS = 50;
   const SERVER_PREVIEW_POLICY = "gridwild_preview_linear_5pct";
+  const CAPTURE_GPS_MAX_AGE_MS = 60000;
   let activeDraftId = null;
   let mirrorTimer = null;
   let mirrorSyncInFlight = false;
@@ -126,18 +127,128 @@
     }
   }
 
-  function makeLocationSnapshot() {
-    const lf = typeof lastFix !== "undefined" ? lastFix : null;
+  function coordinate(value, limit) {
+    if (value == null || value === "" || typeof value === "boolean") return null;
+    const number = Number(value);
+    return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
+  }
 
-    const lat = lf?.latitude ?? map.getCenter().lat;
-    const lng = lf?.longitude ?? map.getCenter().lng;
-    const accuracy = lf?.accuracy ?? null;
+  function locationAccuracy(value) {
+    if (typeof value === "boolean") return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? Math.max(1, Math.round(number)) : null;
+  }
 
+  function hasUsableLocation(location) {
+    return (
+      coordinate(location?.lat, 90) !== null &&
+      coordinate(location?.lng, 180) !== null &&
+      location?.source !== "missing" &&
+      (location?.source === "gps" || locationAccuracy(location?.accuracyMeters) !== null)
+    );
+  }
+
+  function gpsLocation(fix, timestamp) {
+    const lat = coordinate(fix?.latitude, 90),
+      lng = coordinate(fix?.longitude, 180);
+    const time = Number(timestamp),
+      age = Date.now() - time;
+    if (
+      lat === null ||
+      lng === null ||
+      !Number.isFinite(time) ||
+      age < -5000 ||
+      age > CAPTURE_GPS_MAX_AGE_MS
+    )
+      return null;
     return {
       lat,
       lng,
-      accuracyMeters: accuracy,
-      cellKey: window.getCellKeyForLatLng ? window.getCellKeyForLatLng(lat, lng) : null
+      accuracyMeters: locationAccuracy(fix?.accuracy),
+      source: "gps",
+      recordedAt: new Date(time).toISOString(),
+      cellKey: window.getCellKeyForLatLng?.(lat, lng) || null
+    };
+  }
+
+  function makeLocationSnapshot() {
+    const fix = typeof lastFix !== "undefined" ? lastFix : null;
+    return (
+      gpsLocation(fix, fix?.timestamp) || {
+        lat: null,
+        lng: null,
+        accuracyMeters: null,
+        cellKey: null,
+        source: "missing",
+        recordedAt: null
+      }
+    );
+  }
+
+  function getCurrentGpsLocation() {
+    return new Promise((resolve, reject) => {
+      const geolocation = window.navigator?.geolocation;
+      if (!geolocation) {
+        reject(
+          new Error("GPS is unavailable. Your photos and notes can still be saved as a draft.")
+        );
+        return;
+      }
+      let finished = false;
+      const finish = (error, location) => {
+        if (finished) return;
+        finished = true;
+        window.clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(location);
+      };
+      const timer = window.setTimeout(
+        () =>
+          finish(
+            new Error(
+              "GPS did not respond in time. Your draft is unchanged; try again where you have a clear signal."
+            )
+          ),
+        15000
+      );
+      try {
+        geolocation.getCurrentPosition(
+          (position) => {
+            const location = gpsLocation(position.coords, position.timestamp ?? Date.now());
+            finish(
+              location
+                ? null
+                : new Error(
+                    "GPS did not return a fresh, usable location. Your draft is unchanged."
+                  ),
+              location
+            );
+          },
+          (error) =>
+            finish(
+              new Error(
+                error.code === 1
+                  ? "Location permission is blocked. Allow location access in your browser, then try again. Your draft is unchanged."
+                  : "Could not get your GPS location. Your draft is unchanged; try again where you have a clear signal."
+              )
+            ),
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
+        );
+      } catch (error) {
+        finish(error);
+      }
+    });
+  }
+
+  function submissionLocation(draft) {
+    if (!hasUsableLocation(draft.location))
+      throw new Error(
+        "This draft has no confirmed capture location. In Details, use current GPS only if you are still where you made the observation. Your photos and notes can still be saved."
+      );
+    return {
+      lat: Number(draft.location.lat),
+      lng: Number(draft.location.lng),
+      accuracy: locationAccuracy(draft.location.accuracyMeters)
     };
   }
 
@@ -753,13 +864,7 @@
     if (!draft) throw new Error("Draft not found.");
     if (!draft.photos?.length) throw new Error("Add at least one photo first.");
 
-    const lat = Number(draft.location?.lat);
-    const lng = Number(draft.location?.lng);
-    const acc = Number(draft.location?.accuracyMeters);
-
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      throw new Error("This draft is missing usable location coordinates.");
-    }
+    const { lat, lng, accuracy } = submissionLocation(draft);
 
     const taxonGuess =
       draft.suggestedId?.taxonName ||
@@ -787,7 +892,7 @@
       observed_on_string: draft.observedAt || draft.createdAt,
       latitude: lat,
       longitude: lng,
-      positional_accuracy: Number.isFinite(acc) ? Math.round(acc) : "",
+      positional_accuracy: accuracy ?? "",
       captive_cultivated: draft.captiveCultivated === "captive_cultivated",
       description: [
         draft.notes || "",
@@ -925,22 +1030,10 @@
       );
     }
 
-    const lat = Number(draft.location?.lat);
-    const lng = Number(draft.location?.lng);
-    const acc = Number(draft.location?.accuracyMeters);
-
-    if (
-      draft.location?.lat == null ||
-      draft.location?.lng == null ||
-      draft.location.lat === "" ||
-      draft.location.lng === "" ||
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      Math.abs(lat) > 90 ||
-      Math.abs(lng) > 180
-    ) {
-      throw new Error("This draft is missing usable location coordinates.");
-    }
+    // A receipt means only photos remain; resuming must not relocate the observation.
+    const { lat, lng, accuracy } = draft.handoff?.inatObservationId
+      ? { lat: null, lng: null, accuracy: null }
+      : submissionLocation(draft);
 
     draft.handoff = {
       ...(draft.handoff || {}),
@@ -1000,7 +1093,7 @@
         observed_on_string: draft.observedAt || draft.createdAt,
         latitude: lat,
         longitude: lng,
-        positional_accuracy: Number.isFinite(acc) ? Math.round(acc) : null,
+        positional_accuracy: accuracy,
         ...(draft.captiveCultivated === "unsure"
           ? {}
           : { captive_flag: draft.captiveCultivated === "captive_cultivated" }),
@@ -1077,6 +1170,8 @@
   }
 
   window.GridWildDraftObservations = {
+    hasUsableLocation,
+    getCurrentGpsLocation,
     loadDrafts,
     saveDrafts,
     getDraft,

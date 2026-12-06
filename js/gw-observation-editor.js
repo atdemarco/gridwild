@@ -134,6 +134,7 @@
       primaryPhotoId: draft.primaryPhotoId,
       notes: draft.notes || "",
       observedAt: draft.observedAt,
+      location: draft.location,
       suggestedId: draft.suggestedId,
       captiveCultivated: draft.captiveCultivated || "unsure",
       handoff: draft.handoff,
@@ -235,7 +236,9 @@
       tab: "photo",
       busy: false,
       confirming: false,
-      message: "Edits save as copies; your original photos stay in the draft.",
+      message: store().hasUsableLocation(draft.location)
+        ? "Edits save as copies; your original photos stay in the draft."
+        : "Capture location unavailable. In Details, add GPS while you are still where you made the observation.",
       previousFocus: document.activeElement
     };
     document.body.appendChild(root);
@@ -288,7 +291,11 @@
             )
             .join("")}</select></div>
           <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsNotes">Notes</label><textarea id="gwObsNotes" rows="4" placeholder="Field notes, microhabitat, behavior...">${esc(draft.notes || "")}</textarea></div>
-          <div class="gw-obs-panel"><div class="gw-obs-label">Location</div>GPS ${draft.location?.accuracyMeters == null ? "accuracy unavailable" : `±${Math.round(Number(draft.location.accuracyMeters))} m`}<br>Cell: ${esc(draft.location?.cellKey || "unknown")}</div>
+          <div class="gw-obs-panel"><div class="gw-obs-label">Location</div>${
+            store().hasUsableLocation(draft.location)
+              ? `GPS ${draft.location?.accuracyMeters == null ? "accuracy unavailable" : `±${Math.round(Number(draft.location.accuracyMeters))} m`}<br>Cell: ${esc(draft.location?.cellKey || "unknown")}`
+              : `No confirmed capture location. You can save this draft with its photos and notes.${!draft.handoff?.observationUUID && draft.status !== "uploaded" ? `<br><button class="gw-obs-btn" id="gwObsUseGpsBtn" type="button">Use current GPS location</button><br>Only use this if you are still where you made the observation.` : ""}`
+          }</div>
         </section>
       </div>
       <div class="gw-obs-status" role="status" aria-live="polite">${esc(s.message)}</div>
@@ -357,6 +364,39 @@
       el.disabled = busy;
     });
     if (!busy) render();
+  }
+
+  async function useCurrentGps() {
+    const s = session;
+    if (!s || s.busy || s.confirming || s.working.handoff?.observationUUID) return;
+    readFields(s);
+    if (
+      !(await ask(
+        {
+          title: "Use your current location?",
+          message:
+            "Only do this if you are still where you made this observation. This sets its location to your current GPS position.",
+          confirmLabel: "Use current GPS",
+          cancelLabel: "Keep draft location"
+        },
+        s
+      )) ||
+      session !== s
+    )
+      return;
+    setBusy(s, true);
+    notify("Getting your current GPS location…");
+    try {
+      const location = await store().getCurrentGpsLocation();
+      if (session !== s) return;
+      s.working.location = location;
+      notify("GPS location added. Save draft to keep it.");
+    } catch (error) {
+      if (session === s)
+        notify(error.message || "Could not get your GPS location. Your draft is unchanged.");
+    } finally {
+      if (session === s) setBusy(s, false);
+    }
   }
 
   async function addFiles(fileList) {
@@ -452,6 +492,8 @@
     card.querySelector("#gwObsCancelBtn").onclick = requestCancel;
     card.querySelector("#gwObsSaveBtn").onclick = save;
     card.querySelector("#gwObsSendBtn").onclick = submit;
+    const gps = card.querySelector("#gwObsUseGpsBtn");
+    if (gps) gps.onclick = useCurrentGps;
     bindGestures(card, s);
   }
 
@@ -552,6 +594,14 @@
     if (!s || s.busy || s.confirming || s.working.status === "uploaded") return;
     let savedForUpload = false;
     readFields(s);
+    if (!s.working.handoff?.inatObservationId && !store().hasUsableLocation(s.working.location)) {
+      s.tab = "details";
+      notify(
+        "Add a confirmed capture location before submitting. Use current GPS only if you are still where you made the observation. You can also save the draft for later."
+      );
+      render();
+      return;
+    }
     setBusy(s, true);
     try {
       const connection = await window.GridWildINatAuth.refresh();
