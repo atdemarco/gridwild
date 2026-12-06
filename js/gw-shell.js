@@ -247,6 +247,7 @@ function applyGridWildBootstrapData(data) {
   if (data.player_session) {
     window.GridWildAPI.setPlayerSession(data.player_session);
   }
+  window.GridWildQuestContinuity?.bootstrap?.(data);
   window.GridWildPlayerUI?.refreshPlayerUI?.();
 
   window.GridWildAchievements?.refreshAchievementSummary?.();
@@ -432,14 +433,32 @@ async function ensurePlayerBootstrapDetailsLoaded(options = {}) {
 }
 
 let gwQuestDataPromise = null;
+let gwQuestDataOwner = null,
+  gwQuestDataSequence = 0;
 async function ensureQuestDataLoaded(options = {}) {
   window.__gwState = window.__gwState || {};
   if (window.__gwState.questDataLoaded && options.force !== true)
     return window.__gwState.quests || [];
-  if (gwQuestDataPromise && options.force !== true) return gwQuestDataPromise;
+  const owner = [window.GridWildAPI.getPlayerId(), window.GridWildAPI.getSessionToken()].join(":");
+  if (gwQuestDataPromise && gwQuestDataOwner === owner) return gwQuestDataPromise;
+  gwQuestDataOwner = owner;
+  const sequence = ++gwQuestDataSequence,
+    cacheRevision = window.GridWildQuestContinuity?.revision?.();
 
   gwQuestDataPromise = (async () => {
     const data = await window.GridWildAPI.getQuests();
+    if (!Array.isArray(data?.quests))
+      throw new Error("Quest refresh returned no quest data. The saved quest has been kept.");
+    if (
+      sequence !== gwQuestDataSequence ||
+      owner !== [window.GridWildAPI.getPlayerId(), window.GridWildAPI.getSessionToken()].join(":")
+    )
+      return [];
+    if (cacheRevision !== window.GridWildQuestContinuity?.revision?.()) {
+      window.__gwState.questDataLoaded = false;
+      window.setTimeout(() => ensureQuestDataLoaded({ force: true }).catch(() => {}), 0);
+      return window.__gwState.quests || [];
+    }
     window.__gwState.quests = data.quests || [];
     window.__gwState.questEvidence = (data.quests || []).flatMap((q) => q.quest_evidence || []);
     window.__gwState.questDataLoaded = true;
@@ -450,7 +469,7 @@ async function ensureQuestDataLoaded(options = {}) {
     const activeQuest = window.GridWildQuests?.getVisibleQuests?.()?.find(
       (q) => String(q.dbId || q.id) === String(window.__gwState.activeQuestId)
     );
-    if (activeQuest && window.GridWildQuestLayer) {
+    if (activeQuest && window.GridWildQuestLayer && !window.GridWildQuestContinuity) {
       window.GridWildQuestLayer.embark(activeQuest);
     }
 
@@ -464,11 +483,11 @@ async function ensureQuestDataLoaded(options = {}) {
   })()
     .catch((err) => {
       warnGridWildLoadFailure("Deferred quest load failed:", err);
-      window.__gwState.questDataLoaded = false;
+      if (sequence === gwQuestDataSequence) window.__gwState.questDataLoaded = false;
       throw err;
     })
     .finally(() => {
-      gwQuestDataPromise = null;
+      if (sequence === gwQuestDataSequence) gwQuestDataPromise = null;
     });
 
   return gwQuestDataPromise;

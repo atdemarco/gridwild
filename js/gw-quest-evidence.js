@@ -103,6 +103,7 @@
     window.__gwState = window.__gwState || {};
     window.__gwState.quests = data.quests || [];
     window.__gwState.questEvidence = (data.quests || []).flatMap((q) => q.quest_evidence || []);
+    window.GridWildQuestContinuity?.reconcile?.();
 
     window.GridWildQuests?.renderQuestListIntoPage?.();
     window.refreshQuestBadge?.();
@@ -111,10 +112,15 @@
 
   function refreshQuestStateFromApi() {
     const owner = currentOwner();
+    const cacheRevision = window.GridWildQuestContinuity?.revision?.();
     const sequence = ++questRefreshSequence;
     return window.GridWildAPI?.getQuests?.()
       .then((data) => {
-        if (owner === currentOwner() && sequence === questRefreshSequence)
+        if (
+          owner === currentOwner() &&
+          sequence === questRefreshSequence &&
+          cacheRevision === window.GridWildQuestContinuity?.revision?.()
+        )
           syncQuestStateFromData(data);
         return data;
       })
@@ -474,6 +480,12 @@
   }
 
   function claimObservationForQuest(obs, quest, options = {}) {
+    if (window.GridWildQuestContinuity?.isReadOnly?.(quest))
+      return {
+        ok: false,
+        reason:
+          "Reconnect to refresh this quest before verifying evidence. Saved progress is still available."
+      };
     if (!obs || !quest) return { ok: false, reason: "Missing observation or quest." };
     if (!qualifies(obs, quest)) return { ok: false, reason: "Observation does not qualify." };
 
@@ -918,6 +930,7 @@
   const completingQuestIds = new Set();
 
   async function completeQuestIfReady(quest) {
+    if (window.GridWildQuestContinuity?.isReadOnly?.(quest)) return false;
     if (!quest || !(quest.source === "db" || quest.dbId)) return false;
 
     const progress = getQuestProgress(quest);
@@ -990,7 +1003,7 @@
             </div>
           </div>
 
-          <button class="gw-quest-btn secondary gw-auto-claim-btn" type="button">
+          <button class="gw-quest-btn secondary gw-auto-claim-btn" data-gw-quest-online="${esc(quest.id)}" ${window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""} type="button">
             Auto Claim Candidates
           </button>
         </div>

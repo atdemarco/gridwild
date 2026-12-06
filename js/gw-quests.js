@@ -4,6 +4,8 @@
 
 (function () {
   const STORAGE_KEY = "gw_quests_v1";
+  const questOwner = () =>
+    [window.GridWildAPI?.getPlayerId?.(), window.GridWildAPI?.getSessionToken?.()].join(":");
 
   const TAXON_FLAVORS = window.GridWildTaxonomy?.questTaxa || {};
 
@@ -795,6 +797,7 @@
 
   async function acceptAndEmbarkQuest(quest) {
     if (!quest) return null;
+    const owner = questOwner();
 
     if (isIdentificationQuest(quest)) {
       const ok = await window.GridWildIdentify?.ensureLinkedAccount?.({
@@ -807,7 +810,9 @@
     if (quest.source === "db" || quest.dbId) {
       const questId = quest.dbId || quest.id;
       const accepted = await window.GridWildAPI.acceptQuest(questId);
+      if (owner !== questOwner()) return null;
       await window.GridWildAPI.setActiveQuest(questId);
+      if (owner !== questOwner()) return null;
 
       quest.status = "active";
       quest.startedAt = accepted.player_quest?.accepted_at || quest.startedAt || nowISO();
@@ -882,11 +887,13 @@
   }
 
   async function archiveQuest(questId) {
+    const owner = questOwner();
     const dbQuest = getDbQuests().find((q) => String(q.id) === String(questId));
 
     if (dbQuest?.source === "db" || dbQuest?.dbId) {
       try {
         const result = await window.GridWildAPI.archiveQuest(dbQuest.dbId || dbQuest.id);
+        if (owner !== questOwner()) return false;
 
         updateRuntimeQuestPlayerState(dbQuest.dbId || dbQuest.id, result.player_quest, {
           status: "archived"
@@ -894,6 +901,7 @@
 
         if (String(window.__gwState?.activeQuestId || "") === String(dbQuest.dbId || dbQuest.id)) {
           await window.GridWildAPI.setActiveQuest(null);
+          if (owner !== questOwner()) return false;
           window.__gwState.activeQuestId = null;
           window.GridWildQuestLayer?.clear?.();
         }
@@ -940,12 +948,14 @@
   }
 
   async function abandonQuest(questId) {
+    const owner = questOwner();
     const dbQuest = getDbQuests().find((q) => String(q.id) === String(questId));
 
     if (dbQuest?.source === "db" || dbQuest?.dbId) {
       try {
         const id = dbQuest.dbId || dbQuest.id;
         const result = await window.GridWildAPI.abandonQuest(id);
+        if (owner !== questOwner()) return false;
 
         updateRuntimeQuestPlayerState(id, result.player_quest, {
           status: "abandoned"
@@ -1223,6 +1233,7 @@
   }
 
   async function startQuestFromRecipe(recipe, options = {}) {
+    const owner = questOwner();
     const title = options.title || buildQuestTitle(recipe);
     const source = options.source || "manual";
     const rewardXP = Number(options.rewardXP);
@@ -1252,8 +1263,12 @@
         recipe: quest.recipe,
         source
       });
+      if (owner !== questOwner()) return null;
 
       const data = await window.GridWildAPI.getQuests();
+      if (owner !== questOwner()) return null;
+      if (!Array.isArray(data?.quests))
+        throw new Error("Quest refresh returned no quest data. Your saved quest has been kept.");
 
       window.__gwState = window.__gwState || {};
       window.__gwState.quests = data.quests || [];
@@ -1769,10 +1784,12 @@
 
     const root = document.createElement("div");
     root.className = "gw-quest-modal-backdrop";
+    root.dataset.questStatusId = String(quest.id);
 
     root.innerHTML = `
       <div class="gw-quest-modal">
         <div class="gw-quest-modal-title">${esc(getFlavorIcon(quest))} ${esc(quest.title)}</div>
+        <div data-gw-quest-continuity="${esc(quest.id)}">${window.GridWildQuestContinuity?.notice?.(quest.id) || ""}</div>
         <div class="gw-quest-modal-subtitle">
           ${esc(quest.description || obj.summary)}
         </div>
@@ -1831,7 +1848,7 @@
       ${
         isCompletedQuest
           ? `
-        <button class="gw-quest-btn primary" id="gwQuestArchiveBtn">Archive</button>
+        <button class="gw-quest-btn primary" id="gwQuestArchiveBtn" data-gw-quest-online="${esc(quest.id)}" ${window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""}>Archive</button>
       `
           : isArchived
             ? `
@@ -1839,14 +1856,14 @@
       `
             : isActiveQuest
               ? `
-        <button class="gw-quest-btn danger" id="gwQuestAbandonBtn">Abandon</button>
+        <button class="gw-quest-btn danger" id="gwQuestAbandonBtn" data-gw-quest-online="${esc(quest.id)}" ${window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""}>Abandon</button>
       `
               : `
-        <button class="gw-quest-btn primary" id="gwQuestEmbarkBtn">Embark!</button>
+        <button class="gw-quest-btn primary" id="gwQuestEmbarkBtn" data-gw-quest-online="${esc(quest.id)}" ${window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""}>Embark!</button>
       `
       }
-      <button class="gw-quest-btn secondary" id="gwQuestPartyBtn" ${isCompletedQuest || isArchived ? "disabled" : ""}>Start Party</button>
-      <button class="gw-quest-btn secondary" id="gwQuestCompleteBtn" ${isCompletedQuest || isArchived ? "disabled" : ""}>
+      <button class="gw-quest-btn secondary" id="gwQuestPartyBtn" data-gw-quest-online="${esc(quest.id)}" data-gw-quest-terminal="${isCompletedQuest || isArchived}" ${isCompletedQuest || isArchived || window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""}>Start Party</button>
+      <button class="gw-quest-btn secondary" id="gwQuestCompleteBtn" data-gw-quest-online="${esc(quest.id)}" data-gw-quest-terminal="${isCompletedQuest || isArchived}" ${isCompletedQuest || isArchived || window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""}>
         ${isCompletedQuest ? "Completed" : isArchived ? "Archived" : "Mark Complete"}
       </button>
       </div>
@@ -1960,6 +1977,7 @@
     });
 
     root.querySelector("#gwQuestCompleteBtn").onclick = async () => {
+      const owner = questOwner();
       try {
         if (isIdentificationQuest(quest)) {
           const linked = await window.GridWildIdentify?.ensureLinkedAccount?.({
@@ -1993,6 +2011,7 @@
 
         if (quest.source === "db" || quest.dbId) {
           const result = await window.GridWildAPI.completeQuest(quest.dbId || quest.id);
+          if (owner !== questOwner()) return;
 
           window.__gwState = window.__gwState || {};
           window.__gwState.player = result.player;
@@ -2000,6 +2019,7 @@
             status: "completed",
             completed_at: result.player_quest?.completed_at || new Date().toISOString()
           });
+          window.GridWildQuestContinuity?.finish?.(quest.dbId || quest.id);
 
           window.GridWildPlayerUI?.refreshPlayerUI?.();
 
@@ -2211,6 +2231,25 @@
     };
   }
 
+  function refreshOpenQuestStatus() {
+    const root = document.querySelector(".gw-quest-modal-backdrop[data-quest-status-id]");
+    if (!root) return;
+    if (document.querySelector(".gw-quest-modal-backdrop:not([data-quest-status-id])")) return;
+    const id = root.dataset.questStatusId,
+      modal = root.querySelector(".gw-quest-modal"),
+      scroll = modal?.scrollTop || 0;
+    const focused = document.activeElement?.id;
+    if (!getDbQuests().some((quest) => String(quest.id) === id)) {
+      root.remove();
+      return;
+    }
+    openQuestStatus(id);
+    const next = document.querySelector(
+      ".gw-quest-modal-backdrop[data-quest-status-id] .gw-quest-modal"
+    );
+    if (next) next.scrollTop = scroll;
+    if (focused) document.getElementById(focused)?.focus?.({ preventScroll: true });
+  }
   function renderQuestListHtml() {
     const quests = getVisibleQuests();
 
@@ -2224,6 +2263,7 @@
     }
 
     return `
+        <div data-gw-quest-continuity="${esc(window.__gwState?.activeQuestId || "")}">${window.GridWildQuestContinuity?.notice?.(window.__gwState?.activeQuestId) || ""}</div>
         <div class="gw-list">
         ${quests
           .map((q) => {
@@ -2737,6 +2777,7 @@
     openNewSurveyConfigurator,
     bindQuestSheetControls,
     openQuestStatus,
+    refreshOpenQuestStatus,
     openQuestConfirmDialog,
     openQuestRecipeCreator,
     embarkQuest,
@@ -2777,4 +2818,5 @@
   });
 
   window.addEventListener("gwBootstrapReady", openLinkedSurveyFromUrl);
+  window.addEventListener("gwQuestContinuityChanged", renderQuestListIntoPage);
 })();

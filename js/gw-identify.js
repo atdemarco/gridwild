@@ -160,6 +160,8 @@
   }
 
   function getClaimedForQuest(quest) {
+    const saved = window.GridWildQuestContinuity?.identificationClaims?.(quest);
+    if (saved) return saved;
     return window.GridWildIdentificationEvidence?.getClaimedForQuest?.(quest) || [];
   }
 

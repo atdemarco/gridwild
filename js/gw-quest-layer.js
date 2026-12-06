@@ -1245,11 +1245,12 @@
       <div class="gw-active-quest-chip-main">
         <div class="gw-active-quest-kicker">Active Quest</div>
         <div class="gw-active-quest-title">${escapeHtml(quest.title || "Field quest")}</div>
+        <div id="gwActiveQuestSaved" role="status" style="font-size:10px;line-height:1.3;">${escapeHtml(window.GridWildQuestContinuity?.hudLabel?.(quest.id) || "")}</div>
         <div class="gw-active-quest-sub" id="gwActiveQuestSub">
           ${initialHudSubText(target)}
         </div>
       </div>
-      <button class="gw-active-quest-abandon-btn" type="button" aria-label="Abandon quest" title="Abandon quest">
+      <button class="gw-active-quest-abandon-btn" type="button" data-gw-quest-online="${escapeHtml(quest.id)}" ${window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""} aria-label="Abandon quest" title="Abandon quest">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M6 6l12 12"></path>
           <path d="M18 6L6 18"></path>
@@ -1521,6 +1522,10 @@
   }
 
   function scheduleSmartRoute(userLL, targetLL) {
+    if (navigator.onLine === false) {
+      clearSmartRoute({ abort: true });
+      return false;
+    }
     if (!smartRouteShouldUse(userLL, targetLL)) {
       clearSmartRoute({ abort: true });
       return false;
@@ -1709,12 +1714,12 @@
     };
   }
 
-  function embark(quest) {
+  function embark(quest, options = {}) {
     if (!quest) return;
 
     ensurePaneAndLayers();
     clear();
-    closeOpenSheetsAndModals();
+    if (!options.restore) closeOpenSheetsAndModals();
 
     activeQuest = quest;
     activeQuest.__gwNormalizedTarget = normalizeTarget(quest);
@@ -1734,7 +1739,9 @@
 
     const targetLL = targetLatLng(activeQuest.__gwNormalizedTarget);
     if (activeQuest.__gwNormalizedTarget.mode !== "anywhere" && targetLL) {
-      map.flyTo(targetLL, Math.max(map.getZoom(), 18), { duration: 0.75 });
+      if (options.restore) {
+        if (options.focus) map.setView(targetLL, Math.max(map.getZoom(), 18), { animate: false });
+      } else map.flyTo(targetLL, Math.max(map.getZoom(), 18), { duration: 0.75 });
     }
   }
 
@@ -1800,6 +1807,7 @@
       window.refreshQuestBadge?.();
     }
 
+    window.dispatchEvent(new CustomEvent("gwQuestFinished", { detail: { quest } }));
     showRewardPopup(quest);
   }
 

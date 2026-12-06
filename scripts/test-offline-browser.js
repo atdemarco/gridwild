@@ -17,6 +17,7 @@ let noNetwork = false,
   browser,
   tab,
   port;
+let responseTransform = (body) => body;
 const checks = [],
   calls = [];
 const profile = path.join(output, "offline-browser-" + Date.now());
@@ -52,7 +53,7 @@ const server = http.createServer(async (req, res) => {
       messages: [],
       player_session: { token: "fixture-guest-token", expires_at: "2099-01-01T00:00:00Z" }
     };
-    res.end(JSON.stringify(body));
+    res.end(JSON.stringify(responseTransform(body, url.pathname)));
     return;
   }
   const relative = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
@@ -221,7 +222,7 @@ async function launch() {
   browser = connection("ws://127.0.0.1:" + port + lines[1]);
   await browser.ready;
 }
-(async () => {
+async function runOfflineChecks() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = "http://127.0.0.1:" + server.address().port;
   try {
@@ -410,7 +411,56 @@ async function launch() {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
-})().catch((error) => {
-  console.error(error.stack);
-  process.exitCode = 1;
-});
+}
+if (require.main === module)
+  runOfflineChecks().catch((error) => {
+    console.error(error.stack);
+    process.exitCode = 1;
+  });
+async function closeBrowser() {
+  if (!chrome) return;
+  const exited =
+    chrome.exitCode !== null
+      ? Promise.resolve()
+      : new Promise((resolve) => chrome.once("exit", resolve));
+  await Promise.race([browser?.rpc("Browser.close").catch(() => {}), pause(500)]);
+  tab?.socket.close();
+  browser?.socket.close();
+  await Promise.race([exited, pause(20000)]);
+  if (chrome.exitCode === null) {
+    chrome.kill();
+    await Promise.race([exited, pause(8000)]);
+  }
+  if (chrome.exitCode === null) throw Error("Disposable Chrome did not shut down.");
+  await pause(2500);
+}
+module.exports = {
+  server,
+  launch,
+  openTab,
+  waitFor,
+  closeBrowser,
+  get tab() {
+    return tab;
+  },
+  get browser() {
+    return browser;
+  },
+  get origin() {
+    return origin;
+  },
+  get calls() {
+    return calls;
+  },
+  playerId,
+  network: (value) => {
+    noNetwork = !value;
+  },
+  transform: (fn) => {
+    responseTransform = fn;
+  },
+  start: async () => {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = "http://127.0.0.1:" + server.address().port;
+  }
+};

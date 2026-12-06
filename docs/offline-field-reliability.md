@@ -7,6 +7,8 @@ The camera, saved drafts, and photo editor remain available. Map downloads,
 iNaturalist submissions, private account backups, and quest claims need a connection.
 This does not download an offline map region. Explicitly confirmed submissions
 can now wait in the [observation upload outbox](observation-upload-outbox.md).
+The [active quest](active-quest-continuity.md) also restores its saved target,
+instructions and last server-confirmed progress after an offline restart.
 
 The connection pill checks GridWild with an uncached public JSON request. It
 distinguishes offline, checking, connected, interrupted service, and expired login.
