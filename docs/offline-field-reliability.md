@@ -20,7 +20,9 @@ successful connections are checked every two minutes. Hidden pages stop checks.
 On wake, GridWild restarts one GPS watch, clears a stale capture fix, resizes and
 redraws the map, refreshes the current account, and wakes existing backup and
 identification queues. It keeps the open editor and unsaved edits in memory.
-If the OS discards the browser process, only explicitly saved draft work survives.
+If the OS discards the browser process, [unsaved editor recovery](editor-working-recovery.md)
+offers the last completed on-device checkpoint when the draft is reopened. Work
+since that checkpoint may be lost; explicit Save is still needed for account backup.
 An expired login requires signing in; reconnection does not clear account drafts.
 
 ## Release and storage behavior

@@ -30,6 +30,7 @@ function fixture() {
 }
 test("coverage status binds when the map script arrives after local storage finishes loading", async () => {
   const { api, window, document } = fixture();
+  window.map = { nodeName: "DIV" }; // Named DOM property before Leaflet loads.
   await api.ready();
   let bindings = 0;
   window.map = {

@@ -14,6 +14,7 @@
     "test:inat": "node scripts/test-inat-integration.js",
     "test:identify": "node scripts/test-inat-identifications.js",
     "test:editor": "node scripts/test-observation-editor.js",
+    "test:editor:browser": "node scripts/test-editor-recovery-browser.js",
     "test:storage": "node scripts/test-draft-backup.js",
     "test:storage:browser": "node scripts/test-draft-storage-browser.js",
     "test:outbox": "node scripts/test-observation-outbox.js",

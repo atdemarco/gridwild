@@ -5,6 +5,10 @@ commit in one transaction. Save reports success after that transaction commits;
 failed writes keep the editor's working copy open. Confirmed iNaturalist upload
 receipts also commit before another photo is sent.
 
+[Unsaved editor work](editor-working-recovery.md) has a separate on-device recovery
+copy. Reopening a draft can restore it after a browser restart while preserving
+the last explicit Save and Cancel boundary.
+
 ## Existing drafts and accounts
 
 The `gw_draft_observations_v1` localStorage array migrates transactionally. The

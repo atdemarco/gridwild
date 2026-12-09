@@ -579,7 +579,7 @@
   };
   let mapBound = false;
   function bindMap() {
-    if (!window.map || mapBound) return;
+    if (typeof window.map?.on !== "function" || mapBound) return;
     mapBound = true;
     window.map.on("moveend", render);
     render();

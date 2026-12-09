@@ -28,6 +28,7 @@ function harness(draft = original()) {
     removed = false,
     uploaded = 0;
   const fields = {
+    ".gw-obs-recovery": { style: {} },
     "#gwObsNotes": { value: draft.notes },
     "#gwObsKingdom": { value: draft.suggestedId?.kingdom || "Unknown" },
     "#gwObsCaptive": { value: draft.captiveCultivated || "unsure" }
@@ -103,7 +104,7 @@ function harness(draft = original()) {
   vm.runInContext(
     read("js/gw-observation-editor.js").replace(
       "  window.GridWildObservationEditor = {",
-      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, useCurrentGps, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
+      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, useCurrentGps, flushRecovery, pauseRecovery, draftContent, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
     ),
     context
   );
@@ -147,6 +148,142 @@ function harness(draft = original()) {
     uploads: () => uploaded
   };
 }
+
+function recoveryHarness(draft) {
+  const app = harness(draft),
+    records = new Map();
+  let writes = 0,
+    fail = false,
+    failClear = false,
+    nextWrite;
+  app.window.crypto = { randomUUID: () => "writer-" + Math.random() };
+  app.window.GridWildEditorRecovery = {
+    hash: async (text) => text,
+    write: async (id, snapshot, baseHash, writer, expectedVersion, scope) => {
+      if (nextWrite) {
+        const work = nextWrite;
+        nextWrite = null;
+        await work();
+      }
+      if (fail) throw Error("Recovery storage full");
+      if ((records.get(id)?.version || null) !== (expectedVersion || null))
+        throw Error("Recovery changed in another tab");
+      const version = "version-" + ++writes;
+      records.set(id, { snapshot: clone(snapshot), baseHash, writer, version, scope });
+      return version;
+    },
+    clear: async (id, writer) => {
+      if (failClear) throw Error("Could not clear recovery");
+      if (records.get(id)?.writer === writer) records.delete(id);
+    }
+  };
+  app.s.recovery = {
+    owner: "player:alice",
+    writer: "writer-a",
+    version: null,
+    baseHash: app.core.draftContent(app.s.baseline)
+  };
+  return {
+    ...app,
+    records,
+    writes: () => writes,
+    fail: (value) => (fail = value),
+    failClear: (value) => (failClear = value),
+    defer: (fn) => (nextWrite = fn)
+  };
+}
+test("a recovery checkpoint preserves working fields and transformations without saving the draft", async () => {
+  const app = recoveryHarness(),
+    originalRows = app.rows.get("gw_draft_observations_v1");
+  app.fields["#gwObsNotes"].value = "Working note";
+  app.s.transforms.set("photo-1", { ...app.core.neutral(), rotation: 30 });
+  assert.equal(await app.core.flushRecovery(), true);
+  assert.equal(app.records.get("draft-1").snapshot.working.notes, "Working note");
+  assert.equal(app.records.get("draft-1").snapshot.transforms[0][1].rotation, 30);
+  assert.equal(app.rows.get("gw_draft_observations_v1"), originalRows);
+  await app.core.flushRecovery();
+  assert.equal(app.writes(), 1);
+});
+test("edits arriving during an in-flight recovery write are captured by the following flush", async () => {
+  const app = recoveryHarness();
+  let finish;
+  app.defer(() => new Promise((resolve) => (finish = resolve)));
+  app.fields["#gwObsNotes"].value = "First working note";
+  const first = app.core.flushRecovery();
+  app.fields["#gwObsNotes"].value = "Newest working note";
+  const second = app.core.flushRecovery();
+  finish();
+  await Promise.all([first, second]);
+  assert.equal(app.records.get("draft-1").snapshot.working.notes, "Newest working note");
+});
+test("failed recovery leaves the previous checkpoint and working editor intact, then can retry", async () => {
+  const app = recoveryHarness();
+  app.fields["#gwObsNotes"].value = "Last checkpoint";
+  await app.core.flushRecovery();
+  app.fail(true);
+  app.fields["#gwObsNotes"].value = "Still in editor";
+  assert.equal(await app.core.flushRecovery(), false);
+  assert.equal(app.records.get("draft-1").snapshot.working.notes, "Last checkpoint");
+  assert.match(app.s.recovery.message, /attention/);
+  app.fail(false);
+  assert.equal(await app.core.flushRecovery(), true);
+  assert.equal(app.records.get("draft-1").snapshot.working.notes, "Still in editor");
+});
+test("Cancel drains pending writes before removing recovery so it cannot reappear later", async () => {
+  const app = recoveryHarness();
+  let finish;
+  app.fields["#gwObsNotes"].value = "Discard me";
+  app.defer(() => new Promise((resolve) => (finish = resolve)));
+  const write = app.core.flushRecovery(),
+    cancel = app.ui.requestCancel();
+  await Promise.resolve();
+  finish();
+  await write;
+  assert.equal(await cancel, true);
+  assert.equal(app.records.size, 0);
+  assert.equal(await app.core.flushRecovery(), false);
+  assert.equal(app.api.getDraft("draft-1").notes, "Saved note");
+});
+test("returning all fields and transforms to their baseline removes an unnecessary recovery", async () => {
+  const app = recoveryHarness();
+  app.fields["#gwObsNotes"].value = "Temporary";
+  await app.core.flushRecovery();
+  app.fields["#gwObsNotes"].value = "Saved note";
+  await app.core.flushRecovery();
+  assert.equal(app.records.size, 0);
+});
+test("a successful explicit save remains successful even if recovery cleanup fails", async () => {
+  const app = recoveryHarness();
+  app.failClear(true);
+  app.fields["#gwObsNotes"].value = "Explicit save";
+  await app.core.persist(app.s);
+  assert.equal(app.api.getDraft("draft-1").notes, "Explicit save");
+  assert.equal(app.api.getDraft("draft-1")._editorRecoveryApplied, "writer-a");
+});
+test("recovering separate work saves a fresh draft and never reuses provider receipt identities", async () => {
+  const app = recoveryHarness(),
+    before = app.rows.get("gw_draft_observations_v1");
+  app.s.recovery.asCopy = true;
+  app.s.working.handoff = {
+    inatObservationId: 999,
+    observationUUID: "old-uuid",
+    photoUUIDs: { "photo-1": "old-photo" }
+  };
+  app.fields["#gwObsNotes"].value = "Recovered earlier work";
+  await app.core.persist(app.s);
+  const saved = app.s.working;
+  assert.notEqual(saved.id, "draft-1");
+  assert.equal(saved.recoveredFromDraftId, "draft-1");
+  assert.equal(saved.handoff.inatObservationId, null);
+  assert.equal(saved.handoff.observationUUID, undefined);
+  assert.equal(app.api.getDraft("draft-1").notes, JSON.parse(before)[0].notes);
+});
+test("Cancel never deletes a never-saved draft that was edited elsewhere after opening", async () => {
+  const app = harness({ ...original(), editorSavedAt: null });
+  app.api.upsertDraft({ ...app.api.getDraft("draft-1"), notes: "Newer other-tab capture" });
+  assert.equal(await app.ui.requestCancel(), true);
+  assert.equal(app.api.getDraft("draft-1").notes, "Newer other-tab capture");
+});
 
 test("Cancel preserves every last-saved field and photo while discarding staged additions, deletions, and transforms", async () => {
   const app = harness(),

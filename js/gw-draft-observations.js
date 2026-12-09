@@ -563,6 +563,7 @@
         await ready();
         const draft = getDraft(draftId);
         if (draft) await storage.remove(draftId, draft._storageRevision);
+        await window.GridWildEditorRecovery?.forgetDeleted?.(draftId).catch(() => {});
         scheduleServerMirror();
         window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
       })();

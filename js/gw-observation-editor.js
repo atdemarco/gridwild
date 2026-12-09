@@ -12,6 +12,101 @@
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" })[c]
     );
   const store = () => window.GridWildDraftObservations;
+  const recovery = () => window.GridWildEditorRecovery;
+
+  function recoveryStatus(s) {
+    const el = s?.root.querySelector(".gw-obs-recovery");
+    if (!el || !s.recovery) return;
+    el.textContent = s.recovery.message;
+    el.style.color = s.recovery.error ? "#efbb91" : "#9ff0ce";
+  }
+  function snapshot(s) {
+    return {
+      working: clone(s.working),
+      transforms: [...s.transforms],
+      selectedPhotoId: s.selectedPhotoId,
+      tab: s.tab,
+      observedAtInput: s.observedAtInput
+    };
+  }
+  async function flushRecovery(s = session, force = false) {
+    const r = s?.recovery;
+    if (!r || r.disabled || r.closed || (r.paused && !force)) return false;
+    window.clearTimeout(r.timer);
+    r.firstAt = 0;
+    while (r.run) await r.run;
+    if (r.closed || (r.paused && !force)) return false;
+    const run = (async () => {
+      try {
+        readFields(s);
+        if (!force && !isDirty(s)) {
+          if (r.version) await recovery().clear(s.working.id, r.writer, r.owner);
+          r.version = null;
+          r.fingerprint = null;
+          r.message = "Changes recover on this device. Save draft to keep them.";
+          r.error = false;
+          recoveryStatus(s);
+          return true;
+        }
+        const value = snapshot(s),
+          fingerprint = JSON.stringify(value);
+        if (fingerprint === r.fingerprint) return true;
+        r.version = await recovery().write(
+          s.working.id,
+          value,
+          r.baseHash,
+          r.writer,
+          r.version,
+          r.owner
+        );
+        r.original = null;
+        r.fingerprint = fingerprint;
+        r.error = false;
+        r.message = "Unsaved work protected on this device · Save draft to keep it.";
+        recoveryStatus(s);
+        return true;
+      } catch (error) {
+        r.error = true;
+        r.fingerprint = null;
+        r.message = `Recovery needs attention: ${error.message} Save draft before closing.`;
+        recoveryStatus(s);
+        return false;
+      }
+    })();
+    r.run = run;
+    try {
+      return await run;
+    } finally {
+      if (r.run === run) r.run = null;
+    }
+  }
+  function scheduleRecovery(s = session) {
+    const r = s?.recovery;
+    if (!r || r.disabled || r.closed || r.paused) return;
+    window.clearTimeout(r.timer);
+    r.firstAt ||= Date.now();
+    if (!r.error) {
+      r.message = "Protecting unsaved work…";
+      recoveryStatus(s);
+    }
+    r.timer = window.setTimeout(
+      () => flushRecovery(s),
+      Math.min(350, Math.max(0, 1500 - (Date.now() - r.firstAt)))
+    );
+  }
+  async function pauseRecovery(s) {
+    if (!s.recovery) return;
+    s.recovery.paused = true;
+    window.clearTimeout(s.recovery.timer);
+    while (s.recovery.run) await s.recovery.run;
+  }
+  async function clearRecovery(s) {
+    const r = s.recovery;
+    if (!r || r.disabled) return;
+    await recovery().clear(s.working.id, r.writer, r.owner);
+    if (r.original)
+      await recovery().clear(s.working.id, r.original.writer, r.owner, r.original.version);
+  }
 
   function localTime(iso) {
     const d = iso ? new Date(iso) : new Date();
@@ -38,6 +133,7 @@
       .gw-obs-editor { width:min(960px,96vw); height:min(860px,94vh); height:min(860px,94dvh); min-height:0; display:grid; grid-template-rows:auto auto minmax(0,1fr) auto auto; gap:8px; border-radius:24px; background:linear-gradient(180deg,#2f2821,#14110f); color:#efe6d3; border:2px solid #d7b77494; box-shadow:0 24px 80px #0009; padding:14px; box-sizing:border-box; overflow:hidden; }
       .gw-obs-title { font-size:20px; font-weight:950; color:#f0d18a; margin:0; }
       .gw-obs-sub { font-size:11px; color:#efe6d3aa; }
+      .gw-obs-recovery { height:30px; font-size:10px; line-height:15px; overflow:auto; color:#9ff0ce; }
       .gw-obs-tabs { display:none; }
       .gw-obs-body { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(260px,.8fr); min-height:0; gap:12px; }
       .gw-obs-photo-pane { min-height:0; min-width:0; display:grid; grid-template-rows:minmax(80px,1fr) auto auto auto auto; gap:6px; }
@@ -119,6 +215,7 @@
         source: "manual_group"
       };
     const time = card.querySelector("#gwObsObservedAt")?.value;
+    if (time !== undefined) s.observedAtInput = time;
     if (time && time !== localTime(s.working.observedAt || s.working.createdAt)) {
       const date = new Date(time);
       if (!Number.isNaN(date.getTime())) s.working.observedAt = date.toISOString();
@@ -156,6 +253,8 @@
   function isDirty(s) {
     return (
       draftContent(s.working) !== draftContent(s.baseline) ||
+      (s.observedAtInput !== undefined &&
+        s.observedAtInput !== localTime(s.baseline.observedAt || s.baseline.createdAt)) ||
       [...s.transforms.values()].some(isEdited)
     );
   }
@@ -184,6 +283,10 @@
   }
 
   function close(s) {
+    if (s.recovery) {
+      s.recovery.closed = true;
+      window.clearTimeout(s.recovery.timer);
+    }
     s.resizeObserver?.disconnect();
     s.photoGestures?.destroy();
     s.root.remove();
@@ -213,14 +316,22 @@
       if (!discard || session !== s) return false;
     }
     try {
+      await pauseRecovery(s);
       const latest = store().getDraft(s.working.id);
-      if (neverSaved && latest?.editorSavedAt === null && !latest.handoff?.inatObservationId) {
+      if (
+        neverSaved &&
+        latest?.editorSavedAt === null &&
+        !latest.handoff?.inatObservationId &&
+        draftContent(latest) === draftContent(s.baseline)
+      ) {
         await store().deleteDraft(s.working.id);
         if (store().getActiveDraftId?.() === s.working.id) store().setActiveDraftId(null);
       }
+      await clearRecovery(s);
       close(s);
       return true;
     } catch (error) {
+      if (s.recovery) s.recovery.paused = false;
       notify(error.message || "Could not discard the observation.");
       return false;
     }
@@ -228,6 +339,7 @@
 
   async function open(draftId) {
     const sequence = ++openSequence;
+    const scope = window.GridWildDraftStorage?.owner?.();
     try {
       await store()?.ready?.();
       await window.GridWildObservationOutbox?.load?.();
@@ -241,7 +353,7 @@
       notify(error.message);
       return;
     }
-    if (sequence !== openSequence) return;
+    if (sequence !== openSequence || scope !== window.GridWildDraftStorage?.owner?.()) return;
     if (session?.working.id === draftId) return;
     if (session && !(await requestCancel())) return;
     let draft = store()?.getDraft?.(draftId);
@@ -257,7 +369,48 @@
         if (!draft) return;
       }
     }
-    if (sequence !== openSequence) return;
+    if (sequence !== openSequence || scope !== window.GridWildDraftStorage?.owner?.()) return;
+    let checkpoint = null,
+      recoveryError = "",
+      baseHash = null,
+      asCopy = false;
+    if (recovery()) {
+      try {
+        baseHash = await recovery().hash(draftContent(draft));
+        checkpoint = await recovery().read(draftId);
+        if (checkpoint && draft._editorRecoveryApplied === checkpoint.writer) {
+          await recovery().clear(draftId, checkpoint.writer, scope);
+          checkpoint = null;
+        }
+        if (checkpoint) {
+          asCopy = checkpoint.baseHash !== baseHash;
+          const accepted = await ask(
+            {
+              title: asCopy ? "Recover as a separate draft?" : "Recover unsaved observation work?",
+              message: asCopy
+                ? "This draft was saved elsewhere after the recovery copy was made. Recover your earlier work separately to keep both versions. Save will create a new draft."
+                : `Unsaved notes, photos or image adjustments were protected on this device at ${new Date(checkpoint.at).toLocaleString()}. Your last saved draft stays unchanged until you choose Save.`,
+              confirmLabel: asCopy ? "Recover separate draft" : "Recover work",
+              cancelLabel: "Not now"
+            },
+            null
+          );
+          if (!accepted) return;
+        }
+      } catch (error) {
+        recoveryError = error.message;
+        checkpoint = null;
+      }
+    }
+    if (sequence !== openSequence || scope !== window.GridWildDraftStorage?.owner?.()) return;
+    // A backup or another tab may have saved while the recovery dialog was open.
+    const current = store().getDraft(draftId);
+    if (!current) return;
+    if (draftContent(current) !== draftContent(draft)) {
+      notify("This draft changed while opening. Reopen it to choose the latest recovery safely.");
+      return;
+    }
+    draft = current;
     injectStyles();
     const root = document.createElement("div");
     root.className = "gw-obs-backdrop";
@@ -268,10 +421,29 @@
     session = {
       root,
       baseline: clone(draft),
-      working: clone(draft),
-      selectedPhotoId: draft.primaryPhotoId || draft.photos[0]?.id,
-      transforms: new Map(),
-      tab: "photo",
+      working: checkpoint ? clone(checkpoint.snapshot.working) : clone(draft),
+      selectedPhotoId:
+        checkpoint?.snapshot.selectedPhotoId || draft.primaryPhotoId || draft.photos[0]?.id,
+      transforms: new Map(checkpoint?.snapshot.transforms || []),
+      tab: checkpoint?.snapshot.tab === "details" ? "details" : "photo",
+      observedAtInput: checkpoint?.snapshot.observedAtInput,
+      recovery: recovery()
+        ? {
+            owner: scope,
+            writer: window.crypto.randomUUID(),
+            version: checkpoint?.version || null,
+            original: checkpoint
+              ? { writer: checkpoint.writer, version: checkpoint.version }
+              : null,
+            baseHash: checkpoint?.baseHash || baseHash,
+            asCopy,
+            disabled: !!recoveryError,
+            error: !!recoveryError,
+            message: recoveryError
+              ? `Recovery unavailable: ${recoveryError} Save draft before closing.`
+              : "Changes recover on this device. Save draft to keep them."
+          }
+        : null,
       busy: false,
       confirming: false,
       message:
@@ -281,6 +453,9 @@
           : "Capture location unavailable. In Details, add GPS while you are still where you made the observation."),
       previousFocus: document.activeElement
     };
+    if (asCopy)
+      session.message =
+        "Recovered earlier work. Save creates a separate draft; the newer saved observation stays intact.";
     document.body.appendChild(root);
     root.addEventListener("click", (e) => {
       if (e.target === root) requestCancel();
@@ -293,6 +468,10 @@
       }
     });
     render();
+    const opened = session;
+    root.addEventListener("input", () => scheduleRecovery(opened));
+    root.addEventListener("change", () => scheduleRecovery(opened));
+    if (checkpoint) await flushRecovery(opened, true);
     root.querySelector(".gw-obs-viewport, #gwObsCancelBtn")?.focus({ preventScroll: true });
   }
 
@@ -306,7 +485,7 @@
     const card = s.root.querySelector("#gwObsEditorCard");
     card.dataset.tab = s.tab;
     card.innerHTML = `
-      <header><h2 class="gw-obs-title" id="gwObsEditorTitle">Observation Editor</h2><div class="gw-obs-sub">${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} · ${esc(draft.location?.cellKey || "no cell")}${draft.handoff?.inatObservationId ? ` · <a href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}</div></header>
+      <header><h2 class="gw-obs-title" id="gwObsEditorTitle">Observation Editor</h2><div class="gw-obs-sub">${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} · ${esc(draft.location?.cellKey || "no cell")}${draft.handoff?.inatObservationId ? ` · <a href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}</div><div class="gw-obs-recovery" role="status" aria-live="polite"></div></header>
       <div class="gw-obs-tabs" role="tablist" aria-label="Observation editor sections"><button class="gw-obs-btn" type="button" role="tab" id="gwObsPhotoTab" aria-controls="gwObsPhotoPane" aria-selected="${s.tab === "photo"}" data-obs-tab="photo">Photo</button><button class="gw-obs-btn" type="button" role="tab" id="gwObsDetailsTab" aria-controls="gwObsDetailsPane" aria-selected="${s.tab === "details"}" data-obs-tab="details">Details & notes</button></div>
       <div class="gw-obs-body">
         <section class="gw-obs-photo-pane" id="gwObsPhotoPane" aria-label="Photo editor">
@@ -318,7 +497,7 @@
         </section>
         <section class="gw-obs-details" id="gwObsDetailsPane" aria-label="Observation details">
           ${window.GridWildParty?.renderDraftPartyChipHtml?.(draft) || ""}
-          <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsObservedAt">Observation date / time</label><input id="gwObsObservedAt" type="datetime-local" value="${esc(localTime(draft.observedAt || draft.createdAt))}"></div>
+          <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsObservedAt">Observation date / time</label><input id="gwObsObservedAt" type="datetime-local" value="${esc(s.observedAtInput ?? localTime(draft.observedAt || draft.createdAt))}"></div>
           <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsKingdom">Suggested identification</label><select id="gwObsKingdom">${["Unknown", "Plantae", "Animalia", "Fungi", "Insecta", "Aves", "Mammalia"].map((k) => `<option value="${k}" ${(draft.suggestedId?.kingdom || "Unknown") === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
           <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsCaptive">Wild status</label><select id="gwObsCaptive">${[
             ["unsure", "Unsure"],
@@ -341,6 +520,7 @@
       <div class="gw-obs-status" role="status" aria-live="polite">${esc(s.message)}</div>
       <footer class="gw-obs-footer"><button class="gw-obs-btn" id="gwObsCancelBtn" type="button">Cancel</button><button class="gw-obs-btn primary" id="gwObsSaveBtn" type="button">Save draft</button><button class="gw-obs-btn gw-obs-submit" id="gwObsSendBtn" type="button" ${draft.status === "uploaded" || !draft.photos.length ? "disabled" : ""}>${draft.status === "uploaded" ? "Uploaded to iNaturalist" : draft.handoff?.inatObservationId ? "Resume iNaturalist upload" : "Submit to iNaturalist"}</button></footer>`;
     bind(card, s);
+    recoveryStatus(s);
   }
 
   function updatePreview() {
@@ -367,6 +547,7 @@
     if (isEdited(t)) s.transforms.set(photo.id, t);
     else s.transforms.delete(photo.id);
     updatePreview();
+    scheduleRecovery(s);
   }
 
   function bindGestures(card, s) {
@@ -431,6 +612,7 @@
       const location = await store().getCurrentGpsLocation();
       if (session !== s) return;
       s.working.location = location;
+      scheduleRecovery(s);
       notify("GPS location added. Save draft to keep it.");
     } catch (error) {
       if (session === s)
@@ -453,7 +635,10 @@
     } catch (error) {
       notify(error.message || "Could not add this photo.");
     } finally {
-      if (session === s) setBusy(s, false);
+      if (session === s) {
+        setBusy(s, false);
+        scheduleRecovery(s);
+      }
     }
   }
 
@@ -463,6 +648,7 @@
         (button.onclick = () => {
           readFields(s);
           s.tab = button.dataset.obsTab;
+          scheduleRecovery(s);
           render();
           s.root.querySelector(`[data-obs-tab="${s.tab}"]`).focus();
         })
@@ -472,6 +658,7 @@
         (button.onclick = () => {
           readFields(s);
           s.selectedPhotoId = button.dataset.photoId;
+          scheduleRecovery(s);
           render();
         })
     );
@@ -503,6 +690,7 @@
     card.querySelector("#gwObsSetPrimaryBtn").onclick = () => {
       readFields(s);
       s.working.primaryPhotoId = getSelectedPhoto(s)?.id;
+      scheduleRecovery(s);
       render();
     };
     card.querySelector("#gwObsDeletePhotoBtn").onclick = async () => {
@@ -528,6 +716,7 @@
       if (s.working.primaryPhotoId === photo.id)
         s.working.primaryPhotoId = s.working.photos[0]?.id || null;
       s.selectedPhotoId = s.working.primaryPhotoId;
+      scheduleRecovery(s);
       render();
     };
     card.querySelector("#gwObsCancelBtn").onclick = requestCancel;
@@ -607,12 +796,22 @@
         "Remove this observation from the outbox before editing its submitted contents. Your working edits are still here."
       );
     readFields(s);
+    if (
+      s.observedAtInput !== undefined &&
+      (!s.observedAtInput || Number.isNaN(new Date(s.observedAtInput).getTime()))
+    )
+      throw new Error(
+        "Enter a valid observation date and time. Your working edits are still here."
+      );
+    await pauseRecovery(s);
     await bakeEdits(s);
+    await flushRecovery(s, true);
     if (session !== s) throw new Error("The editor was closed before saving.");
     const latest = store().getDraft(s.working.id);
     if (!latest || draftContent(latest) !== draftContent(s.baseline))
       throw new Error("This draft changed elsewhere. Cancel and reopen it before saving.");
     const latestPhotos = new Map((latest.photos || []).map((photo) => [photo.id, photo]));
+    const asCopy = s.recovery?.asCopy;
     const next = {
       ...latest,
       ...s.working,
@@ -624,11 +823,40 @@
           ? { ...prior, ...photo, backup: prior.backup, contentSha256: prior.contentSha256 }
           : photo;
       }),
-      editorSavedAt: new Date().toISOString()
+      editorSavedAt: new Date().toISOString(),
+      ...(s.recovery ? { _editorRecoveryApplied: s.recovery.writer } : {}),
+      ...(asCopy
+        ? {
+            id: `draft_obs_recovered_${window.crypto.randomUUID()}`,
+            _storageRevision: 0,
+            handoff: { status: "not_sent", inatObservationId: null },
+            serverMirror: null,
+            status: "draft",
+            recoveredFromDraftId: latest.id
+          }
+        : {})
     };
     const saved = await store().upsertDraft(next);
+    try {
+      await clearRecovery(s);
+    } catch {
+      /* The saved draft marker prevents replay if cleanup failed. */
+    }
     s.working = clone(saved);
     s.baseline = clone(saved);
+    if (s.recovery) {
+      Object.assign(s.recovery, {
+        writer: window.crypto.randomUUID(),
+        version: null,
+        original: null,
+        baseHash: await recovery().hash(draftContent(saved)),
+        asCopy: false,
+        paused: false,
+        fingerprint: null,
+        message: "Draft saved. Further edits recover on this device.",
+        error: false
+      });
+    }
     window.initGridWildMobilePanels?.();
   }
 
@@ -645,6 +873,7 @@
       notify(error.message || "Could not save the draft.");
       return false;
     } finally {
+      if (s.recovery) s.recovery.paused = false;
       if (session === s) setBusy(s, false);
     }
   }
@@ -743,6 +972,7 @@
         error.message || "Could not submit the observation. Your saved draft is ready to retry."
       );
     } finally {
+      if (s.recovery) s.recovery.paused = false;
       if (session === s) setBusy(s, false);
     }
   }
@@ -753,6 +983,20 @@
       notify("Account changed. Reopen the observation to continue editing.");
     }
   });
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) flushRecovery();
+  });
+  window.addEventListener("storage", (event) => {
+    if (
+      session?.recovery &&
+      (event.key === null || ["gwAccount", "gwPlayerId"].includes(event.key)) &&
+      session.recovery.owner !== window.GridWildDraftStorage?.owner?.()
+    ) {
+      close(session);
+      notify("Account changed in another tab. Recovery stays with the original account.");
+    }
+  });
+  window.addEventListener("pagehide", () => flushRecovery());
   window.GridWildObservationEditor = {
     open,
     openActiveDraft: () => {
@@ -762,6 +1006,7 @@
     save,
     requestCancel,
     addFiles,
+    flushRecovery: () => flushRecovery(),
     notify
   };
 })();

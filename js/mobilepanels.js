@@ -676,6 +676,7 @@ window.__gwUser = window.__gwUser || {
           const primary = d.photos.find((p) => p.id === d.primaryPhotoId) || d.photos[0];
           const backup = window.GridWildDraftBackup?.status?.(d);
           const upload = window.GridWildObservationOutbox?.status(d.id);
+          const recovery = window.GridWildEditorRecovery?.has(d.id);
 
           return `
           <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;">
@@ -705,7 +706,8 @@ window.__gwUser = window.__gwUser || {
             <span style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0;font-size:11px;">
               ${backup ? `<span class="gw-muted" style="flex:1 1 96px;min-width:0;overflow-wrap:anywhere;">${escapeHtmlLocal(backup.label)}</span>` : ""}
               ${backup?.conflict ? `<button class="gw-mini-btn" type="button" data-draft-keep-both="${escapeHtmlLocal(d.id)}" ${upload?.pending ? "disabled" : ""}>Keep both versions</button>` : ""}
-              <button class="gw-mini-btn" type="button" data-draft-edit="${escapeHtmlLocal(d.id)}" ${upload?.pending ? "disabled" : ""}>Edit</button>
+              ${recovery ? '<span class="gw-muted" style="flex:1 1 120px;">Unsaved editor work on this device</span>' : ""}
+              <button class="gw-mini-btn" type="button" data-draft-edit="${escapeHtmlLocal(d.id)}" ${upload?.pending ? "disabled" : ""}>${recovery ? "Recover edits" : "Edit"}</button>
               <button class="gw-mini-btn" type="button" data-draft-delete="${escapeHtmlLocal(d.id)}" aria-label="Delete draft observation" ${inatBatchRunning || upload?.pending || window.GridWildDraftObservations?.isUploading?.(d.id) ? "disabled" : ""}>Delete</button>
             </span>
             ${
@@ -830,6 +832,7 @@ window.__gwUser = window.__gwUser || {
       renderDraftObservationsList();
     });
     window.addEventListener("gwDraftBackupChanged", renderDraftObservationsList);
+    window.addEventListener("gwEditorRecoveryChanged", renderDraftObservationsList);
     window.addEventListener("gwObservationOutboxChanged", renderDraftObservationsList);
     window.addEventListener("gwINatAuthChanged", () => {
       bindINatOAuthButton();
