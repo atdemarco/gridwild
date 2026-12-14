@@ -3,6 +3,23 @@
 This is the dependency-light path for getting roads, parks, labels, water, and
 other OSM-derived context onto GridWild's own Cloudflare R2/CDN origin.
 
+Production switched to nationwide USA coverage on December 9, 2026, using
+`gridwild_osm_protomaps_usa_v001_20261208`: 275 regional archives totaling
+27.1 GB, built from Protomaps v4.15.2 with native detail through zoom 15.
+The prior nine-region DC/Virginia build remains available for rollback. This
+release changed the R2 manifest pointer without deploying the Netlify app.
+
+The live pointer is <https://assets.gridwild.com/osm/protomaps/shards/current.json>.
+Its `manifest.url` identifies the canonical immutable release manifest. For this
+release that is `manifest-cdn1.json`: one staged Gulf Coast URL had a broken
+cached EOF response even though its private R2 bytes were intact. A fresh asset
+URL restored correct range responses without changing the map data. The revised
+release passed 825 public byte-range comparisons and 55 deployed-app checks
+before promotion. The original unrevised staged manifest was never made live.
+The default live URL then passed the same 55 mobile/offline checks without a
+candidate-manifest override. Deployment receipts and both browser reports are
+retained under `.netlify/usa-deployment/`.
+
 Use a Protomaps basemap PMTiles archive as the source, extract a broad
 Mid-Atlantic cutout, then upload the resulting PMTiles archive with the
 `pmtiles` CLI. This avoids hotlinking OpenStreetMap-operated raster tile
@@ -179,8 +196,11 @@ asset host:
 
 ```powershell
 $env:npm_config_cache="$PWD\.npm-cache"
-npm.cmd run build:osm-basemap-shards -- --source "$src" --only georgetown_dc --skip-extract --upload --publish-current
+npm.cmd run build:osm-basemap-shards -- --source "$src" --only georgetown_dc --skip-extract --upload
 ```
+
+The starter upload writes a versioned preview manifest. Build and verify the full
+shard set before using `--upload --publish-current` without `--only` to release it.
 
 The script uploads PMTiles objects as `application/vnd.pmtiles` and JSON manifests
 as `application/json`, with immutable cache headers for build-versioned files.
@@ -229,6 +249,137 @@ HTTP/1.1 206 Partial Content
 Content-Length: 16384
 Content-Range: bytes 0-16383/<total bytes>
 ```
+
+## Nationwide USA Build
+
+The nationwide build uses `config/osm-basemap-usa.json` and the checked-in
+Geofabrik USA extraction boundary, retrieved on December 8, 2026 from
+<https://download.geofabrik.de/north-america/us.geojson>. This covers the 50
+states and DC, including Alaska, Hawaii, and the Aleutians on both sides of the
+date line. Territories are outside this build. The boundary includes offshore
+and border context; this is not a precise political-border mask.
+
+The pinned source is the December 8, 2026 Protomaps v4.15.2 build. A PMTiles CLI
+1.30.3 dry run estimated about 17 GB for the country archive through zoom 15.
+Upstream daily builds expire: if the source URL is no longer available, choose
+an available v4 build at <https://maps.protomaps.com/builds>, update both source
+fields and the build ID, and rerun the estimate before downloading.
+
+Preparation does not upload files or change the live map. Generated files belong
+outside Git: use an external drive or `assets/osm_basemap/`, which is ignored.
+Allow roughly 40–50 GB for the country source, extracted release files, and free
+space. The source stage refuses to start with less than 30 GB available; shard
+extraction also keeps a 2 GiB reserve. An interrupted source extraction restarts
+that file; completed and verified source/shard files can be reused.
+
+```powershell
+$env:PMTILES_BIN = "C:\Users\<you>\bin\pmtiles\pmtiles.exe"
+$mapBuildDir = "E:\gridwild\usa-20261208" # Replace with a drive/directory with space.
+
+# Reads indexes only; saves the measured country estimate.
+npm.cmd run prepare:us-basemap -- --stage estimate --out-dir "$mapBuildDir"
+
+# Downloads just the USA, then verifies before accepting the complete source.
+npm.cmd run prepare:us-basemap -- --stage source --out-dir "$mapBuildDir"
+
+# Uses the local USA index to split dense regions into smaller files.
+npm.cmd run prepare:us-basemap -- --stage plan --out-dir "$mapBuildDir"
+
+# Extracts and verifies the proposed release; no upload.
+npm.cmd run build:osm-basemap-shards -- --config "$mapBuildDir\shards.config.json" --out-dir "$mapBuildDir\release" --resume --verify
+```
+
+The planner makes a country overview through zoom 8 and detailed regional files
+for zooms 0–15. Each regional file keeps its lower-zoom context so the existing
+single-source offline map package can still zoom out after an offline restart.
+The planner checks the highest zoom actually present in each region, skips
+regions containing only overview context, and records lower native limits when
+appropriate. This prevents clipped boundary context from being mislabeled as
+zoom 15 and failing PMTiles verification.
+It pads region boundaries, targets 180 MB using a conservative
+estimate margin, and the builder rejects actual files above 250 MB. Detailed
+files retain native zoom-15 data; GridWild can display them at higher zooms.
+The actual storage total, including duplicated overlap, must be checked in the
+completed release manifest before uploading. The earlier 25% cost allowance was
+a planning assumption, not a measured bound on this layout.
+
+Releases with more than 32 configured shards store identical PMTiles metadata
+once at `pmtiles.metadata`, keeping each archive's header beside its shard entry.
+This avoids sending the same layer schema hundreds of times to mobile clients.
+Archives with differing metadata retain their individual metadata instead.
+
+Planning estimates are cached so an interrupted planning run can continue.
+`--resume` reuses completed regional outputs whose source, geometry, zoom range,
+and recorded size match, and `--verify` checks their PMTiles indexes again.
+New output is first written to `.partial`; failed or oversized files are not
+accepted as finished archives. Uploads begin only after all selected files pass
+their checks. `--only` cannot be combined with `--publish-current`, preventing a
+test subset from replacing national coverage.
+
+Before release, inspect the manifest's total and maximum byte sizes, check
+rendering in DC/Maryland, NYC, a rural area, Alaska, Hawaii, and at shard seams at
+both overview and close zooms, and test the field minimap and offline downloads.
+Then upload to the new build prefix, verify every public URL returns HTTP 206
+for byte ranges with suitable CORS/cache headers, and preview using
+`?gwBasemapManifest=.../<build_id>/manifest.json`. Changing `current.json` is the
+final release step. Keep the previous manifest and its files for rollback.
+
+Run the local build checks with `npm.cmd run test:basemap-build`.
+
+### R2 publication and rollback
+
+Use the existing R2 object credentials (`R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY`, and `CLOUDFLARE_ACCOUNT_ID` or an R2 endpoint). The
+publisher streams files through the existing S3 SDK, with three uploads in
+parallel, checksum validation, and reuse of already matching immutable objects.
+It never uploads the 17 GB country source. Public manifests omit local paths.
+
+```powershell
+npm.cmd run publish:us-basemap -- --stage prepare
+npm.cmd run publish:us-basemap -- --stage upload --pilot
+npm.cmd run publish:us-basemap -- --stage upload
+npm.cmd run publish:us-basemap -- --stage verify
+npm.cmd run test:basemap-build:browser -- --manifest assets/osm_basemap/usa-20261208/release/public-manifest.json --remote
+npm.cmd run publish:us-basemap -- --stage promote
+npm.cmd run test:basemap-build:browser -- --manifest assets/osm_basemap/usa-20261208/release/public-manifest.json --remote --live
+```
+
+The prepare step saves the original pointer and ETag locally. Upload also saves
+an immutable rollback copy in R2. Verification compares header, middle, and tail
+byte ranges from every public archive with local bytes, requiring HTTP 206,
+production-origin CORS, and suitable cache headers. The remote browser check uses
+the deployed app and real CDN, while fulfilling account/observation API calls
+with isolated test fixtures. It covers regional boundaries and a cold offline
+restart as well as the sampled cities and rural locations.
+
+Promotion requires matching successful CDN and browser reports and uses a
+conditional write against the original pointer's ETag. It stops if another
+release changed that pointer. Existing archive files stay available for rollback.
+This updates the CDN data without deploying the Netlify application.
+
+```powershell
+# Restore the captured pointer if the promoted release has a problem.
+npm.cmd run publish:us-basemap -- --stage rollback
+```
+
+Deployment reports and rollback files are in `.netlify/usa-deployment/`, and CDN
+browser results are in `.netlify/usa-map-browser-cdn/`. Preserve the pre-promotion
+report before running the post-promotion check. Use fresh deployment state for a
+future release so its rollback baseline is captured from that release's live
+pointer. Test publication guards with `npm.cmd run test:basemap-publish`.
+
+After extraction, run the real mobile-rendering checks against the local release:
+
+```powershell
+npm.cmd run test:basemap-build:browser -- --manifest "$mapBuildDir\release\manifest.json"
+```
+
+This launches disposable headless Chrome, fulfills map range requests from the
+local archives, and blocks production data APIs. It checks urban, rural, Alaska,
+Hawaii, and Aleutian locations at overview and close zooms. Screenshots and the
+request/byte report are saved under `.netlify/usa-map-browser/`. Featureless
+natural terrain can legitimately render with one background color at close zoom;
+the test still requires loaded, painted tiles and the detailed archive.
 
 ## Runtime Wiring
 

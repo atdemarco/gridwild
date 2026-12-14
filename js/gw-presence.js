@@ -54,7 +54,9 @@
   }
 
   function shouldPublish() {
-    return !authBlocked && isOnlineGameplayReady() && isSignedIn() && publishVisibility === "visible";
+    return (
+      !authBlocked && isOnlineGameplayReady() && isSignedIn() && publishVisibility === "visible"
+    );
   }
 
   function isPublishingVisible() {

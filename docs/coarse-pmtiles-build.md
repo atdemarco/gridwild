@@ -56,7 +56,7 @@ npm.cmd run publish:grid-assets -- --asset-dir "$assetDir" --promote-only
     coarsePMTiles: s.coarsePMTiles?.lastRender,
     oldJsonCoarse: s.coarse?.lastRender
   };
-})()
+})();
 ```
 
 Expected:

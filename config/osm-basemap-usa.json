@@ -1,0 +1,33 @@
+{
+  "schema_version": "gridwild.osm-basemap-usa-build.v1",
+  "build_id": "gridwild_osm_protomaps_usa_v001_20261208",
+  "region": {
+    "id": "usa",
+    "label": "United States: 50 states and DC",
+    "description": "Nationwide zoom-15 basemap, including Alaska, Hawaii, and the Aleutian Islands. Territories are outside this build."
+  },
+  "source_url": "https://build.protomaps.com/20261208.pmtiles",
+  "source_version": "4.15.2",
+  "region_file": "config/usa-geofabrik.geojson",
+  "region_source_url": "https://download.geofabrik.de/north-america/us.geojson",
+  "region_retrieved_at": "2026-12-08",
+  "bucket": "gridwild-assets",
+  "public_base": "https://assets.gridwild.com",
+  "maxzoom": 15,
+  "overview_maxzoom": 8,
+  "detail_minzoom": 0,
+  "target_bytes": 180000000,
+  "max_bytes": 250000000,
+  "estimate_safety_factor": 1.1,
+  "overlap_fraction": 0.1,
+  "minimum_overlap_degrees": 0.05,
+  "source_required_free_bytes": 30000000000,
+  "reserve_bytes": 2147483648,
+  "download_threads": 4,
+  "overfetch": 0.05,
+  "publish_current": false,
+  "roots": [
+    { "id": "us", "bbox": [-180, 15.9, -66.8, 73] },
+    { "id": "aleutians_east", "bbox": [170.8, 49.9, 180, 56.5] }
+  ]
+}

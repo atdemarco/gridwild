@@ -1,0 +1,202 @@
+{
+  "schema_version": "gridwild.coarse-transport-pilot-result.v1",
+  "completed_at": "2026-12-13T13:48:47.752Z",
+  "passed": true,
+  "live_changed": false,
+  "uploads": 0,
+  "threads": 4,
+  "zoom_by_bin": {
+    "4": 15,
+    "8": 14,
+    "16": 13,
+    "32": 12,
+    "64": 11,
+    "128": 10
+  },
+  "scope": "Two retained dense neighborhood pilot shards, not complete national regions. Same properties and polygon input; fixed transport zoom per grid scale.",
+  "browser_validation": "pending",
+  "results": [
+    {
+      "id": "dc",
+      "source_sha256": "537bdd3fbbcde0fcc46e3c4a64161fb8f3c4bf42b3b675c44183b2b0bde4f71a",
+      "source_features": 26477,
+      "observations_by_bin": {
+        "4": 124851,
+        "8": 124851,
+        "16": 124851,
+        "32": 124851,
+        "64": 124851,
+        "128": 124851
+      },
+      "baseline": {
+        "bytes": 40042981,
+        "seconds": 11.729
+      },
+      "optimized": {
+        "bytes": 5329873,
+        "seconds": 2.991
+      },
+      "archive_reduction": 0.8668961983624546,
+      "compile_speedup": 3.9214309595453023,
+      "checks": [
+        {
+          "bin_size": 4,
+          "transport_zoom": 15,
+          "cells": 15203,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 5205181,
+          "optimized_read_bytes": 2459447,
+          "reduction": 0.5275001964388942,
+          "tiles": 36
+        },
+        {
+          "bin_size": 8,
+          "transport_zoom": 14,
+          "cells": 7094,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4908981,
+          "optimized_read_bytes": 1530107,
+          "reduction": 0.6883045585224306,
+          "tiles": 12
+        },
+        {
+          "bin_size": 16,
+          "transport_zoom": 13,
+          "cells": 2904,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4532383,
+          "optimized_read_bytes": 820146,
+          "reduction": 0.8190475076797349,
+          "tiles": 4
+        },
+        {
+          "bin_size": 32,
+          "transport_zoom": 12,
+          "cells": 957,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4475919,
+          "optimized_read_bytes": 400422,
+          "reduction": 0.9105385955375868,
+          "tiles": 2
+        },
+        {
+          "bin_size": 64,
+          "transport_zoom": 11,
+          "cells": 255,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4107166,
+          "optimized_read_bytes": 145417,
+          "reduction": 0.9645943212424334,
+          "tiles": 1
+        },
+        {
+          "bin_size": 128,
+          "transport_zoom": 10,
+          "cells": 64,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4107757,
+          "optimized_read_bytes": 60580,
+          "reduction": 0.985252292187683,
+          "tiles": 1
+        }
+      ]
+    },
+    {
+      "id": "san-francisco",
+      "source_sha256": "6bd87ec4465483cc5b02d1612ad97d2e367cd333bf992619de48453073ebf787",
+      "source_features": 23885,
+      "observations_by_bin": {
+        "4": 71870,
+        "8": 71870,
+        "16": 71870,
+        "32": 71870,
+        "64": 71870,
+        "128": 71870
+      },
+      "baseline": {
+        "bytes": 39288010,
+        "seconds": 10.952
+      },
+      "optimized": {
+        "bytes": 5257802,
+        "seconds": 2.616
+      },
+      "archive_reduction": 0.8661728603713957,
+      "compile_speedup": 4.186544342507645,
+      "checks": [
+        {
+          "bin_size": 4,
+          "transport_zoom": 15,
+          "cells": 14160,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 5015553,
+          "optimized_read_bytes": 2411628,
+          "reduction": 0.5191700695815595,
+          "tiles": 31
+        },
+        {
+          "bin_size": 8,
+          "transport_zoom": 14,
+          "cells": 6302,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4974818,
+          "optimized_read_bytes": 1572962,
+          "reduction": 0.6838151667055961,
+          "tiles": 13
+        },
+        {
+          "bin_size": 16,
+          "transport_zoom": 13,
+          "cells": 2432,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4870360,
+          "optimized_read_bytes": 822586,
+          "reduction": 0.8311036555819282,
+          "tiles": 7
+        },
+        {
+          "bin_size": 32,
+          "transport_zoom": 12,
+          "cells": 737,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 4531747,
+          "optimized_read_bytes": 351447,
+          "reduction": 0.9224477888990714,
+          "tiles": 3
+        },
+        {
+          "bin_size": 64,
+          "transport_zoom": 11,
+          "cells": 197,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 3967390,
+          "optimized_read_bytes": 129104,
+          "reduction": 0.9674587071097119,
+          "tiles": 2
+        },
+        {
+          "bin_size": 128,
+          "transport_zoom": 10,
+          "cells": 57,
+          "properties_match_source": true,
+          "unrelated_scales": 0,
+          "baseline_read_bytes": 3955271,
+          "optimized_read_bytes": 55475,
+          "reduction": 0.9859744123727553,
+          "tiles": 1
+        }
+      ]
+    }
+  ]
+}

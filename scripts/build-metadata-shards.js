@@ -323,7 +323,8 @@ function compactTaxonRow(row, dictionaries, dates) {
     int(row.raw_taxa_count, 1),
     dates.id(row.last_observed),
     dates.id(row.median_last10_observed),
-    monthCounts(row)
+    monthCounts(row),
+    int(row.m00)
   ];
 }
 
@@ -599,7 +600,8 @@ async function main() {
       "raw_taxa_count",
       "last_observed_date_id",
       "median_last10_observed_date_id",
-      "month_counts"
+      "month_counts",
+      "unknown_date_count"
     ],
     observer_schema: ["observer_id", "count", "served_taxa"],
     stats: {

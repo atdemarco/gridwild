@@ -259,8 +259,11 @@ function normalizeShard(shard, index, plan) {
   if (!id) throw new Error(`Shard ${index + 1} is missing an id.`);
 
   const bbox = parseBbox(shard.bbox);
-  const maxzoom = int(shard.maxzoom || plan.maxzoom, plan.maxzoom);
-  const minzoom = int(shard.minzoom || 0, 0);
+  const maxzoom = int(shard.maxzoom ?? plan.maxzoom, plan.maxzoom);
+  const minzoom = int(shard.minzoom ?? 0, 0);
+  if (minzoom < 0 || minzoom > maxzoom) throw new Error(`Invalid zoom range for ${id}.`);
+  const maxBytes = numberValue(shard.max_bytes ?? plan.maxBytes, 0);
+  if (maxBytes < 0) throw new Error(`Invalid maximum byte size for ${id}.`);
   const overfetch = numberValue(shard.overfetch || plan.overfetch, plan.overfetch);
   const archiveName = safeFileName(
     shard.archive_name || shard.archiveName || `${plan.buildId}_${id}.pmtiles`
@@ -276,6 +279,7 @@ function normalizeShard(shard, index, plan) {
     bounds: bboxToBounds(bbox),
     minzoom,
     maxzoom,
+    max_bytes: maxBytes,
     overfetch,
     bbox_area: bboxArea(bbox),
     file: relativeFile,
@@ -320,7 +324,7 @@ function buildPlan(args, config) {
     process.env.GRIDWILD_R2_BUCKET ||
     process.env.GRIDWILD_STORAGE_BUCKET ||
     DEFAULT_BUCKET;
-  const maxzoom = int(args.maxzoom || config.maxzoom, DEFAULT_MAXZOOM);
+  const maxzoom = int(args.maxzoom ?? config.maxzoom, DEFAULT_MAXZOOM);
   const downloadThreads = int(
     args["download-threads"] || config.download_threads,
     DEFAULT_DOWNLOAD_THREADS
@@ -346,6 +350,9 @@ function buildPlan(args, config) {
     maxzoom,
     downloadThreads,
     overfetch,
+    maxBytes: numberValue(args["max-bytes"] ?? config.max_bytes, 0),
+    reserveBytes: numberValue(args["reserve-bytes"] ?? config.reserve_bytes, 2 * 1024 ** 3),
+    provenance: config.provenance || null,
     attribution: config.attribution || [
       {
         text: "OpenStreetMap contributors",
@@ -357,6 +364,14 @@ function buildPlan(args, config) {
       }
     ]
   };
+  if (
+    !Number.isFinite(plan.maxBytes) ||
+    plan.maxBytes < 0 ||
+    !Number.isFinite(plan.reserveBytes) ||
+    plan.reserveBytes < 0
+  ) {
+    throw new Error("Byte limits and disk reserve must be finite and nonnegative.");
+  }
 
   const only = String(args.only || "")
     .split(",")
@@ -364,6 +379,10 @@ function buildPlan(args, config) {
     .filter(Boolean);
   const onlySet = new Set(only);
   const configShards = Array.isArray(config.shards) ? config.shards : [];
+  plan.compactMetadata = boolValue(
+    args["compact-metadata"],
+    boolValue(config.compact_metadata, configShards.length > 32)
+  );
   const shards = configShards
     .map((shard, index) => normalizeShard(shard, index, plan))
     .filter((shard) => !onlySet.size || onlySet.has(shard.id));
@@ -460,6 +479,12 @@ async function shardMetadata(pmtilesPath, pmtilesPathBin) {
 }
 
 async function createManifest({ plan, source, pmtilesVersion }) {
+  const commonMetadata = plan.compactMetadata && plan.shards[0]?.pmtiles?.metadata;
+  const sharedMetadata =
+    commonMetadata &&
+    plan.shards.every(
+      (shard) => JSON.stringify(shard.pmtiles?.metadata) === JSON.stringify(commonMetadata)
+    );
   return {
     schema_version: "gridwild.osm-basemap-shards.v1",
     build_id: plan.buildId,
@@ -491,8 +516,10 @@ async function createManifest({ plan, source, pmtilesVersion }) {
     license_notes:
       "Protomaps basemap is an OpenStreetMap-derived Produced Work. Show OpenStreetMap attribution wherever the basemap is visible.",
     pmtiles: {
-      cli_version: pmtilesVersion
+      cli_version: pmtilesVersion,
+      ...(sharedMetadata ? { metadata: commonMetadata } : {})
     },
+    ...(plan.provenance ? { provenance: plan.provenance } : {}),
     shard_count: plan.shards.length,
     shards: plan.shards.map((shard) => ({
       id: shard.id,
@@ -507,7 +534,7 @@ async function createManifest({ plan, source, pmtilesVersion }) {
       url: shard.url,
       bytes: shard.bytes,
       remote_key: shard.remote_key,
-      pmtiles: shard.pmtiles
+      pmtiles: sharedMetadata ? { header: shard.pmtiles.header } : shard.pmtiles
     }))
   };
 }
@@ -525,7 +552,14 @@ async function main() {
     args["publish-current"],
     boolValue(config.publish_current, false)
   );
-  const verify = Boolean(args.verify || boolValue(process.env.GRIDWILD_OSM_BASEMAP_VERIFY, false));
+  if (args.only && publishCurrent) {
+    throw new Error(
+      "Cannot publish current.json with --only: that would replace coverage with a partial manifest."
+    );
+  }
+  const verify = Boolean(
+    args.verify || config.verify || boolValue(process.env.GRIDWILD_OSM_BASEMAP_VERIFY, false)
+  );
   const pmtilesCommand = args["pmtiles-bin"] || process.env.PMTILES_BIN || "pmtiles";
   const pmtilesPath = await resolveExecutable(pmtilesCommand);
   const pmtilesDisplay = pmtilesPath || pmtilesCommand;
@@ -550,6 +584,7 @@ async function main() {
   console.log(`pmtiles binary: ${pmtilesPath || "not found on PATH"}`);
   if (dryRun) console.log("Dry run: no extraction, file writes, or uploads will be performed.");
   if (skipExtract) console.log("Skipping extraction; using existing local shard archives.");
+  const sourceStat = !dryRun && source?.kind === "file" ? await fs.stat(source.value) : null;
 
   for (const shard of plan.shards) {
     const extractArgs = [
@@ -557,6 +592,7 @@ async function main() {
       source?.value || "<SOURCE.pmtiles>",
       shard.local_path,
       `--bbox=${shard.bbox.join(",")}`,
+      `--minzoom=${shard.minzoom}`,
       `--maxzoom=${shard.maxzoom}`,
       `--download-threads=${plan.downloadThreads}`,
       `--overfetch=${shard.overfetch}`
@@ -591,18 +627,59 @@ async function main() {
     }
 
     await fs.mkdir(path.dirname(shard.local_path), { recursive: true });
-    if (!skipExtract) {
-      await runCommand(pmtilesPath, extractArgs);
+    const receiptPath = `${shard.local_path}.build.json`;
+    const identity = JSON.stringify({
+      source,
+      source_stat: sourceStat ? { bytes: sourceStat.size, mtime_ms: sourceStat.mtimeMs } : null,
+      country_identity: plan.provenance?.country_identity || null,
+      bbox: shard.bbox,
+      minzoom: shard.minzoom,
+      maxzoom: shard.maxzoom
+    });
+    const receipt =
+      args.resume && (await fileExists(receiptPath)) ? await readJson(receiptPath) : null;
+    const resume =
+      receipt?.identity === identity &&
+      (await fileExists(shard.local_path)) &&
+      (await fs.stat(shard.local_path)).size === receipt.bytes;
+    if (!skipExtract && !resume) {
+      const space = await fs.statfs(path.dirname(shard.local_path));
+      const required = plan.reserveBytes + (shard.max_bytes || 0);
+      if (space.bavail * space.bsize < required) {
+        throw new Error(
+          `Not enough disk space for ${shard.id}: need ${Math.ceil(required / 1024 ** 3)} GiB including reserve. Choose another --out-dir.`
+        );
+      }
+      const partialPath = `${shard.local_path}.partial`;
+      const partialArgs = [...extractArgs];
+      partialArgs[2] = partialPath;
+      await runCommand(pmtilesPath, partialArgs);
+      const partialSize = (await fs.stat(partialPath)).size;
+      if (shard.max_bytes && partialSize > shard.max_bytes) {
+        throw new Error(
+          `${shard.id} is ${partialSize} bytes, above the ${shard.max_bytes}-byte limit. Split this shard before upload. Incomplete output remains at ${partialPath}.`
+        );
+      }
+      if (verify) await runCommand(pmtilesPath, ["verify", partialPath]);
+      await fs.rename(partialPath, shard.local_path);
+      await writeJson(receiptPath, { identity, bytes: partialSize });
+    } else if (resume) {
+      console.log(`Resuming verified-size output: ${shard.id}`);
     } else if (!(await fileExists(shard.local_path))) {
       throw new Error(`--skip-extract requested but shard archive is missing: ${shard.local_path}`);
     }
 
-    if (verify) {
+    if (verify && (skipExtract || resume)) {
       await runCommand(pmtilesPath, ["verify", shard.local_path]);
     }
 
     const stat = await fs.stat(shard.local_path);
     shard.bytes = stat.size;
+    if (shard.max_bytes && shard.bytes > shard.max_bytes) {
+      throw new Error(
+        `${shard.id} exceeds its ${shard.max_bytes}-byte limit. Split it before upload.`
+      );
+    }
     shard.pmtiles = await shardMetadata(shard.local_path, pmtilesPath);
   }
 
@@ -659,8 +736,11 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error("OSM basemap sharding failed.");
-  console.error(error?.stack || error?.message || String(error));
-  process.exitCode = 1;
-});
+module.exports = { buildPlan, createManifest, parseArgs, runCommand, resolveExecutable, main };
+if (require.main === module) {
+  main().catch((error) => {
+    console.error("OSM basemap sharding failed.");
+    console.error(error?.stack || error?.message || String(error));
+    process.exitCode = 1;
+  });
+}

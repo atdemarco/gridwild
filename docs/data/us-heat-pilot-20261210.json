@@ -1,0 +1,187 @@
+{
+  "date": "2026-12-10",
+  "build_id": "gridwild_us_inat_pilot_20261210_v001",
+  "observations": 209467,
+  "cells": 100470,
+  "fine_archives": 4,
+  "coarse_archives": 5,
+  "tile_bytes": 106777536,
+  "metadata_gzip_bytes": 2248559,
+  "largest_metadata_gzip_bytes": 270265,
+  "source_sha256": "836280cd6a58d274e12e4dec2215a6d935d95281718a71a61f0af040c2718209",
+  "manifest_url": "https://assets.gridwild.com/previews/gridwild_us_inat_pilot_20261210_v001/manifest.json",
+  "manifest_sha256": "245dbd6636d14b3ea2739348765431e0ff488150116ae57a00ff59490c8ec76a",
+  "staged_files": 184,
+  "staged_bytes": 369607771,
+  "public_range_checks": 9,
+  "live_pointers_unchanged": true,
+  "live_pointers": {
+    "builds/current.json": {
+      "etag": "\"5596e91184ffadf2dd3e91abe48128b7\"",
+      "sha256": "794ca5d9738b7e39a091a1cde44acb649d389198b44a2450dbda711cc7d14548"
+    },
+    "osm/protomaps/shards/current.json": {
+      "etag": "\"6bd0716aaed2ac2d644c8f155e1ee6e0\"",
+      "sha256": "32a5a2e23603f9a547bbb7f853bf9bafd12516c8375dea1e37b84368210e8d5b"
+    }
+  },
+  "mobile": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "checks": [
+      {
+        "area": "georgetown",
+        "zoom": 14,
+        "painted": 2924,
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "zoom": 19,
+        "painted": 1390,
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "details_count": 13,
+        "taxa": [
+          "Angiospermae",
+          "Aphididae",
+          "Arthropoda",
+          "Clastoptera",
+          "Diptera",
+          "Diptera",
+          "Diptera",
+          "Geraniaceae",
+          "Helotiales",
+          "Insecta",
+          "Lamiaceae",
+          "Onagraceae"
+        ],
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "zoom": 14,
+        "painted": 327,
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "zoom": 19,
+        "painted": 26,
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "iconic_filter": "Aves",
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "details_count": 1,
+        "taxa": ["American Robin"],
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "zoom": 14,
+        "painted": 6301,
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "zoom": 19,
+        "painted": 137,
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "details_count": 1,
+        "taxa": ["Apiaceae"],
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "zoom": 14,
+        "painted": 1373,
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "zoom": 19,
+        "painted": 11,
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "details_count": 1,
+        "taxa": ["Rosaceae"],
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "zoom": 14,
+        "painted": 930,
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "zoom": 19,
+        "painted": 35,
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "details_count": 1,
+        "taxa": ["Moraceae"],
+        "passed": true
+      }
+    ],
+    "errors": [],
+    "warnings": [
+      "Failed to load iNat ME panel profile: TypeError: Failed to fetch\n    at fetchINatUserProfile (https://www.gridwild.com/js/mobilepanels.js:1828:24)\n    at loadINatUserProfileIntoPanel (https://www.gridwild.com/js/mobilepanels.js:2032:9)\n    at https://www.gridwild.com/js/mobilepanels.js:2706:7"
+    ],
+    "heat_requests": 153,
+    "content_length_bytes": 11556334,
+    "transfer_bytes_including_headers": 12008868,
+    "largest_heat_range_bytes": 1212019
+  },
+  "cost": {
+    "currency": "USD",
+    "storage_gb": 0.369607771,
+    "current_rate_per_gb_month": 0.015,
+    "prorated_storage_monthly_before_free_allowances_and_rounding": 0.005544116564999999,
+    "rate_source": "https://developers.cloudflare.com/r2/pricing/",
+    "account_billing_not_inspected": true
+  },
+  "screenshots": [
+    "browser/georgetown.png",
+    "browser/severna.png",
+    "browser/san-francisco.png",
+    "browser/anchorage.png",
+    "browser/honolulu.png"
+  ]
+}

@@ -1,0 +1,425 @@
+{
+  "date": "2026-12-10",
+  "status": "projection_not_full_built_package",
+  "build_id": "gridwild_us_inat_hybrid_20261209_v001",
+  "source_sha256": "836280cd6a58d274e12e4dec2215a6d935d95281718a71a61f0af040c2718209",
+  "source": {
+    "observations": 56317789,
+    "fine_cells": 37331006,
+    "fine_taxon_rows": 51721609,
+    "coarse_features": 58130719,
+    "metadata_leaves_256": 1139479,
+    "regions": 2103,
+    "coarse_archives": 7011,
+    "fine_occupied_tile_centres_across_six_zooms": 27919250,
+    "regional_taxon_dictionary_entries": 1665497
+  },
+  "samples": [
+    {
+      "key": "-86_47",
+      "cells": 51261,
+      "taxa_rows": 106093,
+      "leaves": 32,
+      "fine_tiles": 7486,
+      "fine_bytes": 6553501,
+      "coarse_cells": 29668,
+      "coarse_bytes": 43908203,
+      "metadata_bytes": 1189761,
+      "legacy_bytes": 126116450,
+      "metadata_dictionary_taxa": 1805,
+      "metadata_taxon_dictionary_bytes": 1047084,
+      "metadata_catalog_bytes": 13172,
+      "root_legacy_index_bytes": 12764,
+      "csv_bytes": 2360800,
+      "fragmentation": 0.578763582450596
+    },
+    {
+      "key": "-137_45",
+      "cells": 42141,
+      "taxa_rows": 66497,
+      "leaves": 16,
+      "fine_tiles": 5160,
+      "fine_bytes": 5526288,
+      "coarse_cells": 23885,
+      "coarse_bytes": 39288102,
+      "metadata_bytes": 933403,
+      "legacy_bytes": 82666021,
+      "metadata_dictionary_taxa": 1739,
+      "metadata_taxon_dictionary_bytes": 1006036,
+      "metadata_catalog_bytes": 7917,
+      "root_legacy_index_bytes": 6435,
+      "csv_bytes": 1938755,
+      "fragmentation": 0.5667876889490046
+    },
+    {
+      "key": "-168_86",
+      "cells": 4336,
+      "taxa_rows": 5585,
+      "leaves": 14,
+      "fine_tiles": 1906,
+      "fine_bytes": 891059,
+      "coarse_cells": 5163,
+      "coarse_bytes": 5587297,
+      "metadata_bytes": 76396,
+      "legacy_bytes": 6912959,
+      "metadata_dictionary_taxa": 448,
+      "metadata_taxon_dictionary_bytes": 258858,
+      "metadata_catalog_bytes": 7268,
+      "root_legacy_index_bytes": 5630,
+      "csv_bytes": 203880,
+      "fragmentation": 1.190728782287823
+    },
+    {
+      "key": "-176_24",
+      "cells": 2732,
+      "taxa_rows": 3699,
+      "leaves": 16,
+      "fine_tiles": 1722,
+      "fine_bytes": 651107,
+      "coarse_cells": 3978,
+      "coarse_bytes": 4371979,
+      "metadata_bytes": 48999,
+      "legacy_bytes": 4698862,
+      "metadata_dictionary_taxa": 467,
+      "metadata_taxon_dictionary_bytes": 277247,
+      "metadata_catalog_bytes": 7893,
+      "root_legacy_index_bytes": 6382,
+      "csv_bytes": 125759,
+      "fragmentation": 1.4560761346998536
+    },
+    {
+      "key": "-167_83",
+      "cells": 848,
+      "taxa_rows": 883,
+      "leaves": 263,
+      "fine_tiles": 2612,
+      "fine_bytes": 582426,
+      "coarse_cells": 3577,
+      "coarse_bytes": 4149143,
+      "metadata_bytes": 58175,
+      "legacy_bytes": 1225487,
+      "metadata_dictionary_taxa": 181,
+      "metadata_taxon_dictionary_bytes": 106033,
+      "metadata_catalog_bytes": 89085,
+      "root_legacy_index_bytes": 103230,
+      "csv_bytes": 39936,
+      "fragmentation": 4.21816037735849
+    },
+    {
+      "key": "-90_40",
+      "cells": 10332,
+      "taxa_rows": 12869,
+      "leaves": 779,
+      "fine_tiles": 11689,
+      "fine_bytes": 3400112,
+      "coarse_cells": 20641,
+      "coarse_bytes": 24743139,
+      "metadata_bytes": 298492,
+      "legacy_bytes": 16816332,
+      "metadata_dictionary_taxa": 1037,
+      "metadata_taxon_dictionary_bytes": 606374,
+      "metadata_catalog_bytes": 255387,
+      "root_legacy_index_bytes": 302600,
+      "csv_bytes": 475254,
+      "fragmentation": 1.9977739063104918
+    }
+  ],
+  "models": {
+    "fine": {
+      "inputs": ["cells", "fine_tiles"],
+      "coefficients": [106.26392130423959, 196.74673096188113],
+      "relative_rmse": 0.03985605085022313
+    },
+    "metadata": {
+      "inputs": ["taxa_rows", "leaves"],
+      "coefficients": [12.518669188414728, 178.7229862710097],
+      "relative_rmse": 0.06889205021294514
+    },
+    "legacy": {
+      "inputs": ["cells", "taxa_rows"],
+      "coefficients": [376.45013181914834, 995.6488069933793],
+      "relative_rmse": 0.019677326293991163
+    },
+    "coarse_bands": [
+      {
+        "id": "compact",
+        "lo": 0,
+        "hi": 1,
+        "regions": 4,
+        "cells": 1278599,
+        "coarse_cells": 1189733,
+        "samples": ["-86_47", "-137_45"],
+        "central_bytes": 1858881232.7891457,
+        "low_bytes": 1320590486.7146168,
+        "high_bytes": 2446218937.4485035
+      },
+      {
+        "id": "mixed",
+        "lo": 1,
+        "hi": 2,
+        "regions": 614,
+        "cells": 31368007,
+        "coarse_cells": 45843000,
+        "samples": ["-168_86", "-176_24", "-90_40"],
+        "central_bytes": 51649126040.59307,
+        "low_bytes": 37207794359.52934,
+        "high_bytes": 68692149191.960175
+      },
+      {
+        "id": "dispersed",
+        "lo": 2,
+        "hi": 6.001,
+        "regions": 1485,
+        "cells": 4684400,
+        "coarse_cells": 11097986,
+        "samples": ["-167_83"],
+        "central_bytes": 12873114600.502657,
+        "low_bytes": 9654835950.376993,
+        "high_bytes": 16091393250.62832
+      }
+    ]
+  },
+  "parts": {
+    "fine_pmtiles": {
+      "central_bytes": 9459960252,
+      "low_bytes": 7094970189,
+      "high_bytes": 12770946340
+    },
+    "coarse_pmtiles": {
+      "central_bytes": 66381121874,
+      "low_bytes": 48183220797,
+      "high_bytes": 87229761380
+    },
+    "compact_metadata": {
+      "central_bytes": 851136803,
+      "low_bytes": 595795762,
+      "high_bytes": 1191591524
+    },
+    "dictionaries": {
+      "central_bytes": 1311133379,
+      "low_bytes": 917793366,
+      "high_bytes": 1966700069
+    },
+    "catalogs_and_policy": {
+      "central_bytes": 597119234,
+      "low_bytes": 417983464,
+      "high_bytes": 835966928
+    },
+    "duplicate_legacy_superchunks": {
+      "central_bytes": 65549820426,
+      "low_bytes": 45884874298,
+      "high_bytes": 91769748597
+    },
+    "duplicate_heat_csv": {
+      "central_bytes": 1719261016,
+      "low_bytes": 1461371864,
+      "high_bytes": 1977150169
+    },
+    "root_legacy_index": {
+      "central_bytes": 454509686,
+      "low_bytes": 409058718,
+      "high_bytes": 499960655
+    }
+  },
+  "layouts": [
+    {
+      "id": "current_compatibility",
+      "central_bytes": 146324062670,
+      "low_bytes": 104965068458,
+      "high_bytes": 198241825662,
+      "estimated_objects": 2294388,
+      "national_publisher_implemented": false
+    },
+    {
+      "id": "compact_fixed_256",
+      "central_bytes": 78600471542,
+      "low_bytes": 57209763578,
+      "high_bytes": 103994966241,
+      "estimated_objects": 1154909,
+      "implemented": false
+    },
+    {
+      "id": "compact_adaptive_proposal",
+      "central_bytes": 78600471542,
+      "low_bytes": 57209763578,
+      "high_bytes": 103994966241,
+      "estimated_objects": 293355,
+      "implemented": false
+    }
+  ],
+  "existing_r2": {
+    "bytes": 46298335105,
+    "objects": 743978,
+    "inventory_time": "2026-12-10T12:59:44.413Z",
+    "current_storage_estimate_usd": 0.555,
+    "groups": {
+      "builds/current.json/": {
+        "objects": 1,
+        "bytes": 692
+      },
+      "builds/gridwild_build_20260512_122602/": {
+        "objects": 43539,
+        "bytes": 50145289
+      },
+      "builds/gridwild_gold_dc_va_hybrid_served_v002_coarse_v001_20260614/": {
+        "objects": 46659,
+        "bytes": 1623800361
+      },
+      "builds/gridwild_gold_dc_va_hybrid_served_v002_coarse_v002_20260616/": {
+        "objects": 393040,
+        "bytes": 11874656861
+      },
+      "builds/gridwild_gold_dc_va_inat_served_v001_coarse_v001_20260614/": {
+        "objects": 46252,
+        "bytes": 478348108
+      },
+      "builds/gridwild_gold_dc_va_served_v001_beginner_20260611_184516/": {
+        "objects": 4078,
+        "bytes": 59432707
+      },
+      "builds/gridwild_gold_dc_va_served_v001_coarse_v001_20260611_165553/": {
+        "objects": 209932,
+        "bytes": 548384371
+      },
+      "osm/protomaps/": {
+        "objects": 2,
+        "bytes": 3101605310
+      },
+      "osm/protomaps/shards/current.json/": {
+        "objects": 1,
+        "bytes": 399973
+      },
+      "osm/protomaps/shards/gridwild_osm_protomaps_mid_atlantic_shards_v001_20260629/": {
+        "objects": 10,
+        "bytes": 1004859815
+      },
+      "osm/protomaps/shards/gridwild_osm_protomaps_usa_v001_20261208/": {
+        "objects": 278,
+        "bytes": 27186942365
+      },
+      "osm/protomaps/shards/rollbacks/": {
+        "objects": 1,
+        "bytes": 151439
+      },
+      "previews/gridwild_us_inat_pilot_20261210_v001/": {
+        "objects": 184,
+        "bytes": 369607771
+      },
+      "test.json/": {
+        "objects": 1,
+        "bytes": 43
+      }
+    }
+  },
+  "costs": [
+    {
+      "layout": "current_compatibility",
+      "storage_one_copy_now_usd": 2.745,
+      "storage_two_copies_now_usd": 4.935,
+      "storage_one_copy_2027_usd": 3.3855,
+      "storage_two_copies_2027_usd": 6.0865,
+      "initial_upload_request_usd_if_monthly_allowances_available": 9,
+      "initial_upload_request_usd_if_monthly_allowances_exhausted": 15.3,
+      "storage_one_copy_range_now_usd": [2.13, 3.525],
+      "storage_two_copies_range_now_usd": [3.705, 6.495],
+      "daily_full_rebuild_request_usd_at_30_days": 352.44,
+      "monthly_full_rebuild_request_usd": 9
+    },
+    {
+      "layout": "compact_fixed_256",
+      "storage_one_copy_now_usd": 1.725,
+      "storage_two_copies_now_usd": 2.91,
+      "storage_one_copy_2027_usd": 2.1275,
+      "storage_two_copies_2027_usd": 3.589,
+      "initial_upload_request_usd_if_monthly_allowances_available": 4.5,
+      "initial_upload_request_usd_if_monthly_allowances_exhausted": 10.08,
+      "storage_one_copy_range_now_usd": [1.41, 2.115],
+      "storage_two_copies_range_now_usd": [2.265, 3.675],
+      "daily_full_rebuild_request_usd_at_30_days": 174.6,
+      "monthly_full_rebuild_request_usd": 4.5
+    },
+    {
+      "layout": "compact_adaptive_proposal",
+      "storage_one_copy_now_usd": 1.725,
+      "storage_two_copies_now_usd": 2.91,
+      "storage_one_copy_2027_usd": 2.1275,
+      "storage_two_copies_2027_usd": 3.589,
+      "initial_upload_request_usd_if_monthly_allowances_available": 0,
+      "initial_upload_request_usd_if_monthly_allowances_exhausted": 4.86,
+      "storage_one_copy_range_now_usd": [1.41, 2.115],
+      "storage_two_copies_range_now_usd": [2.265, 3.675],
+      "daily_full_rebuild_request_usd_at_30_days": 39.24,
+      "monthly_full_rebuild_request_usd": 0
+    }
+  ],
+  "traffic": [
+    {
+      "sessions": 1000,
+      "requests_per_session": 100,
+      "monthly_reads": 100000,
+      "request_charge_with_full_allowance": 0,
+      "request_charge_with_no_allowance": 0.36,
+      "r2_egress_charge_usd": 0
+    },
+    {
+      "sessions": 1000,
+      "requests_per_session": 500,
+      "monthly_reads": 500000,
+      "request_charge_with_full_allowance": 0,
+      "request_charge_with_no_allowance": 0.36,
+      "r2_egress_charge_usd": 0
+    },
+    {
+      "sessions": 1000,
+      "requests_per_session": 2000,
+      "monthly_reads": 2000000,
+      "request_charge_with_full_allowance": 0,
+      "request_charge_with_no_allowance": 0.72,
+      "r2_egress_charge_usd": 0
+    }
+  ],
+  "incremental_updates": [
+    {
+      "changed_objects_per_day": 5000,
+      "monthly_puts": 150000,
+      "estimated_verification_reads": 300000,
+      "request_charge_if_monthly_allowances_available": 0
+    },
+    {
+      "changed_objects_per_day": 20000,
+      "monthly_puts": 600000,
+      "estimated_verification_reads": 1200000,
+      "request_charge_if_monthly_allowances_available": 0
+    },
+    {
+      "changed_objects_per_day": 50000,
+      "monthly_puts": 1500000,
+      "estimated_verification_reads": 3000000,
+      "request_charge_if_monthly_allowances_available": 4.5
+    }
+  ],
+  "assumptions": {
+    "standard_r2": true,
+    "rate_now_usd_per_gb_month": 0.015,
+    "announced_2027_rate": 0.0185,
+    "existing_subscription_change_date": "2027-03-15",
+    "storage_free_gb": 10,
+    "class_a_free": 1000000,
+    "class_b_free": 10000000,
+    "invoice_rounding_applied": true,
+    "bucket_only_not_account_bill": true,
+    "source": "https://developers.cloudflare.com/r2/pricing/",
+    "local_compute": true,
+    "netlify_deployment": false,
+    "unmodeled_cloud_services_excluded": true,
+    "range_is_planning_range_not_statistical_confidence": true
+  },
+  "caveats": [
+    "National tile byte sizes are projections from six actual packages; complete national browser artifacts have not been compiled.",
+    "Coarse samples are grouped by coarse-to-fine cell ratio. Within-band variation and regional archive overhead remain uncertain.",
+    "Catalog, dictionary, CSV and compatibility sizes are extrapolated; source cell, tile-centre and leaf counts are exact inventory counts.",
+    "Compact layout requires removing legacy duplicate payloads and the global legacy index. Adaptive packing is a further unimplemented proposal; no byte savings from it are counted.",
+    "Costs include existing gridwild-assets storage, shared monthly free allowances and conservative invoice-unit rounding; other buckets, actual billing usage and tax are unknown.",
+    "A full local build needs more disk or streaming one region at a time; current free space is about 19 GB."
+  ]
+}

@@ -3,7 +3,7 @@
 const fs = require("fs");
 const fsp = require("fs/promises");
 const path = require("path");
-const readline = require("readline");
+const { transportLayout } = require("./coarse-transport-layout");
 
 const DEFAULT_WORLD_DIR = "C:\\Users\\ad1470\\Desktop\\gridwild\\world";
 const DEFAULT_PRODUCT = "dc_va_hybrid_served_v002";
@@ -150,12 +150,29 @@ function compareSuperKeys(a, b) {
   return a.iy - b.iy;
 }
 
+// Readable's async iterator retains buffered bytes after EOF while other CSV
+// cursors are being processed. readline's iterator can close before its final
+// buffered line is consumed when the streams progress at different speeds.
+async function* csvLines(stream) {
+  let buffer = "";
+  for await (const chunk of stream) {
+    buffer += chunk;
+    let start = 0,
+      end;
+    while ((end = buffer.indexOf("\n", start)) !== -1) {
+      yield buffer.slice(start, end);
+      start = end + 1;
+    }
+    buffer = buffer.slice(start);
+  }
+  if (buffer) yield buffer;
+}
+
 class CsvSuperGroupCursor {
   constructor(file) {
     this.file = file;
     this.stream = fs.createReadStream(file, { encoding: "utf8" });
-    this.rl = readline.createInterface({ input: this.stream, crlfDelay: Infinity });
-    this.iterator = this.rl[Symbol.asyncIterator]();
+    this.iterator = csvLines(this.stream);
     this.header = null;
     this.pendingRow = null;
     this.pendingGroup = null;
@@ -171,16 +188,7 @@ class CsvSuperGroupCursor {
     }
 
     for (;;) {
-      let next;
-      try {
-        next = await this.iterator.next();
-      } catch (err) {
-        if (err?.code === "ERR_USE_AFTER_CLOSE") {
-          this.done = true;
-          return null;
-        }
-        throw err;
-      }
+      const next = await this.iterator.next();
       if (next.done) {
         this.done = true;
         return null;
@@ -243,7 +251,6 @@ class CsvSuperGroupCursor {
   }
 
   close() {
-    this.rl.close();
     this.stream.destroy();
   }
 }
@@ -717,14 +724,23 @@ async function main() {
   }
 
   const levels = splitLevels(args.levels, DEFAULT_LEVELS);
+  if (args["transport-layout"] && args["transport-layout"] !== "by-bin-v1")
+    throw new Error("Unsupported --transport-layout");
+  const transport = args["transport-layout"] ? transportLayout(levels) : null;
   const levelSet = new Set(levels);
   const layer = args.layer || DEFAULT_LAYER;
   const shardCellSpan = int(args["shard-cell-span"], DEFAULT_SHARD_CELL_SPAN);
-  const minZoom = int(args["minimum-zoom"], DEFAULT_MIN_ZOOM);
-  const maxZoom = int(args["maximum-zoom"], DEFAULT_MAX_ZOOM);
+  const minZoom = transport?.minimum_zoom ?? int(args["minimum-zoom"], DEFAULT_MIN_ZOOM);
+  const maxZoom = transport?.maximum_zoom ?? int(args["maximum-zoom"], DEFAULT_MAX_ZOOM);
+  if (
+    transport &&
+    ((args["minimum-zoom"] !== undefined && Number(args["minimum-zoom"]) !== minZoom) ||
+      (args["maximum-zoom"] !== undefined && Number(args["maximum-zoom"]) !== maxZoom))
+  )
+    throw new Error("Explicit zooms conflict with the coarse transport layout");
   const topTaxa = Math.max(0, int(args["top-taxa"], DEFAULT_TOP_TAXA));
   const topObservers = Math.max(0, int(args["top-observers"], DEFAULT_TOP_OBSERVERS));
-  const defaultOutputTag = `x${Math.min(...levels)}plus_z${maxZoom}_direct`;
+  const defaultOutputTag = `x${Math.min(...levels)}plus_z${maxZoom}_${transport ? "by_bin_v1" : "direct"}`;
   const outputTag = safeSlug(args["output-tag"] || args.tag || defaultOutputTag);
   const jobs = Math.max(1, int(args.jobs, 1));
   const tippecanoeThreads = Math.max(0, int(args["tippecanoe-threads"], 0));
@@ -831,6 +847,10 @@ async function main() {
         coordinates: cellPolygon(props.ix, props.iy, bin, gridSizeM)
       }
     };
+    if (transport) {
+      const zoom = transport.transport_zoom_by_bin[bin];
+      feature.tippecanoe = { minzoom: zoom, maxzoom: zoom };
+    }
     const bounds = featureBounds(feature);
     updateShardStats(stats, props, bin, bounds);
     writerFor(stats).write(`${JSON.stringify(feature)}\n`);
@@ -855,6 +875,12 @@ async function main() {
       const squareRows = await squareCursor.groupFor(expectedKey);
       const taxaRows = await taxaCursor.groupFor(expectedKey);
       const observerRows = await observerCursor.groupFor(expectedKey);
+      const expectedSquares = Number(superRow.n_squares);
+      if (Number.isFinite(expectedSquares) && expectedSquares !== squareRows.length) {
+        throw new Error(
+          `Fine-cell count mismatch in ${expectedKey.key}: expected ${expectedSquares}, read ${squareRows.length}`
+        );
+      }
       if (!squareRows.length) continue;
 
       const cellsByLevel = new Map(levels.map((level) => [level, new Map()]));
@@ -971,7 +997,7 @@ async function main() {
   }
 
   const publicShards = Array.from(shards.values())
-    .map(publicShard)
+    .map((stats) => ({ ...publicShard(stats), ...(transport || {}) }))
     .sort((a, b) => a.sx - b.sx || a.sy - b.sy);
 
   const shardManifest = {
@@ -983,7 +1009,8 @@ async function main() {
     shard_strategy: "grid_cell_span",
     shard_cell_span: shardCellSpan,
     layer,
-    payload: "coarse_visual_summary_v1",
+    payload: transport ? "coarse_visual_summary_by_bin_v1" : "coarse_visual_summary_v1",
+    ...(transport || {}),
     output_tag: outputTag || null,
     minimum_zoom: minZoom,
     maximum_zoom: maxZoom,
@@ -1008,23 +1035,23 @@ async function main() {
     "set -euo pipefail",
     `echo "Building ${publicShards.length} direct coarse PMTiles shards..."`,
     `JOBS="\${TIPPECANOE_SHARD_JOBS:-${jobs}}"`,
-    "if ! [[ \"$JOBS\" =~ ^[0-9]+$ ]] || (( JOBS < 1 )); then JOBS=1; fi",
+    'if ! [[ "$JOBS" =~ ^[0-9]+$ ]] || (( JOBS < 1 )); then JOBS=1; fi',
     ...(tippecanoeThreads > 0
       ? [`export TIPPECANOE_MAX_THREADS="\${TIPPECANOE_MAX_THREADS:-${tippecanoeThreads}}"`]
       : []),
-    "echo \"Shard jobs: $JOBS\"",
-    "if [[ -n \"${TIPPECANOE_MAX_THREADS:-}\" ]]; then echo \"Tippecanoe threads per job: $TIPPECANOE_MAX_THREADS\"; fi",
+    'echo "Shard jobs: $JOBS"',
+    'if [[ -n "${TIPPECANOE_MAX_THREADS:-}" ]]; then echo "Tippecanoe threads per job: $TIPPECANOE_MAX_THREADS"; fi',
     "running=0",
     "run_shard() {",
-    "  local id=\"$1\"",
-    "  local input=\"$2\"",
-    "  local output=\"$3\"",
-    "  if [[ -s \"$output\" && \"$output\" -nt \"$input\" ]]; then",
-    "    echo \"Skipping $id\"",
+    '  local id="$1"',
+    '  local input="$2"',
+    '  local output="$3"',
+    '  if [[ -s "$output" && "$output" -nt "$input" ]]; then',
+    '    echo "Skipping $id"',
     "  else",
     [
       "    tippecanoe",
-      "      -o \"$output\"",
+      '      -o "$output"',
       "      --force",
       `      --minimum-zoom=${minZoom}`,
       `      --maximum-zoom=${maxZoom}`,
@@ -1032,12 +1059,12 @@ async function main() {
       `      --layer=${quoteShell(layer)}`,
       "      --no-feature-limit",
       "      --no-tile-size-limit",
-      "      \"$input\""
+      '      "$input"'
     ].join(" \\\n"),
     "  fi",
     "}",
     "queue_shard() {",
-    "  run_shard \"$@\" &",
+    '  run_shard "$@" &',
     "  running=$((running + 1))",
     "  if (( running >= JOBS )); then",
     "    wait -n",
@@ -1050,13 +1077,13 @@ async function main() {
       return `queue_shard ${quoteShell(shard.id)} ${quoteShell(input)} ${quoteShell(output)}`;
     }),
     "wait",
-    "echo \"Done.\""
+    'echo "Done."'
   ];
   await fsp.writeFile(bashPath, `${bashLines.join("\n")}\n`);
 
   const psPath = path.join(assetDir, "coarse_pmtiles", "build-coarse-shard-pmtiles.ps1");
   const psLines = [
-    "$ErrorActionPreference = \"Stop\"",
+    '$ErrorActionPreference = "Stop"',
     `$script = ${JSON.stringify(windowsPathToWslPath(bashPath))}`,
     "wsl.exe -e bash $script"
   ];
@@ -1135,8 +1162,10 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  console.error("Direct coarse PMTiles build failed.");
-  console.error(err.stack || err.message);
-  process.exitCode = 1;
-});
+module.exports = { CsvSuperGroupCursor, superKeyFromRow };
+if (require.main === module)
+  main().catch((err) => {
+    console.error("Direct coarse PMTiles build failed.");
+    console.error(err.stack || err.message);
+    process.exitCode = 1;
+  });

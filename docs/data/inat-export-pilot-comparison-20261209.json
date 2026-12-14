@@ -1,0 +1,177 @@
+{
+  "schema_version": "gridwild.inat-export-pilot-results.v1",
+  "completed_at": "2026-12-09T19:14:46.497Z",
+  "pilots": [
+    {
+      "job_id": "us-inat-created-through-20261201-accuracy-lt30-0483",
+      "query": {
+        "place_id": "1",
+        "quality_grade": "any",
+        "identifications": "any",
+        "geoprivacy": "open",
+        "taxon_geoprivacy": "open",
+        "acc_below": "30",
+        "created_d1": "2026-11-29T00:00:00.000Z",
+        "created_d2": "2026-12-02T00:00:00.000Z"
+      },
+      "status": "verified",
+      "raw_records": 86593,
+      "baseline_records": 86593,
+      "later_uploads": 0,
+      "zip_bytes": 10470394,
+      "csv_bytes": 43855548,
+      "parquet_bytes": 6793972,
+      "local_initial_seconds": 3.6373633,
+      "source_exported_at": "2026-12-09T17:16:35Z",
+      "start_observed_at": "2026-12-09T17:07:59.460Z",
+      "csv_creation_elapsed_after_start_observation_seconds": 515.54,
+      "timing_note": "Approximate queue-plus-CSV interval from user submission report, excluding ZIP compression and download delay.",
+      "actual_media_url_columns": ["image_url", "sound_url"],
+      "archive_sha256": "39e63941d63c334012e109207433c3350e49e59f6a7835d29c1d98c6141354f7"
+    },
+    {
+      "job_id": "pilot-observed-recent",
+      "query": {
+        "quality_grade": "any",
+        "identifications": "any",
+        "geoprivacy": "open",
+        "taxon_geoprivacy": "open",
+        "place_id": "1",
+        "acc_below": "30",
+        "d1": "2026-11-29",
+        "d2": "2026-12-01"
+      },
+      "status": "verified",
+      "raw_records": 56049,
+      "baseline_records": 43734,
+      "later_uploads": 12315,
+      "zip_bytes": 6737527,
+      "csv_bytes": 28308872,
+      "parquet_bytes": 3509910,
+      "local_initial_seconds": 2.7313694,
+      "source_exported_at": "2026-12-09T17:42:46Z",
+      "start_observed_at": "2026-12-09T17:37:55.248Z",
+      "csv_creation_elapsed_after_start_observation_seconds": null,
+      "timing_note": "Exact submission time unknown; elapsed generation duration not measured.",
+      "actual_media_url_columns": ["image_url"],
+      "archive_sha256": "40f0424039695fc2f4661a0303bed1f997310b6871457ea6ffa3ba57eeb05603"
+    },
+    {
+      "job_id": "pilot-observed-full",
+      "query": {
+        "quality_grade": "any",
+        "identifications": "any",
+        "geoprivacy": "open",
+        "taxon_geoprivacy": "open",
+        "place_id": "1",
+        "acc_below": "30",
+        "d1": "2026-05-05",
+        "d2": "2026-05-07"
+      },
+      "status": "verified",
+      "raw_records": 159150,
+      "baseline_records": 158918,
+      "later_uploads": 232,
+      "zip_bytes": 19820253,
+      "csv_bytes": 80651557,
+      "parquet_bytes": 12541742,
+      "local_initial_seconds": 4.4205252,
+      "source_exported_at": "2026-12-09T19:03:03Z",
+      "start_observed_at": "2026-12-09T18:27:56.171Z",
+      "csv_creation_elapsed_after_start_observation_seconds": 2106.829,
+      "timing_note": "Approximate queue-plus-CSV interval from user submission report, excluding ZIP compression and download delay.",
+      "actual_media_url_columns": ["image_url", "sound_url"],
+      "archive_sha256": "b58faeb544495c86410cfb141852259e61a8aae28729d9d05349b70b32fab68a"
+    }
+  ],
+  "identity_reconciliation": {
+    "baseline_rows_before_dedup": 289245,
+    "distinct_baseline_observation_ids": 245448,
+    "third_overlap_with_first": 63,
+    "new_baseline_ids_from_third": 158855,
+    "ids_with_conflicting_uuids": 0,
+    "duplicate_contributions_identified": 43797
+  },
+  "gbif_reference_check": {
+    "schema_version": "gridwild.inat-gbif-overlap-pilot.v1",
+    "checked_at": "2026-12-09T18:30:05.113Z",
+    "reference_export": "observations-729246.csv.zip",
+    "reference_exported_at": "2026-05-10T18:57:03Z",
+    "gbif_source_creation_cutoff": "2026-04-27T22:00:16Z",
+    "scope": "Existing precise public regional iNaturalist export against the US rows of the filtered GBIF publisher Parquet lake. This is not a nationwide missing-record estimate.",
+    "metrics": {
+      "reference_records": 197231,
+      "distinct_shared_observation_ids": 91966,
+      "matched_gbif_rows": 91966,
+      "duplicate_gbif_rows_among_matches": 0,
+      "reference_ids_absent_from_filtered_gbif": 105265,
+      "shared_current_reference_research": 91966,
+      "shared_current_reference_needs_id": 0,
+      "shared_current_reference_casual": 0
+    }
+  },
+  "planning_estimates": {
+    "national_records_used": 77815885,
+    "zip_gb": 9.547569616636592,
+    "uncompressed_csv_gb": 39.40300104838645,
+    "parquet_gb": 6.146182129119742,
+    "serial_days_at_timed_pilot_rates": [
+      {
+        "job": "us-inat-created-through-20261201-accuracy-lt30-0483",
+        "projected_serial_days": 5.362090008464994
+      },
+      {
+        "job": "pilot-observed-full",
+        "projected_serial_days": 11.922769922000633
+      }
+    ],
+    "caveats": [
+      "Two variable queue-inclusive observations, not an ETA or a capacity guarantee.",
+      "Assumes continuous one-at-a-time exports and similar per-record rates; excludes retries, authentication interruptions, pauses and changing queue load.",
+      "Storage extrapolates the observed columns and compression. Includes no taxonomy hydration, generated heat/tiles, metadata indexes, version retention or backups."
+    ]
+  },
+  "earlier_pair_check": {
+    "first_baseline_records": 86593,
+    "second_baseline_records": 43734,
+    "overlapping_ids": 43734,
+    "new_baseline_ids_from_second": 0,
+    "combined_distinct_ids": 86593,
+    "uuid_mismatches": 0,
+    "changed_identifications": 4
+  },
+  "media_files_downloaded": false,
+  "live_data_changed": false,
+  "additional_exports_started": false,
+  "automation_status": "Local banking/validation and resume tested; authenticated export submission is not automated. Creation-date filters proved fragile in the web UI. No mass backfill started.",
+  "canonical_pilot": {
+    "schema_version": "gridwild.inat-canonical-pilot.v1",
+    "completed_at": "2026-12-09T19:16:13.602Z",
+    "metrics": {
+      "input_rows": 289245,
+      "canonical_rows": 245448,
+      "distinct_observation_ids": 245448,
+      "missing_parsed_updated_times": 0,
+      "uuid_conflicts": 0,
+      "earlier_pair_changes_not_retained": 0,
+      "parquet_rows": 245448
+    },
+    "parquet_bytes": 22816450,
+    "parquet_sha256": "c06c9490b5fb5c26a9dfc81e97b51fe32925a9513ed64462d0871e5a370c69cb",
+    "local_merge_seconds": 4.494,
+    "selection_policy": "One row per inat observation ID, newest parsed updated_at then newest source CSV timestamp; source provenance retained. Only the accepted baseline rows from the three verified pilots are inputs.",
+    "scope": "Partial historical pilot covering three export selections, not a complete nationwide baseline. Observation removal and future privacy/eligibility changes require the planned reconciliation process.",
+    "source_archive_sha256": [
+      "39e63941d63c334012e109207433c3350e49e59f6a7835d29c1d98c6141354f7",
+      "40f0424039695fc2f4661a0303bed1f997310b6871457ea6ffa3ba57eeb05603",
+      "b58faeb544495c86410cfb141852259e61a8aae28729d9d05349b70b32fab68a"
+    ],
+    "live_data_changed": false
+  },
+  "largest_export_resume_check": {
+    "passed": true,
+    "checksum_fields": ["archive_sha256", "csv_sha256", "parquet_sha256"],
+    "accepted_rows": 158918,
+    "local_resume_seconds": 2.1212054
+  }
+}

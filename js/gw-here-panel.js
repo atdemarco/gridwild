@@ -3444,11 +3444,7 @@
           let drewFeature = false;
           for (let i = 1; i < points.length; i++) {
             if (drawnSegments >= maxSegments) break;
-            const clipped = clipSegmentToCellBounds(
-              points[i - 1],
-              points[i],
-              featureRenderBounds
-            );
+            const clipped = clipSegmentToCellBounds(points[i - 1], points[i], featureRenderBounds);
             if (!clipped) continue;
             if (
               cull3dDetailPoint(
@@ -3569,12 +3565,7 @@
         if (Math.hypot(a.ix - b.ix, a.iy - b.iy) < 1e-6) continue;
         const clipped = clipSegmentToCellBounds(a, b, clipBounds, pad);
         if (!clipped) continue;
-        if (
-          cull3dDetailPoint(
-            (clipped.a.ix + clipped.b.ix) / 2,
-            (clipped.a.iy + clipped.b.iy) / 2
-          )
-        )
+        if (cull3dDetailPoint((clipped.a.ix + clipped.b.ix) / 2, (clipped.a.iy + clipped.b.iy) / 2))
           continue;
 
         const pa = terrainPoint(clipped.a, lift);
@@ -5346,8 +5337,7 @@
 
     const padLat =
       Math.max(Math.abs(aNorth - aSouth), Math.abs(bNorth - bSouth), 0.0001) * padRatio;
-    const padLng =
-      Math.max(Math.abs(aEast - aWest), Math.abs(bEast - bWest), 0.0001) * padRatio;
+    const padLng = Math.max(Math.abs(aEast - aWest), Math.abs(bEast - bWest), 0.0001) * padRatio;
     return !(
       aNorth < bSouth - padLat ||
       aSouth > bNorth + padLat ||
@@ -5356,10 +5346,7 @@
     );
   }
 
-  function here3dVisibleOsmFeatureGroups(
-    features = {},
-    featureTier = HERE_3D_FEATURE_TIERS.close
-  ) {
+  function here3dVisibleOsmFeatureGroups(features = {}, featureTier = HERE_3D_FEATURE_TIERS.close) {
     return {
       parks: (window.__gwState?.showOsmParks ?? true) !== false ? features.parks || [] : [],
       water: (window.__gwState?.showOsmWater ?? true) !== false ? features.water || [] : [],
@@ -5396,18 +5383,21 @@
 
   function here3dVisibleOsmFeatureCounts(features, featureTier, latLngBounds) {
     const groups = here3dVisibleOsmFeatureGroups(features, featureTier);
-    return HERE_3D_OSM_STABLE_GROUPS.reduce((acc, key) => {
-      const rows = Array.isArray(groups[key]) ? groups[key] : [];
-      acc[key] = rows.reduce(
-        (count, feature) =>
-          latLngBounds && here3dFeatureOverlapsLatLngBounds(feature, latLngBounds)
-            ? count + 1
-            : count,
-        0
-      );
-      acc.total += acc[key];
-      return acc;
-    }, { total: 0 });
+    return HERE_3D_OSM_STABLE_GROUPS.reduce(
+      (acc, key) => {
+        const rows = Array.isArray(groups[key]) ? groups[key] : [];
+        acc[key] = rows.reduce(
+          (count, feature) =>
+            latLngBounds && here3dFeatureOverlapsLatLngBounds(feature, latLngBounds)
+              ? count + 1
+              : count,
+          0
+        );
+        acc.total += acc[key];
+        return acc;
+      },
+      { total: 0 }
+    );
   }
 
   function here3dOsmSnapshotUsable(snapshot, featureTier, latLngBounds) {

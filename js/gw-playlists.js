@@ -557,7 +557,7 @@
       id: "party_recent",
       title: "Recent Party",
       subtitle: "Build from recent party effort, route, and contributors.",
-      icon: "👣",
+      icon: "👣"
     }
   ];
 
@@ -959,7 +959,12 @@
     const draftId = String(row?.draftId || row?.draft_id || "").trim();
     const inatMatch = draftId.match(/^inat:(\d+)$/i);
     const observedAt =
-      row?.countedAt || party.endedAt || party.completedAt || party.startsAt || report?.exportedAt || "";
+      row?.countedAt ||
+      party.endedAt ||
+      party.completedAt ||
+      party.startsAt ||
+      report?.exportedAt ||
+      "";
     const observedDate = String(observedAt || "").slice(0, 10);
     const taxon = row?.taxon || "Party observation";
 
@@ -1063,7 +1068,10 @@
 
     const partyApi = window.GridWildParty;
     if (!partyApi?.getAllParties) {
-      openThemedNotice("Party tools are loading", "Try again once the Party panel has finished loading.");
+      openThemedNotice(
+        "Party tools are loading",
+        "Try again once the Party panel has finished loading."
+      );
       return null;
     }
 

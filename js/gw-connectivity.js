@@ -262,8 +262,15 @@
   });
   window.GridWildConnectivity = { check, resume, getState: () => ({ ...state }), prepareOffline };
   render();
-  window.setTimeout(() => {
+  const start = () => {
     check("startup");
     prepareOffline();
-  }, 0);
+  };
+  // The account bootstrap is defined by a later script. A timer can fire while
+  // the HTML parser is still waiting for that script on a cold connection.
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", () => window.setTimeout(start, 0), {
+      once: true
+    });
+  else window.setTimeout(start, 0);
 })();

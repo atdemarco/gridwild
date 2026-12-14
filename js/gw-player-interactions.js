@@ -45,7 +45,9 @@
   }
 
   function hasLiveAccountSession() {
-    return Boolean(window.GridWildAccount?.isSignedIn?.() || window.GridWildAPI?.getSessionToken?.());
+    return Boolean(
+      window.GridWildAccount?.isSignedIn?.() || window.GridWildAPI?.getSessionToken?.()
+    );
   }
 
   function isOnlineGameplayReady() {
@@ -909,11 +911,7 @@
           <button class="gw-player-inbox-action" type="button" data-gw-inbox-close>Close</button>
         </div>
         <div class="gw-player-inbox-list">
-          ${
-            count
-              ? rows.map(renderNotification).join("")
-              : renderInboxEmptyState(status)
-          }
+          ${count ? rows.map(renderNotification).join("") : renderInboxEmptyState(status)}
         </div>
       </div>
     `;

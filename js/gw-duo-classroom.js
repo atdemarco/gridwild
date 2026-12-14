@@ -100,7 +100,8 @@
           concept: "Look at the whole body first.",
           childPhrase: "What kind of living thing is this?",
           fieldPhrase: "Broad taxon recognition",
-          explanation: "Before naming anything, sort the big shape: leaves, cap, wings, fur, feathers, or many legs.",
+          explanation:
+            "Before naming anything, sort the big shape: leaves, cap, wings, fur, feathers, or many legs.",
           photoPrompt: "Start with one clear whole-organism photo.",
           reward: 8,
           exemplar: { visual: "plant", label: "Whole body first" },
@@ -115,7 +116,8 @@
                 c("insect", "Six tiny legs", "insect", "This is animal-shaped.")
               ],
               answer: "plant",
-              feedback: "Plants usually show leaves, stems, or grass-like blades. Start with the whole plant."
+              feedback:
+                "Plants usually show leaves, stems, or grass-like blades. Start with the whole plant."
             },
             {
               id: "shape_fungus",
@@ -123,11 +125,17 @@
               question: "Which one is the fungus?",
               choices: [
                 c("tree", "Woody trunk", "tree", "This is plant form."),
-                c("fungus", "Cap or soft fruiting body", "fungus", "Fungi often pop from wood or soil."),
+                c(
+                  "fungus",
+                  "Cap or soft fruiting body",
+                  "fungus",
+                  "Fungi often pop from wood or soil."
+                ),
                 c("bird", "Feathers and beak", "bird", "This is a bird.")
               ],
               answer: "fungus",
-              feedback: "A fungus often has a cap, shelf, puffball, jelly blob, or other fruiting body instead of leaves."
+              feedback:
+                "A fungus often has a cap, shelf, puffball, jelly blob, or other fruiting body instead of leaves."
             },
             {
               id: "shape_insect",
@@ -139,7 +147,8 @@
                 c("mammal", "Fur and four legs", "mammal", "This is mammal-shaped.")
               ],
               answer: "insect",
-              feedback: "Insects are six-leg scouts. If you can count six legs, you are already close."
+              feedback:
+                "Insects are six-leg scouts. If you can count six legs, you are already close."
             },
             {
               id: "shape_arachnid",
@@ -147,11 +156,17 @@
               question: "Which one is probably an arachnid?",
               choices: [
                 c("fly", "One pair of wings", "fly", "This is an insect clue."),
-                c("arachnid", "Eight legs, no antennae", "arachnid", "Spiders and harvestmen live here."),
+                c(
+                  "arachnid",
+                  "Eight legs, no antennae",
+                  "arachnid",
+                  "Spiders and harvestmen live here."
+                ),
                 c("plant", "Leaves", "plant", "This is plant form.")
               ],
               answer: "arachnid",
-              feedback: "Arachnids usually have eight legs and no antennae. That is the first big clue."
+              feedback:
+                "Arachnids usually have eight legs and no antennae. That is the first big clue."
             },
             {
               id: "shape_bird",
@@ -163,7 +178,8 @@
                 c("herp", "Scales or smooth skin", "herp", "This is reptile or amphibian style.")
               ],
               answer: "bird",
-              feedback: "For birds, look for feathers, beak, wings, and body posture before worrying about species."
+              feedback:
+                "For birds, look for feathers, beak, wings, and body posture before worrying about species."
             }
           ]
         },
@@ -181,7 +197,8 @@
           concept: "A good next photo answers a fieldmark question.",
           childPhrase: "What should you photograph next?",
           fieldPhrase: "Observation evidence",
-          explanation: "A whole photo shows the organism. A close-up shows the clue. A side, underside, or base photo can unlock the next step.",
+          explanation:
+            "A whole photo shows the organism. A close-up shows the clue. A side, underside, or base photo can unlock the next step.",
           photoPrompt: "Take the photo that shows the missing clue.",
           reward: 8,
           exemplar: { visual: "next_photo", label: "Choose the next clue" },
@@ -225,14 +242,21 @@
             {
               id: "photo_leaf",
               skill: "universal.photo.close_detail",
-              question: "You want to show whether leaves are paired or taking turns. What photo helps?",
+              question:
+                "You want to show whether leaves are paired or taking turns. What photo helps?",
               choices: [
-                c("close", "Where leaves meet the stem", "opposite_leaves", "The arrangement is visible there."),
+                c(
+                  "close",
+                  "Where leaves meet the stem",
+                  "opposite_leaves",
+                  "The arrangement is visible there."
+                ),
                 c("flower", "Only one petal", "wildflower", "Not the leaf clue."),
                 c("ground", "Dirt nearby", "habitat", "Context, not arrangement.")
               ],
               answer: "close",
-              feedback: "Photograph the stem with several leaves attached so the leaf pattern is visible."
+              feedback:
+                "Photograph the stem with several leaves attached so the leaf pattern is visible."
             },
             {
               id: "photo_spider",
@@ -244,7 +268,8 @@
                 c("sky", "Only the sky", "habitat", "No body clue.")
               ],
               answer: "whole",
-              feedback: "For arachnids, a whole body photo helps count legs and see one body blob or two."
+              feedback:
+                "For arachnids, a whole body photo helps count legs and see one body blob or two."
             }
           ]
         }
@@ -273,7 +298,8 @@
           concept: "Fungi come in different fruiting-body shapes.",
           childPhrase: "What fungus shape is this?",
           fieldPhrase: "Fungus growth form",
-          explanation: "Do not start with species. First ask if it is a cap mushroom, shelf, puffball, coral, jelly, or cup.",
+          explanation:
+            "Do not start with species. First ask if it is a cap mushroom, shelf, puffball, coral, jelly, or cup.",
           photoPrompt: "Show the whole fungus and where it is growing.",
           reward: 10,
           exemplar: { visual: "cap_mushroom", label: "Cap mushroom" },
@@ -288,7 +314,8 @@
                 c("puff", "Round puffball", "puffball", "Ball shape.")
               ],
               answer: "cap",
-              feedback: "A cap mushroom has a cap, often with a stalk. Next, photograph the underside."
+              feedback:
+                "A cap mushroom has a cap, often with a stalk. Next, photograph the underside."
             },
             {
               id: "shape_shelf",
@@ -324,7 +351,8 @@
                 c("shelf", "Wood shelf", "shelf_fungus", "Shelf style.")
               ],
               answer: "coral",
-              feedback: "Coral fungi look branchy. You can describe the shape without knowing a species."
+              feedback:
+                "Coral fungi look branchy. You can describe the shape without knowing a species."
             },
             {
               id: "shape_cup",
@@ -355,7 +383,8 @@
           concept: "The underside is a clue shelf.",
           childPhrase: "What is under the cap?",
           fieldPhrase: "Hymenium surface",
-          explanation: "Beginners can call them paper pages, tiny sponge holes, little teeth, wrinkles, or smooth.",
+          explanation:
+            "Beginners can call them paper pages, tiny sponge holes, little teeth, wrinkles, or smooth.",
           photoPrompt: "Take one top photo and one underside photo. Never eat from app ID.",
           reward: 10,
           exemplar: { visual: "gills", label: "Paper pages under the cap" },
@@ -413,12 +442,18 @@
               skill: "fungi.underside.gills",
               question: "You see only the top of a cap mushroom. What photo helps most?",
               choices: [
-                c("underside", "Underside photo", "underside", "Shows pages, holes, teeth, or smooth."),
+                c(
+                  "underside",
+                  "Underside photo",
+                  "underside",
+                  "Shows pages, holes, teeth, or smooth."
+                ),
                 c("sky", "Sky photo", "habitat", "No fungus clue."),
                 c("leaf", "One leaf nearby", "plant", "Not the mushroom clue.")
               ],
               answer: "underside",
-              feedback: "For cap mushrooms, the underside photo is often the most helpful next clue."
+              feedback:
+                "For cap mushrooms, the underside photo is often the most helpful next clue."
             }
           ]
         }
@@ -446,7 +481,8 @@
           concept: "Adult insects usually have six legs.",
           childPhrase: "Can you count six legs?",
           fieldPhrase: "Insect body plan",
-          explanation: "Six legs and three body parts are the beginner clues. Wings may or may not be visible.",
+          explanation:
+            "Six legs and three body parts are the beginner clues. Wings may or may not be visible.",
           photoPrompt: "Try for a top or side view that shows legs and wings.",
           reward: 10,
           exemplar: { visual: "six_legs", label: "Six legs" },
@@ -529,7 +565,8 @@
           concept: "Wings tell big insect stories.",
           childPhrase: "What are the wings like?",
           fieldPhrase: "Wing texture and wing count",
-          explanation: "Look for hard backpack wings, dusty scaly wings, one wing pair, half-hard wings, or clear folded wings.",
+          explanation:
+            "Look for hard backpack wings, dusty scaly wings, one wing pair, half-hard wings, or clear folded wings.",
           photoPrompt: "Try to get a top view showing the wings.",
           reward: 10,
           exemplar: { visual: "hard_wings", label: "Hard backpack wings" },
@@ -568,7 +605,8 @@
                 c("eight", "Eight legs", "eight_legs", "Arachnid clue.")
               ],
               answer: "one",
-              feedback: "True flies have one visible wing pair. Tiny knobs behind the wings are called halteres."
+              feedback:
+                "True flies have one visible wing pair. Tiny knobs behind the wings are called halteres."
             },
             {
               id: "wing_bug",
@@ -580,7 +618,8 @@
                 c("leaf", "Leaf pairs", "opposite_leaves", "Plant clue.")
               ],
               answer: "half",
-              feedback: "Many true bugs have front wings that are leathery near the body and softer near the tips."
+              feedback:
+                "Many true bugs have front wings that are leathery near the body and softer near the tips."
             },
             {
               id: "wing_photo",
@@ -592,7 +631,8 @@
                 c("sky", "Only sky", "habitat", "No wing clue.")
               ],
               answer: "close",
-              feedback: "A close top view can show whether wings are hard, scaly, clear, one pair, or half-hard."
+              feedback:
+                "A close top view can show whether wings are hard, scaly, clear, one pair, or half-hard."
             }
           ]
         }
@@ -620,7 +660,8 @@
           concept: "Arachnids usually have eight legs and no antennae.",
           childPhrase: "Can you count eight legs?",
           fieldPhrase: "Arachnid body plan",
-          explanation: "Spiders, harvestmen, ticks, mites, and scorpion-like animals are not insects.",
+          explanation:
+            "Spiders, harvestmen, ticks, mites, and scorpion-like animals are not insects.",
           photoPrompt: "Use a whole body photo so legs are visible.",
           reward: 10,
           exemplar: { visual: "eight_legs", label: "Eight legs" },
@@ -671,7 +712,8 @@
                 c("moss", "Moss", "moss", "Plant-ish lane.")
               ],
               answer: "tick",
-              feedback: "Ticks and mites are arachnids too, even when they do not look like classic spiders."
+              feedback:
+                "Ticks and mites are arachnids too, even when they do not look like classic spiders."
             },
             {
               id: "arachnid_photo",
@@ -701,7 +743,8 @@
           concept: "Body blobs separate spider-like animals.",
           childPhrase: "One body blob or two?",
           fieldPhrase: "Arachnid tagma shape",
-          explanation: "Spiders usually show two body blobs. Harvestmen look more like one round body blob.",
+          explanation:
+            "Spiders usually show two body blobs. Harvestmen look more like one round body blob.",
           photoPrompt: "Use a clear top view if you can.",
           reward: 10,
           exemplar: { visual: "two_blobs", label: "Two body blobs" },
@@ -740,7 +783,8 @@
                 c("grass", "Grass", "grass", "Plant style.")
               ],
               answer: "tick",
-              feedback: "Ticks and mites are arachnids. Size alone does not make something an insect."
+              feedback:
+                "Ticks and mites are arachnids. Size alone does not make something an insect."
             },
             {
               id: "blob_photo",
@@ -764,7 +808,8 @@
                 c("plant", "Plant", "plant", "Wrong living thing.")
               ],
               answer: "harvestman",
-              feedback: "Great beginner move: stop at a broad group when the fieldmark only supports that."
+              feedback:
+                "Great beginner move: stop at a broad group when the fieldmark only supports that."
             }
           ]
         }
@@ -793,7 +838,8 @@
           concept: "Whole-plant shape comes first.",
           childPhrase: "What plant shape is this?",
           fieldPhrase: "Growth form",
-          explanation: "Tree, shrub, vine, wildflower, grass, fern, and moss are useful beginner buckets.",
+          explanation:
+            "Tree, shrub, vine, wildflower, grass, fern, and moss are useful beginner buckets.",
           photoPrompt: "Take a whole-plant photo before a close-up.",
           reward: 10,
           exemplar: { visual: "tree", label: "Whole plant form" },
@@ -832,7 +878,8 @@
                 c("puff", "Puffball", "puffball", "Fungus style.")
               ],
               answer: "grass",
-              feedback: "Grass-like plants often have narrow blades and a clumping or lawn-like form."
+              feedback:
+                "Grass-like plants often have narrow blades and a clumping or lawn-like form."
             },
             {
               id: "form_fern",
@@ -856,7 +903,8 @@
                 c("sky", "Sky", "habitat", "No plant clue.")
               ],
               answer: "whole",
-              feedback: "Whole-plant form tells helpers whether to think tree, shrub, vine, flower, grass, fern, or moss."
+              feedback:
+                "Whole-plant form tells helpers whether to think tree, shrub, vine, flower, grass, fern, or moss."
             }
           ]
         },
@@ -875,7 +923,8 @@
           concept: "Look where leaves meet the stem.",
           childPhrase: "Leaf pairs or leaves taking turns?",
           fieldPhrase: "Leaf arrangement",
-          explanation: "Opposite leaves are pairs. Alternate leaves take turns up the stem. Whorled leaves make a circle.",
+          explanation:
+            "Opposite leaves are pairs. Alternate leaves take turns up the stem. Whorled leaves make a circle.",
           photoPrompt: "Photograph a stretch of stem with several leaves attached.",
           reward: 10,
           exemplar: { visual: "opposite_leaves", label: "Leaf pairs" },
@@ -897,7 +946,12 @@
               skill: "plants.leaves.alternate",
               question: "Which clue means alternate leaves?",
               choices: [
-                c("alternate", "Leaves taking turns", "alternate_leaves", "One side, then the other."),
+                c(
+                  "alternate",
+                  "Leaves taking turns",
+                  "alternate_leaves",
+                  "One side, then the other."
+                ),
                 c("opposite", "Leaf pairs", "opposite_leaves", "Pair clue."),
                 c("hard", "Hard wings", "hard_wings", "Insect clue.")
               ],
@@ -938,7 +992,8 @@
                 c("ground", "Bare dirt", "habitat", "No leaf arrangement.")
               ],
               answer: "stem",
-              feedback: "Photograph where leaves meet the stem so helpers can see pairs, turns, whorls, or rosettes."
+              feedback:
+                "Photograph where leaves meet the stem so helpers can see pairs, turns, whorls, or rosettes."
             }
           ]
         }
@@ -962,7 +1017,8 @@
         concept: "Where something grows or rests can be evidence.",
         childPhrase: "Where did you find it?",
         fieldPhrase: "Habitat clue",
-        explanation: "Habitat is not a final ID, but wood, soil, water, bark, flowers, and leaf litter can steer the first question.",
+        explanation:
+          "Habitat is not a final ID, but wood, soil, water, bark, flowers, and leaf litter can steer the first question.",
         photoPrompt: "Take one close photo and one wider habitat photo when it helps.",
         reward: 8,
         exemplar: { visual: "habitat", label: "Place clue" },
@@ -1013,7 +1069,8 @@
               c("never", "Never", "close", "Context can help.")
             ],
             answer: "context",
-            feedback: "Close evidence comes first, but a wider photo can show wood, water, host plant, or habitat."
+            feedback:
+              "Close evidence comes first, but a wider photo can show wood, water, host plant, or habitat."
           },
           {
             id: "habitat_bark",
@@ -1043,7 +1100,8 @@
         concept: "Some clues hide from the top.",
         childPhrase: "Which angle helps?",
         fieldPhrase: "Photo angle",
-        explanation: "Top, side, underside, and base views answer different questions. Beginners can choose the angle that reveals the hidden clue.",
+        explanation:
+          "Top, side, underside, and base views answer different questions. Beginners can choose the angle that reveals the hidden clue.",
         photoPrompt: "Move gently and safely; do not damage the organism for a photo.",
         reward: 8,
         exemplar: { visual: "side", label: "Side view" },
@@ -1094,7 +1152,8 @@
               c("none", "No whole photo", "close", "Whole view still helps.")
             ],
             answer: "nearby",
-            feedback: "A safe nearby object can give scale, but do not crush or move the organism for a beginner lesson."
+            feedback:
+              "A safe nearby object can give scale, but do not crush or move the organism for a beginner lesson."
           },
           {
             id: "side_leaf_node",
@@ -1106,7 +1165,8 @@
               c("cap", "Mushroom cap", "cap_mushroom", "Wrong lane.")
             ],
             answer: "node",
-            feedback: "A stem view with several leaf nodes shows arrangement better than one isolated leaf."
+            feedback:
+              "A stem view with several leaf nodes shows arrangement better than one isolated leaf."
           }
         ]
       },
@@ -1124,7 +1184,8 @@
         concept: "Small details are evidence, not decorations.",
         childPhrase: "Which tiny clue matters?",
         fieldPhrase: "Detail evidence",
-        explanation: "After the whole view, zoom in on one useful detail: leaf edge, wings, antennae, underside, stem, or body shape.",
+        explanation:
+          "After the whole view, zoom in on one useful detail: leaf edge, wings, antennae, underside, stem, or body shape.",
         photoPrompt: "Choose one detail photo that answers a fieldmark question.",
         reward: 8,
         exemplar: { visual: "close", label: "Tiny clue" },
@@ -1158,7 +1219,12 @@
             skill: "universal.details.body_part",
             question: "Which tiny fungus detail is useful?",
             choices: [
-              c("underside", "Underside surface", "underside", "Pages, holes, teeth, wrinkles, or smooth."),
+              c(
+                "underside",
+                "Underside surface",
+                "underside",
+                "Pages, holes, teeth, wrinkles, or smooth."
+              ),
               c("fur", "Fur", "mammal", "Mammal clue."),
               c("feather", "Feather", "bird", "Bird clue.")
             ],
@@ -1187,7 +1253,8 @@
               c("blurry", "It is very blurry", "whole", "Hard to read.")
             ],
             answer: "answer",
-            feedback: "A strong detail photo asks one clear question: edge, underside, wing, stem, antenna, or body."
+            feedback:
+              "A strong detail photo asks one clear question: edge, underside, wing, stem, antenna, or body."
           }
         ]
       }
@@ -1208,7 +1275,8 @@
         concept: "What a fungus grows from is a fieldmark.",
         childPhrase: "Wood, soil, or leaf litter?",
         fieldPhrase: "Fungus substrate",
-        explanation: "Fungi can fruit from wood, soil, leaf litter, mulch, or buried roots. A wider context photo can help.",
+        explanation:
+          "Fungi can fruit from wood, soil, leaf litter, mulch, or buried roots. A wider context photo can help.",
         photoPrompt: "Show the fungus and what it is growing from.",
         reward: 10,
         exemplar: { visual: "shelf_fungus", label: "Growing on wood" },
@@ -1223,7 +1291,8 @@
               c("petals", "Flower color", "wildflower", "Plant clue.")
             ],
             answer: "wood",
-            feedback: "Wood matters for fungi. Record logs, stumps, trunks, or buried wood when visible."
+            feedback:
+              "Wood matters for fungi. Record logs, stumps, trunks, or buried wood when visible."
           },
           {
             id: "soil_cap",
@@ -1235,7 +1304,8 @@
               c("leaf_pairs", "Leaf pairs", "opposite_leaves", "Plant clue.")
             ],
             answer: "soil",
-            feedback: "Soil vs wood is a beginner fungus clue. Photograph the base and nearby ground."
+            feedback:
+              "Soil vs wood is a beginner fungus clue. Photograph the base and nearby ground."
           },
           {
             id: "leaf_litter",
@@ -1371,7 +1441,8 @@
         concept: "Fungus lessons are for looking and photographing, not eating.",
         childPhrase: "What is the safe move?",
         fieldPhrase: "Fungus safety",
-        explanation: "A fieldmark can help identify a fungus, but no app classroom should decide whether it is safe to eat.",
+        explanation:
+          "A fieldmark can help identify a fungus, but no app classroom should decide whether it is safe to eat.",
         photoPrompt: "Look, photograph, and leave safety decisions outside the app.",
         reward: 10,
         exemplar: { visual: "fungus", label: "Look only" },
@@ -1455,7 +1526,8 @@
         concept: "Antennae are clue feelers.",
         childPhrase: "What shape are the antennae?",
         fieldPhrase: "Antenna form",
-        explanation: "Antennae may be clubbed, elbowed, feathery, threadlike, long, short, or hard to see.",
+        explanation:
+          "Antennae may be clubbed, elbowed, feathery, threadlike, long, short, or hard to see.",
         photoPrompt: "Try for a clear head photo if the insect is still.",
         reward: 10,
         exemplar: { visual: "insect", label: "Antennae" },
@@ -1537,7 +1609,8 @@
         concept: "Legs are tools.",
         childPhrase: "What job do the legs do?",
         fieldPhrase: "Leg form and behavior",
-        explanation: "Insect legs can be built for jumping, grabbing, swimming, carrying pollen, digging, or walking.",
+        explanation:
+          "Insect legs can be built for jumping, grabbing, swimming, carrying pollen, digging, or walking.",
         photoPrompt: "A side view often shows leg shape better than a top view.",
         reward: 10,
         exemplar: { visual: "side", label: "Leg shape" },
@@ -1552,7 +1625,8 @@
               c("pores", "Tiny holes", "pores", "Fungus clue.")
             ],
             answer: "jump",
-            feedback: "Big rear legs often mean jumping insects like grasshoppers, crickets, or katydids."
+            feedback:
+              "Big rear legs often mean jumping insects like grasshoppers, crickets, or katydids."
           },
           {
             id: "grabbing",
@@ -1619,7 +1693,8 @@
         concept: "Mouthparts hint at broad insect groups.",
         childPhrase: "What kind of mouth does it have?",
         fieldPhrase: "Mouthparts",
-        explanation: "Some insects chew. Some have a piercing beak. Flies may have sponge-like mouthparts, and butterflies/moths have a long straw.",
+        explanation:
+          "Some insects chew. Some have a piercing beak. Flies may have sponge-like mouthparts, and butterflies/moths have a long straw.",
         photoPrompt: "Only use mouthparts when the head is clear; otherwise stay broad.",
         reward: 10,
         exemplar: { visual: "true_bug", label: "Piercing beak" },
@@ -1682,7 +1757,8 @@
               c("species", "Name species", "true_bug", "Too specific.")
             ],
             answer: "unknown",
-            feedback: "If the head is blurry, do not invent mouthparts. Use wings, legs, or body shape instead."
+            feedback:
+              "If the head is blurry, do not invent mouthparts. Use wings, legs, or body shape instead."
           }
         ]
       }
@@ -1702,7 +1778,8 @@
         concept: "A web can be a habitat clue, not a species answer.",
         childPhrase: "What kind of web is nearby?",
         fieldPhrase: "Web form",
-        explanation: "Orb webs, messy webs, sheet webs, funnels, or no web can guide broad spider thinking.",
+        explanation:
+          "Orb webs, messy webs, sheet webs, funnels, or no web can guide broad spider thinking.",
         photoPrompt: "Photograph the spider and web only if both are clearly connected.",
         reward: 10,
         exemplar: { visual: "spider", label: "Web clue" },
@@ -1765,7 +1842,8 @@
               c("leaf", "Leaf edge", "wildflower", "Plant clue.")
             ],
             answer: "both",
-            feedback: "Photograph the spider and web together when possible, so the web clue belongs to that animal."
+            feedback:
+              "Photograph the spider and web together when possible, so the web clue belongs to that animal."
           }
         ]
       },
@@ -1784,7 +1862,8 @@
         concept: "Leg pose can hint at broad spider shape.",
         childPhrase: "How are the legs held?",
         fieldPhrase: "Leg posture",
-        explanation: "Crablike sideways legs, jumping stance, long delicate legs, and ground-running posture are beginner shape clues.",
+        explanation:
+          "Crablike sideways legs, jumping stance, long delicate legs, and ground-running posture are beginner shape clues.",
         photoPrompt: "Use a clear top or side photo that shows leg posture.",
         reward: 10,
         exemplar: { visual: "spider", label: "Leg pose" },
@@ -1811,7 +1890,8 @@
               c("grass", "Narrow blades", "grass", "Plant clue.")
             ],
             answer: "jump",
-            feedback: "Jumping spiders often look compact and alert, but still use broad clues first."
+            feedback:
+              "Jumping spiders often look compact and alert, but still use broad clues first."
           },
           {
             id: "long_legged",
@@ -1823,7 +1903,8 @@
               c("samara", "Winged seed", "wildflower", "Plant fruit clue.")
             ],
             answer: "long",
-            feedback: "Very long thin legs can point to harvestmen, cellar spiders, or other long-legged arachnids."
+            feedback:
+              "Very long thin legs can point to harvestmen, cellar spiders, or other long-legged arachnids."
           },
           {
             id: "ground_running",
@@ -1835,7 +1916,8 @@
               c("flower", "Flower shape", "wildflower", "Plant clue.")
             ],
             answer: "runner",
-            feedback: "Ground-running posture is a clue. Do not force every spider into a web category."
+            feedback:
+              "Ground-running posture is a clue. Do not force every spider into a web category."
           },
           {
             id: "leg_pose_photo",
@@ -1847,7 +1929,8 @@
               c("fruit", "Fruit close-up", "wildflower", "Plant clue.")
             ],
             answer: "top",
-            feedback: "A whole top view helps compare crablike, jumping, long-legged, and running postures."
+            feedback:
+              "A whole top view helps compare crablike, jumping, long-legged, and running postures."
           }
         ]
       },
@@ -1866,7 +1949,8 @@
         concept: "Begin with spider shapes, not spider species.",
         childPhrase: "What broad spider shape is this?",
         fieldPhrase: "Broad arachnid form",
-        explanation: "Jumping spider, orbweaver, crab spider, wolf spider, cellar spider, and harvestman are broad beginner directions.",
+        explanation:
+          "Jumping spider, orbweaver, crab spider, wolf spider, cellar spider, and harvestman are broad beginner directions.",
         photoPrompt: "Use whole-body shape plus web or behavior when visible.",
         reward: 10,
         exemplar: { visual: "spider", label: "Spider shape" },
@@ -1950,7 +2034,8 @@
         concept: "Leaf shape is read after leaf arrangement.",
         childPhrase: "What shape is the leaf?",
         fieldPhrase: "Leaf blade shape",
-        explanation: "Beginner leaf shapes include simple, compound, lobed, needle-like, grass-like, heart-shaped, round, and divided.",
+        explanation:
+          "Beginner leaf shapes include simple, compound, lobed, needle-like, grass-like, heart-shaped, round, and divided.",
         photoPrompt: "Photograph a typical mature leaf still attached if possible.",
         reward: 10,
         exemplar: { visual: "wildflower", label: "Leaf shape" },
@@ -1977,7 +2062,8 @@
               c("wings", "Hard wings", "hard_wings", "Insect clue.")
             ],
             answer: "compound",
-            feedback: "A compound leaf is divided into leaflets. Look for the bud to find the true leaf base."
+            feedback:
+              "A compound leaf is divided into leaflets. Look for the bud to find the true leaf base."
           },
           {
             id: "lobed",
@@ -2013,7 +2099,8 @@
               c("mushroom", "Mushroom underside", "underside", "Wrong lane.")
             ],
             answer: "attached",
-            feedback: "A whole attached leaf helps separate simple leaves from compound leaves and leaflets."
+            feedback:
+              "A whole attached leaf helps separate simple leaves from compound leaves and leaflets."
           }
         ]
       },
@@ -2114,7 +2201,8 @@
         concept: "Flower shape can be a family-level clue.",
         childPhrase: "What shape is the flower?",
         fieldPhrase: "Flower form",
-        explanation: "Beginner flower shapes include daisy heads, bells, tubes, pea flowers, umbrella clusters, and spikes.",
+        explanation:
+          "Beginner flower shapes include daisy heads, bells, tubes, pea flowers, umbrella clusters, and spikes.",
         photoPrompt: "Photograph one flower and the whole flower cluster.",
         reward: 10,
         exemplar: { visual: "wildflower", label: "Flower shape" },
@@ -2196,7 +2284,8 @@
         concept: "Fruits and seeds keep clues after flowers fade.",
         childPhrase: "What seed or fruit clue do you see?",
         fieldPhrase: "Fruit and seed form",
-        explanation: "Look for berries, pods, cones, winged seeds, burrs, capsules, nuts, and seed heads.",
+        explanation:
+          "Look for berries, pods, cones, winged seeds, burrs, capsules, nuts, and seed heads.",
         photoPrompt: "Photograph fruits or seeds attached to the plant when possible.",
         reward: 10,
         exemplar: { visual: "wildflower", label: "Fruit clue" },
@@ -2275,7 +2364,8 @@
         concept: "Sort the big living-thing bucket before naming details.",
         childPhrase: "Plant, fungus, animal, or not enough?",
         fieldPhrase: "Broad recognition",
-        explanation: "A beginner can do useful science by sorting the big shape first and saying when the photo is not enough.",
+        explanation:
+          "A beginner can do useful science by sorting the big shape first and saying when the photo is not enough.",
         photoPrompt: "Use a whole-organism photo before close details.",
         exemplar: { visual: "whole", label: "Big bucket" },
         targets: [
@@ -2285,7 +2375,8 @@
             visual: "plant",
             sub: "Leaves, stems, blades, or fronds.",
             skill: "universal.sort.plant",
-            feedback: "Plant is a broad bucket. Leaves, stems, grass blades, fronds, flowers, or fruits can support it."
+            feedback:
+              "Plant is a broad bucket. Leaves, stems, grass blades, fronds, flowers, or fruits can support it."
           },
           {
             key: "fungus",
@@ -2301,7 +2392,8 @@
             visual: "insect",
             sub: "Legs, wings, fur, feathers, or body parts.",
             skill: "universal.sort.animal",
-            feedback: "Animal is the bucket when you see a body, legs, wings, fur, feathers, scales, or movement."
+            feedback:
+              "Animal is the bucket when you see a body, legs, wings, fur, feathers, scales, or movement."
           },
           {
             key: "unknown",
@@ -2325,7 +2417,8 @@
         concept: "Good observations often need both whole view and detail view.",
         childPhrase: "Whole first, detail next?",
         fieldPhrase: "Observation photo set",
-        explanation: "The whole view says what kind of organism it is. The detail view shows the fieldmark.",
+        explanation:
+          "The whole view says what kind of organism it is. The detail view shows the fieldmark.",
         photoPrompt: "Pair one whole view with one focused fieldmark photo.",
         exemplar: { visual: "close", label: "Photo pair" },
         targets: [
@@ -2375,7 +2468,8 @@
         concept: "Stop where the evidence stops.",
         childPhrase: "How specific can you be?",
         fieldPhrase: "Evidence rank",
-        explanation: "If the clue only supports insect, fungus, plant, or spider-like animal, that is the right stopping point.",
+        explanation:
+          "If the clue only supports insect, fungus, plant, or spider-like animal, that is the right stopping point.",
         photoPrompt: "Ask for more fieldmarks before going more specific.",
         exemplar: { visual: "whole", label: "Stay broad" },
         targets: [
@@ -2425,7 +2519,8 @@
         concept: "One clue is good. Two agreeing clues are better.",
         childPhrase: "Do the clues agree?",
         fieldPhrase: "Evidence agreement",
-        explanation: "Leg count plus wings, leaf arrangement plus leaf shape, or cap plus underside gives stronger beginner evidence.",
+        explanation:
+          "Leg count plus wings, leaf arrangement plus leaf shape, or cap plus underside gives stronger beginner evidence.",
         photoPrompt: "Add a second clue photo when the first clue is weak.",
         exemplar: { visual: "close", label: "Two clues" },
         targets: [
@@ -2475,8 +2570,10 @@
         concept: "Classroom teaches fieldmark thinking, not species naming.",
         childPhrase: "What is the safer answer?",
         fieldPhrase: "Scope control",
-        explanation: "Children and super-beginners should learn broad groups, visible clues, and helpful photos before species labels.",
-        photoPrompt: "Use species names only when the evidence is far stronger than this classroom requires.",
+        explanation:
+          "Children and super-beginners should learn broad groups, visible clues, and helpful photos before species labels.",
+        photoPrompt:
+          "Use species names only when the evidence is far stronger than this classroom requires.",
         exemplar: { visual: "whole", label: "Broad first" },
         targets: [
           {
@@ -2485,7 +2582,8 @@
             visual: "whole",
             sub: "Name the kind of thing.",
             skill: "universal.scope.broad_first",
-            feedback: "Broad first is the Classroom rule: kind of organism, visible clue, next photo."
+            feedback:
+              "Broad first is the Classroom rule: kind of organism, visible clue, next photo."
           },
           {
             key: "fieldmark",
@@ -2525,7 +2623,8 @@
         concept: "Some clues are signs left by living things.",
         childPhrase: "Is this a body or a sign?",
         fieldPhrase: "Direct vs indirect evidence",
-        explanation: "A leaf mine, gall, web, track, fruit, or chew mark may be evidence, but it is not always the organism itself.",
+        explanation:
+          "A leaf mine, gall, web, track, fruit, or chew mark may be evidence, but it is not always the organism itself.",
         photoPrompt: "Photograph the sign and the plant or surface it is on.",
         exemplar: { visual: "plant", label: "Field sign" },
         targets: [
@@ -2575,7 +2674,8 @@
         concept: "Size helps, but size alone is not an ID.",
         childPhrase: "How big is it?",
         fieldPhrase: "Scale evidence",
-        explanation: "A safe scale clue can help helpers understand whether something is tiny, small, hand-sized, or large.",
+        explanation:
+          "A safe scale clue can help helpers understand whether something is tiny, small, hand-sized, or large.",
         photoPrompt: "Use safe nearby scale, never harm the organism.",
         exemplar: { visual: "whole", label: "Scale" },
         targets: [
@@ -2625,7 +2725,8 @@
         concept: "Some clues appear only at certain times.",
         childPhrase: "What time clue matters?",
         fieldPhrase: "Seasonal evidence",
-        explanation: "Flowers, fruits, fungus flushes, insect life stages, and leaf-out can change through the year.",
+        explanation:
+          "Flowers, fruits, fungus flushes, insect life stages, and leaf-out can change through the year.",
         photoPrompt: "Record the observation date and the visible life stage.",
         exemplar: { visual: "wildflower", label: "Season clue" },
         targets: [
@@ -2675,7 +2776,8 @@
         concept: "Good fieldmark learning is gentle.",
         childPhrase: "What is the careful move?",
         fieldPhrase: "Ethical observation",
-        explanation: "Look closely, photograph carefully, avoid harm, and stay broad when evidence is missing.",
+        explanation:
+          "Look closely, photograph carefully, avoid harm, and stay broad when evidence is missing.",
         photoPrompt: "Keep organisms and habitats intact while gathering visible clues.",
         exemplar: { visual: "whole", label: "Careful" },
         targets: [
@@ -2725,7 +2827,8 @@
         concept: "Similar-looking things can belong to different lanes.",
         childPhrase: "What could this be confused with?",
         fieldPhrase: "Lookalike separation",
-        explanation: "A moth is not a fly, a harvestman is not an insect, and moss is not always a tiny seed plant.",
+        explanation:
+          "A moth is not a fly, a harvestman is not an insect, and moss is not always a tiny seed plant.",
         photoPrompt: "Use the clue that separates the lookalikes.",
         exemplar: { visual: "next_photo", label: "Separate" },
         targets: [
@@ -2775,7 +2878,8 @@
         concept: "A good note says what you saw in plain words.",
         childPhrase: "What note helps a helper?",
         fieldPhrase: "Field note",
-        explanation: "Beginner notes can be simple: where it grew, what body part was visible, what clue was missing, and what photo helps.",
+        explanation:
+          "Beginner notes can be simple: where it grew, what body part was visible, what clue was missing, and what photo helps.",
         photoPrompt: "Pair a plain note with a clear photo.",
         exemplar: { visual: "habitat", label: "Note" },
         targets: [
@@ -2827,7 +2931,8 @@
         concept: "The top of a fungus can hold visible clues.",
         childPhrase: "What is on the cap?",
         fieldPhrase: "Cap surface",
-        explanation: "Cap shape, dry or slimy surface, scales, warts, and bruising can all be beginner fieldmarks.",
+        explanation:
+          "Cap shape, dry or slimy surface, scales, warts, and bruising can all be beginner fieldmarks.",
         photoPrompt: "Take a top photo and a side photo so the cap and stalk both show.",
         exemplar: { visual: "cap_mushroom", label: "Cap top" },
         targets: [
@@ -2877,7 +2982,8 @@
         concept: "Gills can meet the stalk in different ways.",
         childPhrase: "How do the pages meet the stem?",
         fieldPhrase: "Gill attachment",
-        explanation: "Gills may be free from the stalk, attached to it, or run down it. Beginners can notice the pattern without naming species.",
+        explanation:
+          "Gills may be free from the stalk, attached to it, or run down it. Beginners can notice the pattern without naming species.",
         photoPrompt: "Photograph the underside from the side so the stalk connection is visible.",
         exemplar: { visual: "gills", label: "Gill connection" },
         targets: [
@@ -2917,7 +3023,8 @@
         photo: {
           label: "Side underside",
           visual: "underside",
-          feedback: "A side underside photo can show whether gills are free, attached, or running down."
+          feedback:
+            "A side underside photo can show whether gills are free, attached, or running down."
         }
       },
       {
@@ -2927,8 +3034,10 @@
         concept: "Spores can have different colors.",
         childPhrase: "What color are the spores?",
         fieldPhrase: "Spore print color",
-        explanation: "Spore color can be useful, but Classroom only teaches the idea. It is not an eating-safety test.",
-        photoPrompt: "If a spore print exists, photograph it with the mushroom, but do not rely on it alone.",
+        explanation:
+          "Spore color can be useful, but Classroom only teaches the idea. It is not an eating-safety test.",
+        photoPrompt:
+          "If a spore print exists, photograph it with the mushroom, but do not rely on it alone.",
         exemplar: { visual: "gills", label: "Spore color" },
         targets: [
           {
@@ -2977,7 +3086,8 @@
         concept: "Fungi can fruit alone, scattered, clustered, or in rings.",
         childPhrase: "How are they growing together?",
         fieldPhrase: "Fruiting pattern",
-        explanation: "Clustered vs solitary fruiting is a broad pattern that beginners can photograph and describe.",
+        explanation:
+          "Clustered vs solitary fruiting is a broad pattern that beginners can photograph and describe.",
         photoPrompt: "Step back enough to show whether there is one fungus or many.",
         exemplar: { visual: "cap_mushroom", label: "Cluster" },
         targets: [
@@ -3027,7 +3137,8 @@
         concept: "Shelf fungi often grow like ledges on wood.",
         childPhrase: "Is it a shelf on wood?",
         fieldPhrase: "Bracket fungus form",
-        explanation: "Shelf or bracket fungi are often attached to wood and may have pores, bands, or a tough shelf shape.",
+        explanation:
+          "Shelf or bracket fungi are often attached to wood and may have pores, bands, or a tough shelf shape.",
         photoPrompt: "Photograph the side, top, underside, and wood attachment.",
         exemplar: { visual: "shelf_fungus", label: "Wood shelf" },
         targets: [
@@ -3077,7 +3188,8 @@
         concept: "Puffballs are round fungi without gills.",
         childPhrase: "Is it a puffball shape?",
         fieldPhrase: "Puffball form",
-        explanation: "A puffball is more ball-like than cap-and-stalk-like. Beginners should look for round form and no gilled underside.",
+        explanation:
+          "A puffball is more ball-like than cap-and-stalk-like. Beginners should look for round form and no gilled underside.",
         photoPrompt: "Photograph the whole ball shape and where it grows.",
         exemplar: { visual: "puffball", label: "Puffball" },
         targets: [
@@ -3127,7 +3239,8 @@
         concept: "Not every fungus has a cap.",
         childPhrase: "Blob, branch, cup, or crust?",
         fieldPhrase: "Non-cap fungus form",
-        explanation: "Jelly, coral, cup, crust, and bracket forms teach beginners that fungi have many shapes.",
+        explanation:
+          "Jelly, coral, cup, crust, and bracket forms teach beginners that fungi have many shapes.",
         photoPrompt: "Photograph the whole shape and the surface it grows from.",
         exemplar: { visual: "jelly_fungus", label: "Jelly blob" },
         targets: [
@@ -3177,7 +3290,8 @@
         concept: "Some fungi smell or change color, but safety comes first.",
         childPhrase: "What changed or smelled?",
         fieldPhrase: "Odor and bruising",
-        explanation: "Odor and bruising are notes for careful observers. They are never eating-safety proof.",
+        explanation:
+          "Odor and bruising are notes for careful observers. They are never eating-safety proof.",
         photoPrompt: "Record visible color changes; do not taste unknown fungi.",
         exemplar: { visual: "cap_mushroom", label: "Color change" },
         targets: [
@@ -3227,7 +3341,8 @@
         concept: "Nearby trees can be context for some fungi.",
         childPhrase: "What trees are nearby?",
         fieldPhrase: "Tree association",
-        explanation: "Some fungi grow with certain trees or on certain wood. Beginners can record nearby trees without overclaiming.",
+        explanation:
+          "Some fungi grow with certain trees or on certain wood. Beginners can record nearby trees without overclaiming.",
         photoPrompt: "Add a habitat photo showing the nearby tree or wood when useful.",
         exemplar: { visual: "tree", label: "Tree partner" },
         targets: [
@@ -3237,7 +3352,8 @@
             visual: "tree",
             sub: "Nearby broadleaf clue.",
             skill: "fungi.tree.oak_like",
-            feedback: "Nearby trees can be useful context, especially when visible and identifiable broadly."
+            feedback:
+              "Nearby trees can be useful context, especially when visible and identifiable broadly."
           },
           {
             key: "pine",
@@ -3277,7 +3393,8 @@
         concept: "Weather and age can change fungus clues.",
         childPhrase: "Fresh, dry, old, or wet?",
         fieldPhrase: "Condition",
-        explanation: "Slimy caps dry out, colors fade, and old mushrooms break down. Condition helps explain why clues look strange.",
+        explanation:
+          "Slimy caps dry out, colors fade, and old mushrooms break down. Condition helps explain why clues look strange.",
         photoPrompt: "Photograph the freshest example if several are present.",
         exemplar: { visual: "cap_mushroom", label: "Condition" },
         targets: [
@@ -3327,7 +3444,8 @@
         concept: "A fungus lesson often needs a photo set.",
         childPhrase: "Which fungus photos help most?",
         fieldPhrase: "Fungus evidence set",
-        explanation: "Top, side, underside, base, and substrate photos answer different fungus questions.",
+        explanation:
+          "Top, side, underside, base, and substrate photos answer different fungus questions.",
         photoPrompt: "Build a safe photo set without tasting or damaging habitat.",
         exemplar: { visual: "underside", label: "Photo set" },
         targets: [
@@ -3429,7 +3547,8 @@
         concept: "True flies have one visible wing pair and tiny balance knobs.",
         childPhrase: "One wing pair or two?",
         fieldPhrase: "Dipteran wing clues",
-        explanation: "One pair of wings points toward true flies. Tiny knobs behind the wings are halteres.",
+        explanation:
+          "One pair of wings points toward true flies. Tiny knobs behind the wings are halteres.",
         photoPrompt: "Use a side or top view that shows the wing base.",
         exemplar: { visual: "one_pair_wings", label: "One pair" },
         targets: [
@@ -3479,7 +3598,8 @@
         concept: "Butterflies and moths often have scaly wings.",
         childPhrase: "Dusty wings or clear wings?",
         fieldPhrase: "Lepidoptera clues",
-        explanation: "Scaly, powdery wings and resting posture can point toward butterfly or moth direction.",
+        explanation:
+          "Scaly, powdery wings and resting posture can point toward butterfly or moth direction.",
         photoPrompt: "Photograph the wings at rest from above if possible.",
         exemplar: { visual: "scaly_wings", label: "Scaly wings" },
         targets: [
@@ -3579,7 +3699,8 @@
         concept: "Odonates have long bodies, big eyes, and special wing posture.",
         childPhrase: "Dragonfly or damselfly direction?",
         fieldPhrase: "Odonate clues",
-        explanation: "Dragonflies often hold wings open. Damselflies often hold wings closed. Use broad direction first.",
+        explanation:
+          "Dragonflies often hold wings open. Damselflies often hold wings closed. Use broad direction first.",
         photoPrompt: "A top view of resting wings and body is helpful.",
         exemplar: { visual: "dragonfly", label: "Long body" },
         targets: [
@@ -3629,7 +3750,8 @@
         concept: "Bees, wasps, and ants share a family of body-plan clues.",
         childPhrase: "Fuzzy, narrow waist, or elbowed antennae?",
         fieldPhrase: "Hymenopteran clues",
-        explanation: "Fuzzy bodies, pollen baskets, narrow waists, and elbowed antennae can point to bee, wasp, or ant directions.",
+        explanation:
+          "Fuzzy bodies, pollen baskets, narrow waists, and elbowed antennae can point to bee, wasp, or ant directions.",
         photoPrompt: "Use side or top views that show body shape and antennae.",
         exemplar: { visual: "bee_wasp_ant", label: "Bee/wasp/ant" },
         targets: [
@@ -3729,7 +3851,8 @@
         concept: "Color can be a clue, but color alone is weak.",
         childPhrase: "Warning color or hiding shape?",
         fieldPhrase: "Color pattern and camouflage",
-        explanation: "Warning colors, camouflage shape, stripes, spots, and mimicry are observations, not final IDs.",
+        explanation:
+          "Warning colors, camouflage shape, stripes, spots, and mimicry are observations, not final IDs.",
         photoPrompt: "Photograph color pattern together with body shape.",
         exemplar: { visual: "insect", label: "Color pattern" },
         targets: [
@@ -3779,7 +3902,8 @@
         concept: "Some adult insects have no visible wings.",
         childPhrase: "No wings, still insect?",
         fieldPhrase: "Winged vs wingless",
-        explanation: "Ant workers, some beetles, young stages, and other insects may be wingless. Leg count and antennae still matter.",
+        explanation:
+          "Ant workers, some beetles, young stages, and other insects may be wingless. Leg count and antennae still matter.",
         photoPrompt: "Show legs, antennae, and body regions when wings are absent.",
         exemplar: { visual: "insect", label: "Wingless" },
         targets: [
@@ -3829,7 +3953,8 @@
         concept: "Head details can help when the photo is sharp.",
         childPhrase: "What does the head show?",
         fieldPhrase: "Head and eye clues",
-        explanation: "Big eyes, eyes meeting, long snout, face markings, and head width are useful only when visible.",
+        explanation:
+          "Big eyes, eyes meeting, long snout, face markings, and head width are useful only when visible.",
         photoPrompt: "Use a close head photo if the insect is calm enough.",
         exemplar: { visual: "insect", label: "Head clue" },
         targets: [
@@ -3879,7 +4004,8 @@
         concept: "What an insect is doing can be evidence.",
         childPhrase: "What is it doing on the plant?",
         fieldPhrase: "Behavior and host",
-        explanation: "Feeding, pollinating, mining, making galls, or carrying pollen can be useful beginner behavior clues.",
+        explanation:
+          "Feeding, pollinating, mining, making galls, or carrying pollen can be useful beginner behavior clues.",
         photoPrompt: "Show the insect and the plant part it is using.",
         exemplar: { visual: "bee_wasp_ant", label: "On plant" },
         targets: [
@@ -3931,7 +4057,8 @@
         concept: "Eight legs and no antennae point away from insects.",
         childPhrase: "Spider-like or insect-like?",
         fieldPhrase: "Arachnid separation",
-        explanation: "Count legs, check antennae, and look for body blobs before calling something an insect.",
+        explanation:
+          "Count legs, check antennae, and look for body blobs before calling something an insect.",
         photoPrompt: "Use a whole body photo that shows legs and head area.",
         exemplar: { visual: "eight_legs", label: "Eight legs" },
         targets: [
@@ -3981,7 +4108,8 @@
         concept: "Harvestmen look like one body blob with long legs.",
         childPhrase: "One round blob?",
         fieldPhrase: "Harvestman body form",
-        explanation: "Harvestmen are arachnids, not insects. One body blob and long legs are beginner clues.",
+        explanation:
+          "Harvestmen are arachnids, not insects. One body blob and long legs are beginner clues.",
         photoPrompt: "Take a top view showing the body and all legs.",
         exemplar: { visual: "one_blob", label: "One blob" },
         targets: [
@@ -4031,7 +4159,8 @@
         concept: "Tiny round arachnids can still be arachnids.",
         childPhrase: "Tiny but eight-legged?",
         fieldPhrase: "Tick and mite direction",
-        explanation: "Ticks and mites may be tiny and round. Size does not make something an insect.",
+        explanation:
+          "Ticks and mites may be tiny and round. Size does not make something an insect.",
         photoPrompt: "Use safe distance and do not handle ticks for classroom learning.",
         exemplar: { visual: "tick_mite", label: "Tiny arachnid" },
         targets: [
@@ -4081,7 +4210,8 @@
         concept: "Some arachnids are scorpion-like.",
         childPhrase: "Does it have claws or a tail?",
         fieldPhrase: "Scorpion-like body form",
-        explanation: "Large claws, a tail-like end, and a long body can point toward scorpion-like arachnids or lookalikes.",
+        explanation:
+          "Large claws, a tail-like end, and a long body can point toward scorpion-like arachnids or lookalikes.",
         photoPrompt: "Photograph the whole body from a safe distance.",
         exemplar: { visual: "scorpion_like", label: "Scorpion-like" },
         targets: [
@@ -4131,7 +4261,8 @@
         concept: "Silk signs can be clues, but not every spider is in a web.",
         childPhrase: "Do you see silk?",
         fieldPhrase: "Silk evidence",
-        explanation: "Webs, draglines, egg sacs, retreats, and silk sheets can be arachnid evidence when linked to the animal.",
+        explanation:
+          "Webs, draglines, egg sacs, retreats, and silk sheets can be arachnid evidence when linked to the animal.",
         photoPrompt: "Show the animal and the silk sign together if possible.",
         exemplar: { visual: "spider", label: "Silk sign" },
         targets: [
@@ -4181,7 +4312,8 @@
         concept: "Eye patterns can help experts, but beginners should be careful.",
         childPhrase: "Are the eyes clear enough?",
         fieldPhrase: "Eye pattern caution",
-        explanation: "Spider eye patterns can be useful, but they need a sharp close photo and should not replace broad body clues.",
+        explanation:
+          "Spider eye patterns can be useful, but they need a sharp close photo and should not replace broad body clues.",
         photoPrompt: "Use eye clues only when the head is clear and sharp.",
         exemplar: { visual: "spider", label: "Eyes" },
         targets: [
@@ -4231,7 +4363,8 @@
         concept: "Where the spider sits can help describe it.",
         childPhrase: "Where is the spider living?",
         fieldPhrase: "Arachnid microhabitat",
-        explanation: "Flowers, bark, leaf litter, water edges, webs, and ground surfaces can describe the spider's place.",
+        explanation:
+          "Flowers, bark, leaf litter, water edges, webs, and ground surfaces can describe the spider's place.",
         photoPrompt: "Show the spider and its immediate surface or home.",
         exemplar: { visual: "habitat", label: "Spider home" },
         targets: [
@@ -4281,7 +4414,8 @@
         concept: "Egg sacs are observe-only clues.",
         childPhrase: "What is the safe egg-sac move?",
         fieldPhrase: "Egg sac observation",
-        explanation: "Egg sacs can be a spider clue, but they should be left in place and not opened or moved.",
+        explanation:
+          "Egg sacs can be a spider clue, but they should be left in place and not opened or moved.",
         photoPrompt: "Photograph the egg sac and nearby spider if present, without touching.",
         exemplar: { visual: "spider", label: "Egg sac" },
         targets: [
@@ -4331,7 +4465,8 @@
         concept: "Some spiders live near water or on wet edges.",
         childPhrase: "Is water part of the clue?",
         fieldPhrase: "Wet-edge context",
-        explanation: "Water edge, wet rocks, floating plants, and shoreline posture can be useful context for spider-like animals.",
+        explanation:
+          "Water edge, wet rocks, floating plants, and shoreline posture can be useful context for spider-like animals.",
         photoPrompt: "Show the animal and the water-edge surface when safe.",
         exemplar: { visual: "habitat", label: "Water edge" },
         targets: [
@@ -4381,7 +4516,8 @@
         concept: "A shed skin is a sign, not the animal.",
         childPhrase: "Body or shed skin?",
         fieldPhrase: "Molt evidence",
-        explanation: "Arachnids may leave shed skins. They can show body shape, but the live animal may be gone.",
+        explanation:
+          "Arachnids may leave shed skins. They can show body shape, but the live animal may be gone.",
         photoPrompt: "Photograph the shed skin and where it was found.",
         exemplar: { visual: "spider", label: "Shed skin" },
         targets: [
@@ -4431,7 +4567,8 @@
         concept: "Observe arachnids without touching or teasing them.",
         childPhrase: "What is the safe move?",
         fieldPhrase: "Arachnid safety",
-        explanation: "Count legs, photograph body shape, and leave the animal alone. Safety and respect are part of the skill.",
+        explanation:
+          "Count legs, photograph body shape, and leave the animal alone. Safety and respect are part of the skill.",
         photoPrompt: "Use zoom or distance rather than handling.",
         exemplar: { visual: "arachnid", label: "Safe observe" },
         targets: [
@@ -4465,7 +4602,8 @@
             visual: "arachnid",
             sub: "Spider-like animal.",
             skill: "arachnids.safe.broad",
-            feedback: "A broad arachnid answer is enough when safety or photo quality limits detail."
+            feedback:
+              "A broad arachnid answer is enough when safety or photo quality limits detail."
           }
         ],
         photo: {
@@ -4483,7 +4621,8 @@
         concept: "Stems tell you tree, shrub, herb, or vine direction.",
         childPhrase: "Woody or soft?",
         fieldPhrase: "Stem texture and growth form",
-        explanation: "Woody stems persist like twigs or trunks. Non-woody stems are softer and seasonal.",
+        explanation:
+          "Woody stems persist like twigs or trunks. Non-woody stems are softer and seasonal.",
         photoPrompt: "Photograph the base and stems, not only leaves.",
         exemplar: { visual: "tree", label: "Stem" },
         targets: [
@@ -4533,7 +4672,8 @@
         concept: "Grass-like plants need stem and seed-head clues.",
         childPhrase: "Blade, edge, or rush stem?",
         fieldPhrase: "Graminoid clues",
-        explanation: "Grasses, sedges, and rushes can look similar. Stem shape, joints, sheaths, ligules, and spikelets help.",
+        explanation:
+          "Grasses, sedges, and rushes can look similar. Stem shape, joints, sheaths, ligules, and spikelets help.",
         photoPrompt: "Photograph the stem, sheath, and seed head if visible.",
         exemplar: { visual: "grass", label: "Grass-like" },
         targets: [
@@ -4583,7 +4723,8 @@
         concept: "Ferns use fronds and sori instead of flowers.",
         childPhrase: "What kind of frond?",
         fieldPhrase: "Fern form",
-        explanation: "Fern clues include frond division, fiddleheads, fertile fronds, and sori on the underside.",
+        explanation:
+          "Fern clues include frond division, fiddleheads, fertile fronds, and sori on the underside.",
         photoPrompt: "Photograph one whole frond and the underside if sori are present.",
         exemplar: { visual: "fern", label: "Fern frond" },
         targets: [
@@ -4633,7 +4774,8 @@
         concept: "Tiny mats, cushions, crusts, and leaf-like patches need close views.",
         childPhrase: "Moss mat or lichen patch?",
         fieldPhrase: "Cryptogam form",
-        explanation: "Mosses and lichens are small and easy to blur. Growth form and surface matter more than color alone.",
+        explanation:
+          "Mosses and lichens are small and easy to blur. Growth form and surface matter more than color alone.",
         photoPrompt: "Photograph close detail plus the bark, rock, or soil surface.",
         exemplar: { visual: "moss", label: "Mini garden" },
         targets: [
@@ -4683,7 +4825,8 @@
         concept: "Flowers can be arranged in different cluster shapes.",
         childPhrase: "How are the flowers grouped?",
         fieldPhrase: "Flower cluster form",
-        explanation: "Umbels, spikes, racemes, panicles, heads, and solitary flowers are useful beginner cluster clues.",
+        explanation:
+          "Umbels, spikes, racemes, panicles, heads, and solitary flowers are useful beginner cluster clues.",
         photoPrompt: "Step back enough to show the whole flower cluster.",
         exemplar: { visual: "wildflower", label: "Cluster" },
         targets: [
@@ -4733,7 +4876,8 @@
         concept: "Flower symmetry and petal number are broad clues.",
         childPhrase: "Round star or one special side?",
         fieldPhrase: "Flower symmetry",
-        explanation: "Radial flowers match many ways around. Bilateral flowers have one main mirror line.",
+        explanation:
+          "Radial flowers match many ways around. Bilateral flowers have one main mirror line.",
         photoPrompt: "Photograph the flower face-on if safe and possible.",
         exemplar: { visual: "wildflower", label: "Symmetry" },
         targets: [
@@ -4833,7 +4977,8 @@
         concept: "Leaf veins make patterns.",
         childPhrase: "What vein map do you see?",
         fieldPhrase: "Leaf venation",
-        explanation: "Parallel, net-like, palmate, pinnate, and raised veins can all be useful plant clues.",
+        explanation:
+          "Parallel, net-like, palmate, pinnate, and raised veins can all be useful plant clues.",
         photoPrompt: "Use light that shows veins without glare.",
         exemplar: { visual: "wildflower", label: "Veins" },
         targets: [
@@ -4883,7 +5028,8 @@
         concept: "Stem shape and leaf smell can be strong plant clues.",
         childPhrase: "Square, round, aromatic, or milky?",
         fieldPhrase: "Stem and sap clues",
-        explanation: "Square stems, round stems, aromatic crushed leaves, and milky sap are beginner clues when observed safely.",
+        explanation:
+          "Square stems, round stems, aromatic crushed leaves, and milky sap are beginner clues when observed safely.",
         photoPrompt: "Photograph the stem; note odor only if safe and allowed.",
         exemplar: { visual: "wildflower", label: "Stem clue" },
         targets: [
@@ -4933,7 +5079,8 @@
         concept: "Conifers often use needles, scale-like leaves, and cones.",
         childPhrase: "Needles or cones?",
         fieldPhrase: "Conifer fieldmarks",
-        explanation: "Needle bundles, scale-like leaves, cone shape, and cone scales are broad conifer clues.",
+        explanation:
+          "Needle bundles, scale-like leaves, cone shape, and cone scales are broad conifer clues.",
         photoPrompt: "Photograph needles or scale-like leaves and cones if present.",
         exemplar: { visual: "tree", label: "Conifer" },
         targets: [
@@ -4983,7 +5130,8 @@
         concept: "Plant habitat helps explain growth form.",
         childPhrase: "Wet, dry, climbing, or open?",
         fieldPhrase: "Plant habitat context",
-        explanation: "Aquatic, emergent, woodland, meadow, rocky, and climbing contexts can help describe a plant.",
+        explanation:
+          "Aquatic, emergent, woodland, meadow, rocky, and climbing contexts can help describe a plant.",
         photoPrompt: "Pair the plant photo with a wider habitat view when useful.",
         exemplar: { visual: "habitat", label: "Plant place" },
         targets: [
@@ -5033,7 +5181,8 @@
         concept: "Plant IDs need whole form plus parts.",
         childPhrase: "Which plant photos help most?",
         fieldPhrase: "Plant evidence set",
-        explanation: "Whole plant, leaves on stem, flower or fruit, bark or base, and habitat can all help.",
+        explanation:
+          "Whole plant, leaves on stem, flower or fruit, bark or base, and habitat can all help.",
         photoPrompt: "Build a plant photo set without picking or damaging the plant.",
         exemplar: { visual: "whole", label: "Plant set" },
         targets: [
@@ -5043,7 +5192,8 @@
             visual: "whole",
             sub: "Growth form.",
             skill: "plants.photos.whole",
-            feedback: "Whole plant photos show tree, shrub, vine, grass, fern, moss, or wildflower form."
+            feedback:
+              "Whole plant photos show tree, shrub, vine, grass, fern, moss, or wildflower form."
           },
           {
             key: "leaf_node",
@@ -5051,7 +5201,8 @@
             visual: "opposite_leaves",
             sub: "Arrangement clue.",
             skill: "plants.photos.leaf_node",
-            feedback: "Leaves on the stem show opposite, alternate, whorled, or rosette arrangement."
+            feedback:
+              "Leaves on the stem show opposite, alternate, whorled, or rosette arrangement."
           },
           {
             key: "flower_fruit",
@@ -5145,7 +5296,12 @@
       skill: `${trackId}.${spec.id}.photo`,
       question: spec.photo?.question || "What photo helps this fieldmark lesson most?",
       choices: [
-        c("photo", spec.photo?.label || "Helpful fieldmark photo", spec.photo?.visual || "close", "Shows the clue."),
+        c(
+          "photo",
+          spec.photo?.label || "Helpful fieldmark photo",
+          spec.photo?.visual || "close",
+          "Shows the clue."
+        ),
         c("too_specific", "Exact species guess", "close", "Not the classroom goal."),
         c("missing_body", "Photo without the organism", "habitat", "Too little evidence.")
       ],
@@ -5157,9 +5313,9 @@
   }
 
   function generatedLessonsFor(trackId) {
-    return (GENERATED_LANE_MODULES[trackId] || []).slice(0, 10).map((spec) =>
-      makeGeneratedLesson(trackId, spec)
-    );
+    return (GENERATED_LANE_MODULES[trackId] || [])
+      .slice(0, 10)
+      .map((spec) => makeGeneratedLesson(trackId, spec));
   }
 
   TRACKS.forEach((track) => {
@@ -5964,7 +6120,9 @@
   }
 
   function nextLesson(track) {
-    return track.lessons.find((lesson) => !progress.completedLessons[lesson.id]) || track.lessons[0];
+    return (
+      track.lessons.find((lesson) => !progress.completedLessons[lesson.id]) || track.lessons[0]
+    );
   }
 
   function lessonStatus(track, lesson) {
@@ -6096,7 +6254,14 @@
 
   function renderPathNode(track, lesson, index) {
     const status = lessonStatus(track, lesson);
-    const label = status === "complete" ? "Done" : status === "locked" ? "Locked" : status === "current" ? "Next" : "Open";
+    const label =
+      status === "complete"
+        ? "Done"
+        : status === "locked"
+          ? "Locked"
+          : status === "current"
+            ? "Next"
+            : "Open";
     const symbol = status === "complete" ? "OK" : status === "locked" ? String(index + 1) : "Go";
     return `
       <div class="gw-duo-path-row">
@@ -6390,7 +6555,8 @@
 
     progress.totalAttempts += 1;
     if (correct) progress.totalCorrect += 1;
-    if (correct) progress.weakSkills[skillId] = Math.max(0, Number(progress.weakSkills[skillId] || 0) - 1);
+    if (correct)
+      progress.weakSkills[skillId] = Math.max(0, Number(progress.weakSkills[skillId] || 0) - 1);
     else progress.weakSkills[skillId] = Number(progress.weakSkills[skillId] || 0) + 1;
 
     const trackId = lesson.trackId;
@@ -6456,7 +6622,10 @@
     const attempts = state.lessonAnswers.length || lesson.items.length;
     progress.completedLessons[lesson.id] = {
       completedAt: new Date().toISOString(),
-      bestCorrect: Math.max(correct, Number(progress.completedLessons[lesson.id]?.bestCorrect || 0)),
+      bestCorrect: Math.max(
+        correct,
+        Number(progress.completedLessons[lesson.id]?.bestCorrect || 0)
+      ),
       attempts
     };
     progress.lessonStats[lesson.id] = {
@@ -6487,7 +6656,9 @@
 
     try {
       const economy = window.GridWildEconomy;
-      const hasServerBalance = window.__gwState?.player?.wildpoints !== undefined && window.__gwState?.player?.wildpoints !== null;
+      const hasServerBalance =
+        window.__gwState?.player?.wildpoints !== undefined &&
+        window.__gwState?.player?.wildpoints !== null;
       if (!hasServerBalance && economy?.load && economy?.save) {
         const local = economy.load();
         economy.save({

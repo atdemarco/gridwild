@@ -1428,7 +1428,7 @@
 
     const signature = patchCompletenessSignature(patch, bounds, cells.length, stride);
     const cached = state.patchCompletenessCache.get(signature);
-    if (cached) return { ...cached, pending: false };
+    if (cached) return { ...cached, signature, pending: false };
 
     const fallback = patchCompletenessFromCells(cells, {
       sampled: !exact && stride > 1,
@@ -1445,6 +1445,7 @@
       if (!hydrationQueued && !hydrationPending) schedulePatchCompletenessRetry();
       return {
         ...fallback,
+        signature,
         percent: 0,
         observed: null,
         pending: true,
@@ -1452,7 +1453,7 @@
       };
     }
 
-    return fallback;
+    return { ...fallback, signature };
   }
 
   function patchEcologySample(patch, options = {}) {
@@ -1632,9 +1633,11 @@
 
     const sampledCells = representativePatchCompletenessCells(cells);
     const sampled = fallback.sampled === true || sampledCells.length < cells.length;
+    const version = state.patchCompletenessVersion;
     const job = api
       .mergedGeneraRecordForCells(sampledCells, { applyFilters: false })
       .then((record) => {
+        if (version !== state.patchCompletenessVersion) return;
         const metrics = record?.__metrics || {};
         const observed = Math.max(0, Number(metrics.nActiveSquares) || 0);
         const total = sampledCells.length;
@@ -1647,13 +1650,14 @@
           pending: false,
           source: "metadata-shards"
         });
-        render();
+        refreshPatchCompletenessLabels(signature);
       })
       .catch((err) => {
         console.warn("GridWild patch completeness metadata hydration failed:", err);
       })
       .finally(() => {
-        state.patchCompletenessPending.delete(signature);
+        if (state.patchCompletenessPending.get(signature) === job)
+          state.patchCompletenessPending.delete(signature);
       });
 
     state.patchCompletenessPending.set(signature, job);
@@ -3340,8 +3344,33 @@
     }).addTo(targetLayer);
     marker._gwPatchLabel = true;
     marker._gwPatchId = patch.id;
+    marker._gwPatchLabelPatch = patch;
+    marker._gwPatchCompletenessSignature = completeness.signature;
     marker._gwPatchLabelPreferredLatLng = preferredLatLng;
     marker._gwPatchLabelRings = rings;
+  }
+
+  function refreshPatchCompletenessLabels(signature = null) {
+    const updates = [];
+    // render() already rebuilds saved labels. Its untargeted refresh only needs
+    // the temporary overlay; a completed request can update either layer.
+    const groups = signature ? [state.layer, state.peekLayer] : [state.peekLayer];
+    groups.forEach((group) => {
+      group?.eachLayer?.((marker) => {
+        if (
+          marker._gwPatchLabel &&
+          marker._gwPatchLabelPatch &&
+          (!signature || marker._gwPatchCompletenessSignature === signature)
+        )
+          updates.push({ group, marker });
+      });
+    });
+    updates.forEach(({ group, marker }) => {
+      group.removeLayer(marker);
+      addPatchCompletenessLabel(marker._gwPatchLabelPatch, marker._gwPatchLabelRings, {
+        layer: group
+      });
+    });
   }
 
   function updatePatchLabelMarker(marker) {
@@ -4195,6 +4224,7 @@
       });
       addPatchCompletenessLabel(patch, rings);
     });
+    refreshPatchCompletenessLabels();
   }
 
   function focusPatch(id, options = {}) {

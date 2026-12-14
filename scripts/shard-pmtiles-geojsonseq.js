@@ -357,13 +357,13 @@ async function main() {
       ].join(" ");
       return `if [[ -s ${quotedOutput} && ${quotedOutput} -nt ${quotedInput} ]]; then echo "Skipping ${shard.id}"; else ${command}; fi`;
     }),
-    "echo \"Done.\""
+    'echo "Done."'
   ];
   await fsp.writeFile(bashPath, `${bashLines.join("\n")}\n`);
 
   const psPath = path.join(assetDir, "pmtiles", "build-shard-pmtiles.ps1");
   const psLines = [
-    "$ErrorActionPreference = \"Stop\"",
+    '$ErrorActionPreference = "Stop"',
     `$script = ${JSON.stringify(windowsPathToWslPath(bashPath))}`,
     "wsl.exe -e bash $script"
   ];

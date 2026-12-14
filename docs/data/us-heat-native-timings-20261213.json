@@ -1,0 +1,15 @@
+{
+  "native_coarse": {
+    "archives": 6990,
+    "bytes": 64550517689,
+    "seconds": 26382.565000000002
+  },
+  "native_fine": {
+    "archives": 2097,
+    "bytes": 9249467427,
+    "seconds": 6779.475999999997
+  },
+  "all_regions": 2103,
+  "all_region_elapsed_seconds": 111637.6599999998,
+  "note": "Last native completion per destination. Some early regions used the slower compiler; region times include all packaging and upload, so they are not coarse-only time."
+}

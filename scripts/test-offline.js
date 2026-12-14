@@ -139,7 +139,7 @@ test("activation removes only old interface caches and keeps unrelated storage",
   assert(app.existing.has("draft-photo-cache"));
   assert(!app.existing.has("gridwild-shell-old"));
 });
-function connectivity() {
+function connectivity({ readyState } = {}) {
   const timers = new Map();
   let counter = 0,
     requests = 0,
@@ -148,7 +148,11 @@ function connectivity() {
     pauses = 0,
     auth = 0,
     backups = 0;
-  const document = Object.assign(new EventTarget(), { hidden: false, getElementById: () => null });
+  const document = Object.assign(new EventTarget(), {
+    hidden: false,
+    readyState,
+    getElementById: () => null
+  });
   const context = Object.assign(new EventTarget(), {
     document,
     navigator: { onLine: true },
@@ -193,6 +197,25 @@ function connectivity() {
     }
   };
 }
+test("cold startup waits for later account scripts before checking the connection once", async () => {
+  const fixture = connectivity({ readyState: "loading" });
+  const bootstrap = fixture.context.startGridWildOnlineBootstrap;
+  delete fixture.context.startGridWildOnlineBootstrap;
+  await fixture.flush(0);
+  assert.equal(fixture.counters().requests, 0);
+  assert.equal(fixture.api.getState().status, "checking");
+  fixture.context.startGridWildOnlineBootstrap = bootstrap;
+  fixture.document.readyState = "interactive";
+  fixture.document.dispatchEvent(new Event("DOMContentLoaded"));
+  await fixture.flush(0);
+  await fixture.api.check();
+  assert.equal(fixture.api.getState().status, "online");
+  fixture.document.dispatchEvent(new Event("DOMContentLoaded"));
+  await fixture.flush(0);
+  assert.equal(fixture.counters().requests, 1);
+  assert.equal(fixture.counters().boots, 1);
+});
+
 test("offline startup makes no network calls and keeps local functions accessible", async () => {
   const fixture = connectivity();
   fixture.context.navigator.onLine = false;

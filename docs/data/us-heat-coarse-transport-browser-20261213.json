@@ -1,0 +1,1643 @@
+{
+  "passed": true,
+  "completed_at": "2026-12-13T16:05:41.980Z",
+  "live_changed": false,
+  "uploads": 0,
+  "account_backend": "local fixture",
+  "heat_data": "local controlled A/B",
+  "basemap": "read-only CDN",
+  "raster_backend": "Software canvas for deterministic pixel readback; no GPU/CPU rounding transitions",
+  "checks": [
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "georgetown-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "baseline",
+      "area": "georgetown",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "severna-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "baseline",
+      "area": "severna",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "san-francisco-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "baseline",
+      "area": "san-francisco",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "anchorage-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "baseline",
+      "area": "anchorage",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-16.4",
+      "zoom": 16.4,
+      "bin": 4,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "honolulu-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "baseline",
+      "area": "honolulu",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "forced-4",
+      "zoom": 17,
+      "bin": 4,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "forced-8",
+      "zoom": 17,
+      "bin": 8,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "forced-16",
+      "zoom": 17,
+      "bin": 16,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "forced-32",
+      "zoom": 17,
+      "bin": 32,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "forced-64",
+      "zoom": 17,
+      "bin": 64,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "forced-128",
+      "zoom": 17,
+      "bin": 128,
+      "transport": [16],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "lens-dominantlife",
+      "zoom": 14,
+      "bin": 8,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "lens-seasonalpulse",
+      "zoom": 14,
+      "bin": 8,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "desktop-11",
+      "zoom": 11,
+      "bin": 128,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "desktop-14",
+      "zoom": 14,
+      "bin": 16,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "baseline",
+      "case": "desktop-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "georgetown-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "optimized",
+      "area": "georgetown",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "severna-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "optimized",
+      "area": "severna",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "san-francisco-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "optimized",
+      "area": "san-francisco",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-16.4",
+      "zoom": 16.4,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "anchorage-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "optimized",
+      "area": "anchorage",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-10.8",
+      "zoom": 10.8,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-11.2",
+      "zoom": 11.2,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-13.65",
+      "zoom": 13.65,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-14",
+      "zoom": 14,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-16.4",
+      "zoom": 16.4,
+      "bin": 4,
+      "transport": [15],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "honolulu-19",
+      "zoom": 19,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "fine details stay available",
+      "variant": "optimized",
+      "area": "honolulu",
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "forced-4",
+      "zoom": 17,
+      "bin": 4,
+      "transport": [15],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "forced-8",
+      "zoom": 17,
+      "bin": 8,
+      "transport": [14],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "forced-16",
+      "zoom": 17,
+      "bin": 16,
+      "transport": [13],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "forced-32",
+      "zoom": 17,
+      "bin": 32,
+      "transport": [12],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "forced-64",
+      "zoom": 17,
+      "bin": 64,
+      "transport": [11],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "forced-128",
+      "zoom": 17,
+      "bin": 128,
+      "transport": [10],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "lens-dominantlife",
+      "zoom": 14,
+      "bin": 8,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "lens-seasonalpulse",
+      "zoom": 14,
+      "bin": 8,
+      "transport": null,
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "desktop-11",
+      "zoom": 11,
+      "bin": 128,
+      "transport": [10],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "desktop-14",
+      "zoom": 14,
+      "bin": 16,
+      "transport": [13],
+      "passed": true
+    },
+    {
+      "name": "heat renders completely with correct transport and identical A/B pixels",
+      "variant": "optimized",
+      "case": "desktop-17.6",
+      "zoom": 17.6,
+      "bin": null,
+      "transport": null,
+      "passed": true
+    }
+  ],
+  "results": {
+    "georgetown-10.8": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3215565331,
+        "bin": 64
+      },
+      "baseline_painted": 255,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3215565331,
+        "bin": 64
+      },
+      "optimized_painted": 255
+    },
+    "georgetown-11.2": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 795622336,
+        "bin": 64
+      },
+      "baseline_painted": 255,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 795622336,
+        "bin": 64
+      },
+      "optimized_painted": 255
+    },
+    "georgetown-13.65": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3923817640,
+        "bin": 8
+      },
+      "baseline_painted": 7094,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3923817640,
+        "bin": 8
+      },
+      "optimized_painted": 7094
+    },
+    "georgetown-14": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3093327940,
+        "bin": 8
+      },
+      "baseline_painted": 7007,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3093327940,
+        "bin": 8
+      },
+      "optimized_painted": 7007
+    },
+    "georgetown-16.4": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2735870089,
+        "bin": null
+      },
+      "baseline_painted": 8938,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2735870089,
+        "bin": null
+      },
+      "optimized_painted": 8938
+    },
+    "georgetown-17.6": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1921701542,
+        "bin": null
+      },
+      "baseline_painted": 5129,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1921701542,
+        "bin": null
+      },
+      "optimized_painted": 5129
+    },
+    "georgetown-19": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1567684416,
+        "bin": null
+      },
+      "baseline_painted": 1390,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1567684416,
+        "bin": null
+      },
+      "optimized_painted": 1390
+    },
+    "severna-10.8": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3240048926,
+        "bin": 64
+      },
+      "baseline_painted": 145,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3240048926,
+        "bin": 64
+      },
+      "optimized_painted": 145
+    },
+    "severna-11.2": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2610922097,
+        "bin": 64
+      },
+      "baseline_painted": 145,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2610922097,
+        "bin": 64
+      },
+      "optimized_painted": 145
+    },
+    "severna-13.65": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1565274904,
+        "bin": 8
+      },
+      "baseline_painted": 597,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1565274904,
+        "bin": 8
+      },
+      "optimized_painted": 597
+    },
+    "severna-14": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 875554580,
+        "bin": 8
+      },
+      "baseline_painted": 327,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 875554580,
+        "bin": 8
+      },
+      "optimized_painted": 323
+    },
+    "severna-16.4": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 482971851,
+        "bin": null
+      },
+      "baseline_painted": 112,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 482971851,
+        "bin": null
+      },
+      "optimized_painted": 112
+    },
+    "severna-17.6": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 4008712347,
+        "bin": null
+      },
+      "baseline_painted": 63,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 4008712347,
+        "bin": null
+      },
+      "optimized_painted": 63
+    },
+    "severna-19": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 680905745,
+        "bin": null
+      },
+      "baseline_painted": 21,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 680905745,
+        "bin": null
+      },
+      "optimized_painted": 21
+    },
+    "san-francisco-10.8": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1384260098,
+        "bin": 64
+      },
+      "baseline_painted": 197,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1384260098,
+        "bin": 64
+      },
+      "optimized_painted": 197
+    },
+    "san-francisco-11.2": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 4263235348,
+        "bin": 64
+      },
+      "baseline_painted": 197,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 4263235348,
+        "bin": 64
+      },
+      "optimized_painted": 197
+    },
+    "san-francisco-13.65": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1498250605,
+        "bin": 8
+      },
+      "baseline_painted": 6301,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1498250605,
+        "bin": 8
+      },
+      "optimized_painted": 6301
+    },
+    "san-francisco-14": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3222214110,
+        "bin": 8
+      },
+      "baseline_painted": 6301,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3222214110,
+        "bin": 8
+      },
+      "optimized_painted": 6301
+    },
+    "san-francisco-16.4": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2389909405,
+        "bin": null
+      },
+      "baseline_painted": 3339,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2389909405,
+        "bin": null
+      },
+      "optimized_painted": 3339
+    },
+    "san-francisco-17.6": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3191164987,
+        "bin": null
+      },
+      "baseline_painted": 1413,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3191164987,
+        "bin": null
+      },
+      "optimized_painted": 1413
+    },
+    "san-francisco-19": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3304632705,
+        "bin": null
+      },
+      "baseline_painted": 137,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3304632705,
+        "bin": null
+      },
+      "optimized_painted": 137
+    },
+    "anchorage-10.8": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 616462180,
+        "bin": 64
+      },
+      "baseline_painted": 150,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 616462180,
+        "bin": 64
+      },
+      "optimized_painted": 150
+    },
+    "anchorage-11.2": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3714546882,
+        "bin": 64
+      },
+      "baseline_painted": 150,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3714546882,
+        "bin": 64
+      },
+      "optimized_painted": 150
+    },
+    "anchorage-13.65": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3787272460,
+        "bin": 8
+      },
+      "baseline_painted": 1407,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3787272460,
+        "bin": 8
+      },
+      "optimized_painted": 1407
+    },
+    "anchorage-14": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1691763368,
+        "bin": 8
+      },
+      "baseline_painted": 1373,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1691763368,
+        "bin": 8
+      },
+      "optimized_painted": 1373
+    },
+    "anchorage-16.4": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3043188088,
+        "bin": null
+      },
+      "baseline_painted": 278,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3043188088,
+        "bin": null
+      },
+      "optimized_painted": 278
+    },
+    "anchorage-17.6": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1940014893,
+        "bin": null
+      },
+      "baseline_painted": 103,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1940014893,
+        "bin": null
+      },
+      "optimized_painted": 103
+    },
+    "anchorage-19": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1247620721,
+        "bin": null
+      },
+      "baseline_painted": 12,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1247620721,
+        "bin": null
+      },
+      "optimized_painted": 12
+    },
+    "honolulu-10.8": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1923365072,
+        "bin": 64
+      },
+      "baseline_painted": 168,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1923365072,
+        "bin": 64
+      },
+      "optimized_painted": 168
+    },
+    "honolulu-11.2": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2486764585,
+        "bin": 64
+      },
+      "baseline_painted": 168,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2486764585,
+        "bin": 64
+      },
+      "optimized_painted": 168
+    },
+    "honolulu-13.65": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 128184944,
+        "bin": 8
+      },
+      "baseline_painted": 956,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 128184944,
+        "bin": 8
+      },
+      "optimized_painted": 956
+    },
+    "honolulu-14": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3544525121,
+        "bin": 8
+      },
+      "baseline_painted": 922,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3544525121,
+        "bin": 8
+      },
+      "optimized_painted": 922
+    },
+    "honolulu-16.4": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1675463472,
+        "bin": 4
+      },
+      "baseline_painted": 490,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1675463472,
+        "bin": 4
+      },
+      "optimized_painted": 490
+    },
+    "honolulu-17.6": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1573069922,
+        "bin": null
+      },
+      "baseline_painted": 315,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1573069922,
+        "bin": null
+      },
+      "optimized_painted": 315
+    },
+    "honolulu-19": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2739775257,
+        "bin": null
+      },
+      "baseline_painted": 35,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2739775257,
+        "bin": null
+      },
+      "optimized_painted": 35
+    },
+    "forced-4": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 272797646,
+        "bin": 4
+      },
+      "baseline_painted": 1217,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 272797646,
+        "bin": 4
+      },
+      "optimized_painted": 1236
+    },
+    "forced-8": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1880716857,
+        "bin": 8
+      },
+      "baseline_painted": 408,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 1880716857,
+        "bin": 8
+      },
+      "optimized_painted": 424
+    },
+    "forced-16": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 222116921,
+        "bin": 16
+      },
+      "baseline_painted": 124,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 222116921,
+        "bin": 16
+      },
+      "optimized_painted": 137
+    },
+    "forced-32": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3372564646,
+        "bin": 32
+      },
+      "baseline_painted": 42,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3372564646,
+        "bin": 32
+      },
+      "optimized_painted": 42
+    },
+    "forced-64": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2523645332,
+        "bin": 64
+      },
+      "baseline_painted": 15,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 2523645332,
+        "bin": 64
+      },
+      "optimized_painted": 15
+    },
+    "forced-128": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 4006759475,
+        "bin": 128
+      },
+      "baseline_painted": 6,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 4006759475,
+        "bin": 128
+      },
+      "optimized_painted": 6
+    },
+    "lens-dominantlife": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 695493918,
+        "bin": 8
+      },
+      "baseline_painted": 7094,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 695493918,
+        "bin": 8
+      },
+      "optimized_painted": 7094
+    },
+    "lens-seasonalpulse": {
+      "baseline": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3092604053,
+        "bin": 8
+      },
+      "baseline_painted": 7094,
+      "optimized": {
+        "width": 544,
+        "height": 998,
+        "pixels": 3092604053,
+        "bin": 8
+      },
+      "optimized_painted": 7094
+    },
+    "desktop-11": {
+      "baseline": {
+        "width": 1536,
+        "height": 1056,
+        "pixels": 3796020084,
+        "bin": 128
+      },
+      "baseline_painted": 122,
+      "optimized": {
+        "width": 1536,
+        "height": 1056,
+        "pixels": 3796020084,
+        "bin": 128
+      },
+      "optimized_painted": 122
+    },
+    "desktop-14": {
+      "baseline": {
+        "width": 1536,
+        "height": 1056,
+        "pixels": 3769512655,
+        "bin": 16
+      },
+      "baseline_painted": 2904,
+      "optimized": {
+        "width": 1536,
+        "height": 1056,
+        "pixels": 3769512655,
+        "bin": 16
+      },
+      "optimized_painted": 2904
+    },
+    "desktop-17.6": {
+      "baseline": {
+        "width": 1536,
+        "height": 1056,
+        "pixels": 28033843,
+        "bin": null
+      },
+      "baseline_painted": 7826,
+      "optimized": {
+        "width": 1536,
+        "height": 1056,
+        "pixels": 28033843,
+        "bin": null
+      },
+      "optimized_painted": 7826
+    }
+  },
+  "coarse_read_bytes": {
+    "baseline": 21611068,
+    "optimized": 5617109
+  },
+  "errors": []
+}

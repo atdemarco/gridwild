@@ -1,0 +1,23 @@
+{
+  "schema_version": "gridwild.inat-gbif-overlap-pilot.v1",
+  "checked_at": "2026-12-09T18:30:05.113Z",
+  "reference_export": "observations-729246.csv.zip",
+  "reference_exported_at": "2026-05-10T18:57:03Z",
+  "gbif_source_creation_cutoff": "2026-04-27T22:00:16Z",
+  "scope": "Existing precise public regional iNaturalist export against the US rows of the filtered GBIF publisher Parquet lake. This is not a nationwide missing-record estimate.",
+  "metrics": {
+    "reference_records": 197231,
+    "distinct_shared_observation_ids": 91966,
+    "matched_gbif_rows": 91966,
+    "duplicate_gbif_rows_among_matches": 0,
+    "reference_ids_absent_from_filtered_gbif": 105265,
+    "shared_current_reference_research": 91966,
+    "shared_current_reference_needs_id": 0,
+    "shared_current_reference_casual": 0,
+    "reference_eligible_research": 116135,
+    "reference_eligible_needs_id": 69473,
+    "reference_eligible_casual": 11623,
+    "reference_research_ids_absent_from_filtered_gbif": 24169
+  },
+  "caveat": "Missing Research Grade IDs were measured against the older, filtered local GBIF snapshot. Causes such as licensing, snapshot age and changing precision/eligibility have not been separated; this regional rate is not a national estimate."
+}

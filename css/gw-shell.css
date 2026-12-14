@@ -468,6 +468,83 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   text-transform: uppercase;
 }
 
+.gw-hud-category-title {
+  display: block;
+  color: #e5cf9b;
+  font-size: 9px;
+  font-weight: 850;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.gw-hud-category-title[hidden] {
+  display: none;
+}
+.gw-life-colorbar {
+  position: relative;
+  overflow: hidden;
+}
+.gw-hud-compact-lens-bar.gw-life-colorbar,
+.gw-hud-legend-bar.gw-life-colorbar {
+  height: 24px;
+}
+.gw-life-colorbar > .gw-hud-compact-bar-label,
+.gw-hud-legend.is-categorical .gw-hud-legend-labels,
+.gw-hud-legend.is-categorical .gw-hud-legend-chips,
+.gw-life-colorbar + .gw-legend-axislabels {
+  display: none;
+}
+.gw-life-segments {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.gw-life-segment {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 3px;
+  color: #10170f;
+}
+.gw-life-segment + .gw-life-segment {
+  border-left: 1px solid rgba(0, 0, 0, 0.28);
+}
+.gw-life-segment svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gw-life-colorbar-labeled {
+  height: 46px;
+  border-radius: 6px;
+}
+.gw-life-segment-name {
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 750;
+}
+
+.gw-month-initial {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 10px;
+  font-weight: 850;
+  line-height: 1;
+  text-align: center;
+}
+.gw-month-colorbar.gw-life-colorbar-labeled {
+  height: 28px;
+}
+
 .gw-hud-taxa {
   box-sizing: border-box;
   width: var(--gw-hud-control-width);

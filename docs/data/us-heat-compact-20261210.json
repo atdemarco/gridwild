@@ -1,0 +1,239 @@
+{
+  "date": "2026-12-10",
+  "build_id": "gridwild_us_inat_compact_20261210_v002",
+  "source_build_id": "gridwild_us_inat_pilot_20261210_v001",
+  "source_manifest_sha256": "245dbd6636d14b3ea2739348765431e0ff488150116ae57a00ff59490c8ec76a",
+  "files": 104,
+  "source_files": 184,
+  "bytes": 112805037,
+  "source_bytes": 369607771,
+  "manifest_bytes": 4400,
+  "observations": 209467,
+  "cells": 100470,
+  "saved_bytes": 256802734,
+  "saved_percent": 69.47979835629593,
+  "status": "local_candidate_not_staged_or_live",
+  "browser": {
+    "checks": [
+      {
+        "area": "georgetown",
+        "zoom": 14,
+        "painted": 7007,
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "zoom": 19,
+        "painted": 1390,
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "details_count": 13,
+        "taxa": [
+          "Angiospermae",
+          "Aphididae",
+          "Arthropoda",
+          "Clastoptera",
+          "Diptera",
+          "Diptera",
+          "Diptera",
+          "Geraniaceae",
+          "Helotiales",
+          "Insecta",
+          "Lamiaceae",
+          "Onagraceae"
+        ],
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "zoom": 14,
+        "painted": 327,
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "zoom": 19,
+        "painted": 26,
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "iconic_filter": "Aves",
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "details_count": 1,
+        "taxa": ["American Robin"],
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "zoom": 14,
+        "painted": 6301,
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "zoom": 19,
+        "painted": 137,
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "details_count": 1,
+        "taxa": ["Apiaceae"],
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "zoom": 14,
+        "painted": 1373,
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "zoom": 19,
+        "painted": 11,
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "details_count": 1,
+        "taxa": ["Rosaceae"],
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "zoom": 14,
+        "painted": 930,
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "zoom": 19,
+        "painted": 35,
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "details_count": 1,
+        "taxa": ["Moraceae"],
+        "passed": true
+      },
+      {
+        "compact_csv_and_legacy_urls_disabled": true,
+        "passed": true
+      },
+      {
+        "uncovered_cells_do_not_fetch_legacy_payloads": true,
+        "passed": true
+      },
+      {
+        "metadata_failure_retries_without_legacy_fallback": true,
+        "passed": true
+      }
+    ],
+    "errors": [],
+    "warnings": [
+      "Failed to load iNat ME panel profile: TypeError: Failed to fetch\n    at fetchINatUserProfile (https://www.gridwild.com/js/mobilepanels.js:1828:24)\n    at loadINatUserProfileIntoPanel (https://www.gridwild.com/js/mobilepanels.js:2032:9)\n    at https://www.gridwild.com/js/mobilepanels.js:2706:7",
+      "GridWild metadata shards unavailable. Error: Failed to load GridWild metadata shard manifest: HTTP 503 for https://assets.gridwild.com/previews/gridwild_us_inat_compact_20261210_v002/metadata/regions_manifest.json\n    at fetchJson (https://www.gridwild.com/js/gw-grid-assets.js:388:13)\n    at async https://www.gridwild.com/js/initgrid.js:2025:24\n    at async loadMetadataGeneraChunk (https://www.gridwild.com/js/initgrid.js:2213:20)\n    at async https://www.gridwild.com/js/initgrid.js:2288:29"
+    ],
+    "local_candidate_data": true
+  },
+  "sparse_packing": {
+    "prototype_only": true,
+    "max_gzip_bytes": 196608,
+    "max_json_bytes": 2097152,
+    "reports": [
+      {
+        "area": "-137_45",
+        "source_shards": 16,
+        "shard_count": 10,
+        "cell_count": 42141,
+        "source_gzip_bytes": 933403,
+        "gzip_bytes": 934054,
+        "largest_gzip_bytes": 270265,
+        "merged_packs": 2,
+        "unchanged_oversize_leaves": 1
+      },
+      {
+        "area": "-168_86",
+        "source_shards": 14,
+        "shard_count": 1,
+        "cell_count": 4336,
+        "source_gzip_bytes": 76396,
+        "gzip_bytes": 73111,
+        "largest_gzip_bytes": 73111,
+        "merged_packs": 1,
+        "unchanged_oversize_leaves": 0
+      },
+      {
+        "area": "-176_24",
+        "source_shards": 16,
+        "shard_count": 1,
+        "cell_count": 2732,
+        "source_gzip_bytes": 48999,
+        "gzip_bytes": 45518,
+        "largest_gzip_bytes": 45518,
+        "merged_packs": 1,
+        "unchanged_oversize_leaves": 0
+      },
+      {
+        "area": "-86_47",
+        "source_shards": 32,
+        "shard_count": 11,
+        "cell_count": 51261,
+        "source_gzip_bytes": 1189761,
+        "gzip_bytes": 1186710,
+        "largest_gzip_bytes": 240928,
+        "merged_packs": 3,
+        "unchanged_oversize_leaves": 2
+      },
+      {
+        "area": "-167_83",
+        "source_shards": 263,
+        "shard_count": 87,
+        "cell_count": 848,
+        "source_gzip_bytes": 58175,
+        "gzip_bytes": 29984,
+        "largest_gzip_bytes": 1208,
+        "merged_packs": 61,
+        "unchanged_oversize_leaves": 0
+      },
+      {
+        "area": "-90_40",
+        "source_shards": 779,
+        "shard_count": 202,
+        "cell_count": 10332,
+        "source_gzip_bytes": 298492,
+        "gzip_bytes": 199516,
+        "largest_gzip_bytes": 12590,
+        "merged_packs": 156,
+        "unchanged_oversize_leaves": 0
+      }
+    ]
+  }
+}

@@ -29,6 +29,48 @@ window.GWLenses = (function () {
 
   const DAY_MS = 24 * 60 * 60 * 1000;
 
+  const dominantLifeGroups = Object.freeze(
+    [
+      { iconic: "Plantae", label: "Plants", icon: "leaf", hue: 120 },
+      { iconic: "Aves", label: "Birds", icon: "bird", hue: 210 },
+      { iconic: "Insecta", label: "Insects", icon: "insect", hue: 10 },
+      { iconic: "Fungi", label: "Fungi", icon: "mushroom", hue: 285 },
+      { iconic: "Mammalia", label: "Mammals", icon: "paw", hue: 42 },
+      {
+        iconic: "Unknown",
+        label: "Other",
+        description: "Other or unknown life groups",
+        icon: "other",
+        hue: 0
+      }
+    ].map(Object.freeze)
+  );
+  function dominantLifeGroup(iconic) {
+    return (
+      dominantLifeGroups.find((group) => group.iconic === iconic) ||
+      dominantLifeGroups[dominantLifeGroups.length - 1]
+    );
+  }
+
+  const seasonalityMonths = Object.freeze(
+    [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December"
+    ].map((label, index) =>
+      Object.freeze({ month: index + 1, label, initial: label[0], hue: index * 30 })
+    )
+  );
+
   function parseDateMs(value) {
     if (!value) return 0;
     const ms = Date.parse(`${value}T00:00:00Z`);
@@ -159,13 +201,17 @@ window.GWLenses = (function () {
     dominantlife: {
       title: "Dominant Life",
       subtitle: "Color by leading lifeform.",
-      lines: ["Green = plants", "Blue = birds", "Red = insects", "Purple = fungi", "Gold = mammals"]
+      lines: [
+        "Color = leading life group",
+        "Brightness and opacity = observation volume",
+        "Other = remaining or unknown groups"
+      ]
     },
 
     seasonalpulse: {
       title: "Season Pulse",
       subtitle: "When life peaks here.",
-      lines: ["Hue wheel = Jan → Dec", "Opacity = seasonal strength"]
+      lines: ["Color = peak month (Jan–Dec)", "Opacity = seasonal strength"]
     },
 
     stability: {
@@ -413,14 +459,7 @@ window.GWLenses = (function () {
       const dom = metrics.dominant_iconic || "Unknown";
       const vol = logScale(metrics.count, 30);
 
-      let hue = 0;
-
-      if (dom === "Plantae") hue = 120;
-      else if (dom === "Aves") hue = 210;
-      else if (dom === "Insecta") hue = 10;
-      else if (dom === "Fungi") hue = 285;
-      else if (dom === "Mammalia") hue = 42;
-      else hue = 0;
+      const hue = dominantLifeGroup(dom).hue;
 
       return {
         hue,
@@ -431,10 +470,10 @@ window.GWLenses = (function () {
     },
 
     seasonalpulse(metrics) {
-      const month = metrics.peak_month || 1;
+      const month = seasonalityMonths[Number(metrics.peak_month || 1) - 1] || seasonalityMonths[0];
       const strength = metrics.seasonal_strength || 0;
 
-      const hue = ((month - 1) / 12) * 360;
+      const hue = month.hue;
 
       return {
         hue,
@@ -654,6 +693,8 @@ window.GWLenses = (function () {
 
   return {
     recipes,
+    dominantLifeGroups,
+    seasonalityMonths,
     compose,
     applyHighContrast
   };

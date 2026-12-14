@@ -189,6 +189,7 @@
   }
 
   function catalogFromManifest({ manifest, manifestUrl, source }) {
+    const compact = manifest?.legacy_payloads === false;
     const assetUrl = (manifestKey, fallback) =>
       resolveAssetUrl(normalizeRelativePath(manifest?.[manifestKey] || fallback), manifestUrl);
 
@@ -202,12 +203,12 @@
       },
       urls: {
         manifest: manifestUrl,
-        heat: assetUrl("heat_file", "dc_heat.csv"),
+        heat: compact ? null : assetUrl("heat_file", "dc_heat.csv"),
         observerDictionary: assetUrl("observer_dictionary_file", "observer_dictionary.json"),
         squareSummary: manifest?.square_summary_file
           ? assetUrl("square_summary_file", "squares_genus_summary.json")
           : null,
-        superchunkBase: assetUrl("superchunk_dir", "square_genera_superchunks")
+        superchunkBase: compact ? null : assetUrl("superchunk_dir", "square_genera_superchunks")
       }
     };
   }
@@ -255,8 +256,11 @@
   }
 
   async function fetchDirectManifestCatalog(config) {
+    // A pinned release has no fallback catalog. Allow cold mobile startup to
+    // finish rather than aborting its only source while the interface compiles.
+    const timeoutMs = config.required ? 12000 : CDN_CATALOG_TIMEOUT_MS;
     const pointerOrManifest = await fetchJson(config.url, "GridWild CDN asset pointer", {
-      timeoutMs: CDN_CATALOG_TIMEOUT_MS,
+      timeoutMs,
       forceCacheBust: config.source === "direct-current"
     });
 
@@ -266,7 +270,7 @@
     const manifest = isGridWildManifest(pointerOrManifest)
       ? pointerOrManifest
       : await fetchJson(manifestUrl, "GridWild CDN asset manifest", {
-          timeoutMs: CDN_CATALOG_TIMEOUT_MS,
+          timeoutMs,
           forceCacheBust: config.source === "direct-current"
         });
 
@@ -315,7 +319,7 @@
     const mode = getMode();
     const normalizedMode = normalizeMode(mode);
 
-    state.catalogPromise = (async () => {
+    const job = (async () => {
       if (normalizedMode === "local" || normalizedMode === "local-csv") {
         state.catalog = localCatalog("Forced by gwAssets=local or GW_GRID_ASSET_MODE.");
         return state.catalog;
@@ -360,9 +364,12 @@
         state.catalog = localCatalog(err.message);
         return state.catalog;
       }
-    })();
-
-    return state.catalogPromise;
+    })().catch((error) => {
+      if (state.catalogPromise === job) state.catalogPromise = null;
+      throw error;
+    });
+    state.catalogPromise = job;
+    return job;
   }
 
   async function assetUrl(key) {
@@ -413,7 +420,10 @@
     const catalog = await getCatalog();
     const manifestUrl = catalog.urls.manifest;
     if (!manifestUrl) return null;
-    return new URL(String(relativePath).replace(/^\/+/g, ""), manifestUrl).href;
+    const assetBase = state.manifest?.asset_base_url
+      ? new URL(state.manifest.asset_base_url, manifestUrl).href
+      : manifestUrl;
+    return new URL(String(relativePath).replace(/^\/+/g, ""), assetBase).href;
   }
 
   function rangeFriendlyUrl(url) {
@@ -422,12 +432,16 @@
 
   async function loadManifest() {
     if (state.manifestPromise) return state.manifestPromise;
-    state.manifestPromise = (async () => {
+    const job = (async () => {
       const url = await assetUrl("manifest");
       const manifest = await fetchJson(url, "GridWild asset manifest");
       return cacheManifest(manifest);
-    })();
-    return state.manifestPromise;
+    })().catch((error) => {
+      if (state.manifestPromise === job) state.manifestPromise = null;
+      throw error;
+    });
+    state.manifestPromise = job;
+    return job;
   }
 
   function reset() {
@@ -485,7 +499,10 @@
       if (!file) return null;
       const url = await assetRelativeUrl(file);
       return fetchJson(url, "GridWild metadata shard manifest");
-    })();
+    })().catch((error) => {
+      state.metadataShardManifestPromise = null;
+      throw error;
+    });
     return state.metadataShardManifestPromise;
   }
 
@@ -552,6 +569,17 @@
 
   async function metadataShardsInfo() {
     const shardManifest = await loadMetadataShardManifest();
+    if (shardManifest?.regions?.length) {
+      return {
+        ...shardManifest,
+        regions: await Promise.all(
+          shardManifest.regions.map(async (region) => ({
+            ...region,
+            manifest_url: await assetRelativeUrl(region.manifest_file)
+          }))
+        )
+      };
+    }
     if (!shardManifest?.shards?.length) return null;
 
     return {
@@ -568,6 +596,7 @@
 
   async function superchunkUrl(superIx, superIy) {
     const catalog = await getCatalog();
+    if (!catalog.urls.superchunkBase) return null;
     const base = trimTrailingSlash(catalog.urls.superchunkBase);
     return `${base}/super_${superIx}_${superIy}.json`;
   }

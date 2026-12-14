@@ -1,0 +1,120 @@
+{
+  "schema_version": "gridwild.inat-aws-banked.v1",
+  "status": "national_candidate_built_verified_not_published",
+  "completed_at": "2026-12-10T00:39:21.107Z",
+  "source": {
+    "schema_version": "gridwild.inat-aws-source.v1",
+    "inspected_at": "2026-12-10T00:06:00.592Z",
+    "files": [
+      {
+        "name": "observations.csv.gz",
+        "url": "https://inaturalist-open-data.s3.amazonaws.com/observations.csv.gz",
+        "bytes": 13930099036,
+        "etag": "\"402c6f958d082b143c57ded2fdf89fd9-27\"",
+        "last_modified": "Fri, 27 Nov 2026 22:53:40 GMT"
+      },
+      {
+        "name": "taxa.csv.gz",
+        "url": "https://inaturalist-open-data.s3.amazonaws.com/taxa.csv.gz",
+        "bytes": 40348764,
+        "etag": "\"cb790c5b804ca6f5327f09b0fa705bb7\"",
+        "last_modified": "Fri, 27 Nov 2026 23:32:26 GMT"
+      },
+      {
+        "name": "observers.csv.gz",
+        "url": "https://inaturalist-open-data.s3.amazonaws.com/observers.csv.gz",
+        "bytes": 18195941,
+        "etag": "\"bf578c1f129a0e3291b98f4596f4d271\"",
+        "last_modified": "Fri, 27 Nov 2026 22:58:48 GMT"
+      }
+    ],
+    "photo_downloads": false,
+    "photo_metadata_downloaded": false,
+    "note": "Public monthly metadata objects, pinned individually by ETag. Last-Modified is not an exact observation creation cutoff."
+  },
+  "total_compressed_bytes": 13988643741,
+  "files": [
+    {
+      "name": "taxa.csv.gz",
+      "file_bytes": 40348764,
+      "sha256": "5f6da0abd757044c140f82b909aa2dde6bf80bcfec05a96fd8638684fb71d69c",
+      "expanded_bytes": 192937219,
+      "columns": ["taxon_id", "ancestry", "rank_level", "rank", "name", "active"],
+      "verified_at": "2026-12-10T00:06:03.079Z"
+    },
+    {
+      "name": "observers.csv.gz",
+      "file_bytes": 18195941,
+      "sha256": "0d102ee9a5f132d7ce81d7288eef901a11b8ffc49cc63065e148a60138ec7a71",
+      "expanded_bytes": 34602386,
+      "columns": ["observer_id", "login", "name"],
+      "verified_at": "2026-12-10T00:06:03.970Z"
+    },
+    {
+      "name": "observations.csv.gz",
+      "file_bytes": 13930099036,
+      "sha256": "f3f7984f5e67990608e6e596bfc8fe578196c09cb7fb9e8e85f978136258c96e",
+      "expanded_bytes": 34143520117,
+      "columns": [
+        "observation_uuid",
+        "observer_id",
+        "latitude",
+        "longitude",
+        "positional_accuracy",
+        "taxon_id",
+        "quality_grade",
+        "observed_on",
+        "anomaly_score"
+      ],
+      "verified_at": "2026-12-10T00:39:21.101Z"
+    }
+  ],
+  "observation_photos_downloaded": false,
+  "national_import_complete": true,
+  "live_heat_changed": false,
+  "checked_at": "2026-12-10T04:55:05.614Z",
+  "local_directory": ".netlify/inat-aws-refresh",
+  "background_jobs_running": false,
+  "metadata_scope": "Source metadata banked; 56,317,789 unique US candidate observations and all fine/coarse heat artifacts built and verified locally. Browser tile packaging and publication remain pending.",
+  "national_import_completed_at": "2026-12-10T02:36:20.265Z",
+  "national_core": {
+    "rows": [
+      {
+        "quality_grade": "casual",
+        "records": 2596903,
+        "distinct_ids": 2596903,
+        "unknown_taxon": 67021,
+        "unknown_date": 26055,
+        "minimum_accuracy": 0,
+        "maximum_accuracy": 29
+      },
+      {
+        "quality_grade": "needs_id",
+        "records": 21460596,
+        "distinct_ids": 21460596,
+        "unknown_taxon": 21537,
+        "unknown_date": 0,
+        "minimum_accuracy": 0,
+        "maximum_accuracy": 29
+      },
+      {
+        "quality_grade": "research",
+        "records": 32225243,
+        "distinct_ids": 32225243,
+        "unknown_taxon": 0,
+        "unknown_date": 0,
+        "minimum_accuracy": 0,
+        "maximum_accuracy": 29
+      }
+    ],
+    "verification": {
+      "records": 56282742,
+      "distinct_ids": 56282742
+    },
+    "file_bytes": 3530784346,
+    "sha256": "86893215224ee11a24c8fb27ba25155c76fe0f20f1f657f8f78bef159ae119bd"
+  },
+  "canonical_merge_complete": true,
+  "heat_build_complete": true,
+  "build_summary": "us-biodiversity-build-20261209.json"
+}

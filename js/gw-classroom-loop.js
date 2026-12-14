@@ -739,7 +739,6 @@
       close();
       window.GridWildIdentify?.openIdentifyDialog?.();
     });
-
   }
 
   document.addEventListener("click", (evt) => {

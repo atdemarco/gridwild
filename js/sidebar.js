@@ -636,12 +636,25 @@ function paintLegendFromHeatFunction() {
   const opaque = document.querySelector(".chip-opaque");
 
   const huebar = document.querySelector(".gw-huebar");
+  const categorical = window.GridWildLifeLegend?.paint(huebar, {
+    lens: window.__gwState?.activeLens,
+    labels: true
+  });
+  const hueHeading = huebar?.previousElementSibling;
+  if (hueHeading) {
+    hueHeading.dataset.defaultLabel ||= hueHeading.textContent;
+    hueHeading.textContent = categorical
+      ? window.__gwState?.activeLens === "seasonalpulse"
+        ? "Peak month"
+        : "Life group"
+      : hueHeading.dataset.defaultLabel;
+  }
 
   const lowObsr = window.metricsToFill({ count: 10, species: 8, observers: 1 });
   const midObsr = window.metricsToFill({ count: 10, species: 8, observers: 3 });
   const highObsr = window.metricsToFill({ count: 10, species: 8, observers: 6 });
 
-  if (huebar && lowObsr && midObsr && highObsr) {
+  if (!categorical && huebar && lowObsr && midObsr && highObsr) {
     huebar.style.background = `linear-gradient(
       to right,
       ${lowObsr.fillColor},

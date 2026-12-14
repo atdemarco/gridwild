@@ -1,0 +1,229 @@
+{
+  "date": "2026-12-10",
+  "build_id": "gridwild_us_inat_bundled_20261210_v004",
+  "source_build_id": "gridwild_us_inat_compact_20261210_v002",
+  "source_manifest_sha256": "da3b7f3dc21d4bc0b0cc7f7956c8bc50d1c3ec2f98647a2d90a2ac89625cd19d",
+  "files": 49,
+  "source_files": 104,
+  "bytes": 112776960,
+  "source_bytes": 112805037,
+  "manifest_bytes": 4403,
+  "observations": 209467,
+  "cells": 100470,
+  "saved_bytes": 28077,
+  "status": "isolated_cdn_preview_verified_not_live",
+  "manifest_url": "https://assets.gridwild.com/previews/gridwild_us_inat_bundled_20261210_v004/manifest.json",
+  "candidate_uploaded": true,
+  "app_deployed": false,
+  "live_pointers_unchanged": true,
+  "live_pointers": {
+    "builds/current.json": {
+      "etag": "\"5596e91184ffadf2dd3e91abe48128b7\"",
+      "sha256": "794ca5d9738b7e39a091a1cde44acb649d389198b44a2450dbda711cc7d14548"
+    },
+    "osm/protomaps/shards/current.json": {
+      "etag": "\"6bd0716aaed2ac2d644c8f155e1ee6e0\"",
+      "sha256": "32a5a2e23603f9a547bbb7f853bf9bafd12516c8375dea1e37b84368210e8d5b"
+    }
+  },
+  "cdn": {
+    "files_verified": 49,
+    "metadata_hash_checks": 40,
+    "range_checks": 9,
+    "range_preflight_passed": true
+  },
+  "browser": {
+    "local_candidate_app": true,
+    "local_candidate_data": false,
+    "mobile": {
+      "width": 390,
+      "height": 844
+    },
+    "checks": [
+      {
+        "area": "georgetown",
+        "zoom": 14,
+        "painted": 2924,
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "zoom": 19,
+        "painted": 1390,
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "georgetown",
+        "details_count": 13,
+        "taxa": [
+          "Angiospermae",
+          "Aphididae",
+          "Arthropoda",
+          "Clastoptera",
+          "Diptera",
+          "Diptera",
+          "Diptera",
+          "Geraniaceae",
+          "Helotiales",
+          "Insecta",
+          "Lamiaceae",
+          "Onagraceae"
+        ],
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "zoom": 14,
+        "painted": 169,
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "zoom": 19,
+        "painted": 26,
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "iconic_filter": "Aves",
+        "passed": true
+      },
+      {
+        "area": "severna",
+        "details_count": 1,
+        "taxa": ["American Robin"],
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "zoom": 14,
+        "painted": 6301,
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "zoom": 19,
+        "painted": 137,
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "san-francisco",
+        "details_count": 1,
+        "taxa": ["Apiaceae"],
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "zoom": 14,
+        "painted": 1373,
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "zoom": 19,
+        "painted": 11,
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "anchorage",
+        "details_count": 1,
+        "taxa": ["Rosaceae"],
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "zoom": 14,
+        "painted": 930,
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "zoom": 19,
+        "painted": 35,
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "iconic_filter": "Plantae",
+        "passed": true
+      },
+      {
+        "area": "honolulu",
+        "details_count": 1,
+        "taxa": ["Moraceae"],
+        "passed": true
+      },
+      {
+        "compact_csv_and_legacy_urls_disabled": true,
+        "passed": true
+      },
+      {
+        "uncovered_cells_do_not_fetch_legacy_payloads": true,
+        "passed": true
+      },
+      {
+        "metadata_failure_retries_without_legacy_fallback": true,
+        "passed": true
+      },
+      {
+        "bundle_concurrent_and_cross_piece_cache": true,
+        "passed": true
+      },
+      {
+        "bundle_filtered_render_counts_source_once": true,
+        "source_observations": 31,
+        "original_addresses_visible": 6,
+        "passed": true
+      },
+      {
+        "adjacent_bundle_boundary_lookups": true,
+        "spans": [512, 512],
+        "passed": true
+      },
+      {
+        "failed_bundle_shared_request_recovers": true,
+        "passed": true
+      },
+      {
+        "reset_discards_old_inflight_bundle": true,
+        "passed": true
+      },
+      {
+        "missing_asset_manifest_recovers_correct_bundle_grid": true,
+        "passed": true
+      }
+    ],
+    "errors": [],
+    "warnings": [
+      "Failed to load iNat ME panel profile: TypeError: Failed to fetch\n    at fetchINatUserProfile (https://www.gridwild.com/js/mobilepanels.js:1828:24)\n    at loadINatUserProfileIntoPanel (https://www.gridwild.com/js/mobilepanels.js:2032:9)\n    at https://www.gridwild.com/js/mobilepanels.js:2706:7",
+      "GridWild metadata shards unavailable. Error: Failed to load GridWild metadata shard manifest: HTTP 503 for https://assets.gridwild.com/previews/gridwild_us_inat_bundled_20261210_v004/metadata/regions_manifest.json\n    at fetchJson (https://www.gridwild.com/js/gw-grid-assets.js:394:13)\n    at async https://www.gridwild.com/js/initgrid.js:2030:24\n    at async loadMetadataGeneraChunk (https://www.gridwild.com/js/initgrid.js:2229:20)\n    at async https://www.gridwild.com/js/initgrid.js:2324:29"
+    ],
+    "heat_requests": 220,
+    "heat_response_bytes": 12599242,
+    "heat_transfer_bytes_including_headers": 13551926,
+    "largest_heat_range_bytes": 1212019
+  },
+  "focused_tests": {
+    "passed": 15,
+    "failed": 0
+  },
+  "previous_candidate": {
+    "build_id": "gridwild_us_inat_bundled_20261210_v003",
+    "issue": "CDN cached an earlier 404 for the fine tile catalog; origin bytes verified. Preserved unchanged; fresh v004 prefix used."
+  }
+}

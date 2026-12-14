@@ -766,16 +766,6 @@ window.GridWildHudLegend = (function () {
       { count: 18, species: 10, observers: 3, n_captive: 9 },
       { count: 18, species: 10, observers: 3, n_captive: 18 }
     ],
-    dominantlife: [
-      { count: 18, species: 10, observers: 3, dominant_iconic: "Plantae" },
-      { count: 18, species: 10, observers: 3, dominant_iconic: "Aves" },
-      { count: 18, species: 10, observers: 3, dominant_iconic: "Insecta" }
-    ],
-    seasonalpulse: [
-      { count: 18, species: 10, observers: 3, peak_month: 1, seasonal_strength: 0.75 },
-      { count: 18, species: 10, observers: 3, peak_month: 6, seasonal_strength: 0.75 },
-      { count: 18, species: 10, observers: 3, peak_month: 11, seasonal_strength: 0.75 }
-    ],
     stability: [
       { count: 18, species: 10, observers: 3, month_entropy: 0.2 },
       { count: 18, species: 10, observers: 3, month_entropy: 1.8 },
@@ -925,7 +915,11 @@ window.GridWildHudLegend = (function () {
       })
     );
 
-    if (styles.length >= 3) {
+    const categorical = window.GridWildLifeLegend?.paint($("gwHudLegendBar"), {
+      lens
+    });
+    root.classList.toggle("is-categorical", !!categorical);
+    if (!categorical && styles.length >= 3) {
       $("gwHudLegendBar").style.background =
         `linear-gradient(to right, ${styles[0].fillColor}, ${styles[1].fillColor}, ${styles[2].fillColor})`;
       paintChip($("gwHudLegendChipLow"), styles[0]);
@@ -976,7 +970,21 @@ window.GridWildHudCompactLegend = (function () {
     $("gwHudCompactLegendTitle").textContent = copy.title || lensLabels[lens] || "Overlay";
     if (fogBar) fogBar.hidden = !fogIsEnabled();
 
-    if (styles.length >= 3) {
+    const categorical = window.GridWildLifeLegend?.paint($("gwHudCompactLegendBar"), {
+      lens
+    });
+    const categoryTitle = $("gwHudCompactCategoryTitle");
+    if (categoryTitle) {
+      categoryTitle.hidden = !categorical;
+      categoryTitle.textContent = copy.title || lensLabels[lens] || "Overlay";
+    }
+    root.setAttribute(
+      "aria-label",
+      categorical
+        ? "Open lens picker. " + $("gwHudCompactLegendBar").getAttribute("aria-label")
+        : "Open lens picker"
+    );
+    if (!categorical && styles.length >= 3) {
       $("gwHudCompactLegendBar").style.background =
         `linear-gradient(to right, ${styles[0].fillColor}, ${styles[1].fillColor}, ${styles[2].fillColor})`;
     }

@@ -212,6 +212,9 @@
           aria-label="Open lens picker"
         >
           <div class="gw-hud-compact-scale">
+            <span class="gw-hud-category-title" id="gwHudCompactCategoryTitle" hidden
+              >Dominant Life</span
+            >
             <div class="gw-hud-compact-bar gw-hud-compact-lens-bar" id="gwHudCompactLegendBar">
               <span class="gw-hud-compact-bar-label" id="gwHudCompactLegendTitle">Overlay</span>
             </div>
@@ -949,7 +952,14 @@
     <script src="js/gw-offline-map.js"></script>
     <script src="js/mapinit.js"></script>
     <script src="js/gw-overview-map.js"></script>
+    <script>
+      // Pin the compatible client to the validated national release. Older clients
+      // keep their existing catalog; the shared production pointer is unchanged.
+      window.GW_GRID_ASSET_MANIFEST_URL ||=
+        "https://assets.gridwild.com/previews/gridwild_us_inat_usa_20261213_transport_v002/manifest.sizes-v1.json";
+    </script>
     <script src="js/gw-grid-assets.js"></script>
+    <script src="js/gw-metadata-regions.js"></script>
     <script src="js/initgrid.js"></script>
     <script src="js/gw-fog.js"></script>
     <script src="js/gw-fog-canvas.js"></script>
@@ -975,6 +985,7 @@
     <script src="js/gw-metrics.js"></script>
     <script src="js/gw-pyrite-lake.js"></script>
     <script src="js/gw-lenses.js"></script>
+    <script src="js/gw-life-legend.js"></script>
     <script src="js/location.js"></script>
     <script src="js/gw-location-picker.js"></script>
     <script src="js/sidebar.js"></script>

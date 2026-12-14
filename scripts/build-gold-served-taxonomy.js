@@ -616,11 +616,23 @@ function buildSql({
   const maxObs = Math.max(0, Number.parseInt(args["max-observations"] || "0", 10) || 0);
   const limitSql = maxObs > 0 ? `LIMIT ${maxObs}` : "";
   const threads = Math.max(1, Number.parseInt(args.threads || "4", 10) || 4);
+  const includeUnidentified = Boolean(args["include-unidentified"]);
+  const includeUndated = Boolean(args["include-undated"]);
+  const observerOffset = Math.max(0, Number.parseInt(args["observer-id-offset"] || "0", 10) || 0);
+  const stageExtension = args["stage-format"] === "parquet" ? "parquet" : "csv";
+  const stageFormat =
+    stageExtension === "parquet" ? "FORMAT PARQUET, COMPRESSION ZSTD" : "HEADER, DELIMITER ','";
+  const stageFile = (name) => sqlString(sqlPath(path.join(stageDir, `${name}.${stageExtension}`)));
+  const fallbackRank = includeUnidentified
+    ? "CASE WHEN o.raw_genus_name_norm IS NULL THEN COALESCE(NULLIF(o.taxon_rank,''),'unknown') ELSE 'genus' END"
+    : "'genus'";
 
   return `
 SET threads TO ${threads};
+${args["memory-limit"] ? `SET memory_limit=${sqlString(args["memory-limit"])};` : ""}
 SET preserve_insertion_order = false;
 SET temp_directory = ${sqlString(sqlPath(path.join(stageDir, "duckdb_tmp")))};
+${args["max-temp-size"] ? `SET max_temp_directory_size=${sqlString(args["max-temp-size"])};` : ""}
 
 CREATE OR REPLACE TABLE playable_policy AS
 SELECT *
@@ -647,7 +659,7 @@ SELECT
   END AS raw_iconic_taxon_name,
   COALESCE(NULLIF(order_name, ''), 'Unknown') AS raw_order_name,
   COALESCE(NULLIF(family, ''), 'Unknown') AS raw_family_name,
-  COALESCE(NULLIF(genus, ''), 'Unknown') AS raw_genus_name,
+  ${includeUnidentified ? "COALESCE(NULLIF(genus,''),NULLIF(scientific_name,''),NULLIF(family,''),'Unknown')" : "COALESCE(NULLIF(genus, ''), 'Unknown')"} AS raw_genus_name,
   NULLIF(scientific_name, '') AS raw_scientific_name,
   LOWER(NULLIF(scientific_name, '')) AS raw_scientific_name_norm,
   LOWER(NULLIF(genus, '')) AS raw_genus_name_norm,
@@ -662,10 +674,8 @@ SELECT
 FROM ${readExpr}
 WHERE ${countrySql}
   ${stateSql}
-  AND event_date IS NOT NULL
-  AND event_month BETWEEN 1 AND 12
-  AND genus IS NOT NULL
-  AND genus <> ''
+  ${includeUndated ? "" : "AND event_date IS NOT NULL AND event_month BETWEEN 1 AND 12"}
+  ${includeUnidentified ? "" : "AND genus IS NOT NULL AND genus <> ''"}
 ${limitSql};
 
 CREATE OR REPLACE TABLE gw_gold_policy_candidates AS
@@ -720,8 +730,8 @@ SELECT
   COALESCE(p.playable_group_name, 'Unmapped Taxa') AS playable_group_name,
   COALESCE(p.policy_action, 'raw_genus') AS policy_action,
   COALESCE(p.original_policy_action, 'raw_genus') AS original_policy_action,
-  COALESCE(p.served_rank, 'genus') AS served_rank,
-  COALESCE(p.served_taxon_key, 'raw_genus:' || o.raw_genus_name) AS served_taxon_key,
+  COALESCE(p.served_rank, ${fallbackRank}) AS served_rank,
+  COALESCE(p.served_taxon_key, ${includeUnidentified ? "CASE WHEN o.raw_genus_name_norm IS NULL THEN 'raw_taxon:'||COALESCE(NULLIF(o.taxon_id,''),o.raw_genus_name) ELSE 'raw_genus:'||o.raw_genus_name END" : "'raw_genus:' || o.raw_genus_name"}) AS served_taxon_key,
   COALESCE(p.served_display_name, o.raw_genus_name) AS served_display_name,
   COALESCE(p.playability_score, '') AS playability_score,
   COALESCE(p.reason_codes, '') AS reason_codes,
@@ -747,7 +757,7 @@ LEFT JOIN gw_gold_best_policy p
   ON p.obs_row_id = o.obs_row_id;
 
 CREATE OR REPLACE TABLE gw_gold_observer_dictionary AS
-SELECT row_number() OVER (ORDER BY login) AS observer_id, login
+SELECT row_number() OVER (ORDER BY login)+${observerOffset} AS observer_id, login
 FROM (SELECT DISTINCT login FROM gw_gold_obs_served WHERE login IS NOT NULL AND login <> 'unknown_user') d;
 
 CREATE OR REPLACE TABLE gw_gold_square_summary AS
@@ -801,6 +811,7 @@ WITH grouped AS (
     playability_score,
     reason_codes,
     COUNT(*) AS count,
+    SUM(CASE WHEN event_month IS NULL OR event_month NOT BETWEEN 1 AND 12 THEN 1 ELSE 0 END) AS m00,
     COUNT(DISTINCT COALESCE(raw_scientific_name, raw_genus_name)) AS raw_taxa_count,
     SUM(CASE WHEN event_month = 1 THEN 1 ELSE 0 END) AS m01,
     SUM(CASE WHEN event_month = 2 THEN 1 ELSE 0 END) AS m02,
@@ -887,7 +898,9 @@ GROUP BY served_rank;
 
 CREATE OR REPLACE TABLE gw_gold_validation_metrics AS
 SELECT 'retained_region_observations' AS metric, retained_region_observations::VARCHAR AS value FROM gw_gold_region_counts
-UNION ALL SELECT 'obs_with_served_taxon_date', COUNT(*)::VARCHAR FROM gw_gold_obs_served
+UNION ALL SELECT 'obs_with_served_taxon_date', COUNT(*) FILTER(WHERE event_date IS NOT NULL)::VARCHAR FROM gw_gold_obs_served
+UNION ALL SELECT 'served_observations', COUNT(*)::VARCHAR FROM gw_gold_obs_served
+UNION ALL SELECT 'undated_observations', COUNT(*) FILTER(WHERE event_date IS NULL)::VARCHAR FROM gw_gold_obs_served
 UNION ALL SELECT 'occupied_20ft_squares', COUNT(*)::VARCHAR FROM gw_gold_square_summary
 UNION ALL SELECT 'served_square_taxon_records', COUNT(*)::VARCHAR FROM gw_gold_square_taxa
 UNION ALL SELECT 'superchunks_1024', COUNT(*)::VARCHAR FROM gw_gold_superchunks
@@ -898,28 +911,28 @@ UNION ALL SELECT 'max_obs_per_square', max(count)::VARCHAR FROM gw_gold_square_s
 UNION ALL SELECT metric, value FROM gw_gold_policy_metrics;
 
 COPY (SELECT observer_id, login FROM gw_gold_observer_dictionary ORDER BY observer_id)
-TO ${sqlString(sqlPath(path.join(stageDir, "observer_dictionary.csv")))} (HEADER, DELIMITER ',');
+TO ${stageFile("observer_dictionary")} (${stageFormat});
 
 COPY (SELECT * FROM gw_gold_superchunks ORDER BY super_ix, super_iy)
-TO ${sqlString(sqlPath(path.join(stageDir, "superchunks.csv")))} (HEADER, DELIMITER ',');
+TO ${stageFile("superchunks")} (${stageFormat});
 
 COPY (SELECT * FROM gw_gold_square_summary ORDER BY super_ix, super_iy, ix, iy)
-TO ${sqlString(sqlPath(path.join(stageDir, "square_summary.csv")))} (HEADER, DELIMITER ',');
+TO ${stageFile("square_summary")} (${stageFormat});
 
 COPY (SELECT * FROM gw_gold_square_taxa ORDER BY super_ix, super_iy, ix, iy, count DESC, served_display_name)
-TO ${sqlString(sqlPath(path.join(stageDir, "square_taxa.csv")))} (HEADER, DELIMITER ',');
+TO ${stageFile("square_taxa")} (${stageFormat});
 
 COPY (SELECT * FROM gw_gold_square_observers ORDER BY super_ix, super_iy, ix, iy, observer_rank)
-TO ${sqlString(sqlPath(path.join(stageDir, "square_observers.csv")))} (HEADER, DELIMITER ',');
+TO ${stageFile("square_observers")} (${stageFormat});
 
 COPY (SELECT * FROM gw_gold_validation_metrics ORDER BY metric)
-TO ${sqlString(sqlPath(path.join(stageDir, "validation_metrics.csv")))} (HEADER, DELIMITER ',');
+TO ${stageFile("validation_metrics")} (${stageFormat});
 
 COPY (
   SELECT ix, iy, count, n_genera, n_observers, n_captive, last_observed, median_last10_observed
   FROM gw_gold_square_summary
   ORDER BY ix, iy
-) TO ${sqlString(sqlPath(path.join(stageDir, "dc_heat.csv")))} (HEADER, DELIMITER ',');
+) TO ${stageFile("dc_heat")} (${stageFormat});
 
 COPY (
   SELECT
@@ -932,7 +945,7 @@ COPY (
   FROM gw_gold_obs_served
   GROUP BY policy_action, original_policy_action, served_rank, playable_group_key
   ORDER BY observation_count DESC
-) TO ${sqlString(sqlPath(path.join(stageDir, "policy_rollup_summary.csv")))} (HEADER, DELIMITER ',');
+) TO ${stageFile("policy_rollup_summary")} (${stageFormat});
 `;
 }
 
@@ -1123,7 +1136,8 @@ async function packageServedGold({
           ];
           const count = int(row.count);
           const monthTotal = monthCounts.reduce((sum, value) => sum + value, 0);
-          if (monthTotal !== count) monthCountViolationCount += 1;
+          const unknownDateCount = int(row.m00);
+          if (monthTotal + unknownDateCount !== count) monthCountViolationCount += 1;
           servedTaxonRecordCount += 1;
           return {
             iconic_taxon_name: row.iconic_taxon_name || "Unknown",
@@ -1147,6 +1161,7 @@ async function packageServedGold({
             raw_taxa_count: int(row.raw_taxa_count, 1),
             count,
             month_counts: monthCounts,
+            ...(unknownDateCount ? { unknown_date_count: unknownDateCount } : {}),
             last_observed: row.last_observed || "",
             median_last10_observed: row.median_last10_observed || ""
           };
@@ -1496,12 +1511,14 @@ async function main() {
   );
 }
 
-try {
-  main().catch((err) => {
+if (require.main === module)
+  try {
+    main().catch((err) => {
+      console.error(err.stack || err.message);
+      process.exit(1);
+    });
+  } catch (err) {
     console.error(err.stack || err.message);
     process.exit(1);
-  });
-} catch (err) {
-  console.error(err.stack || err.message);
-  process.exit(1);
-}
+  }
+module.exports = { buildSql, policyRows, writeCsv, packageServedGold };

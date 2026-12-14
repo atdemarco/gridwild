@@ -1617,14 +1617,23 @@ window.__gwMetadataShardPending = window.__gwMetadataShardPending || new Map();
 window.__gwMetadataDictionaries = window.__gwMetadataDictionaries || null;
 window.__gwMetadataShardManifest = window.__gwMetadataShardManifest || null;
 window.__gwMetadataShardUnavailable = window.__gwMetadataShardUnavailable || false;
+window.__gwMetadataGeneration = window.__gwMetadataGeneration || 0;
 
 window.resetGridWildMetadataShards = function resetGridWildMetadataShards() {
+  window.__gwMetadataGeneration++;
+  window.__gwMetadataShardManifest?.__bundles?.clear?.();
   window.GridWildAssets?.reset?.();
   window.__gwMetadataShardManifest = null;
   window.__gwMetadataShardUnavailable = false;
   window.__gwMetadataDictionaries = null;
+  window.__gwMetadataManifestPromise = null;
+  window.__gwObserverDict = null;
+  window.__gwObserverDictPromise = null;
   window.__gwMetadataShardCache?.clear?.();
   window.__gwMetadataShardPending?.clear?.();
+  window.__squareGeneraSuperchunkCache?.clear?.();
+  window.__squareGeneraSuperchunkPending?.clear?.();
+  window.__richGridMetrics?.clear?.();
   scheduleGridHeatCanvasRender?.({ force: true, reason: "metadata-shard-reset" });
   return window.getGridWildHeatDataStats?.() || null;
 };
@@ -1795,6 +1804,7 @@ function legacyStaticHeatCsvFallbackAllowed() {
 }
 
 function shouldSkipLegacyStaticHeatCsv(manifest) {
+  if (manifest?.legacy_payloads === false) return true;
   if (manifest) return false;
   return !legacyStaticHeatCsvFallbackAllowed();
 }
@@ -1802,6 +1812,9 @@ function shouldSkipLegacyStaticHeatCsv(manifest) {
 let staticHeatmapCsvPromise = null;
 
 async function ensureStaticHeatmapCsvLoaded(reason = "fallback", options = {}) {
+  const manifest = await ensureGridWildAssetManifest();
+  if (manifest?.legacy_payloads === false)
+    throw new Error("This release serves heat through map tiles; no legacy CSV is published.");
   if (hasStaticHeatmapCounts()) return window.__staticGridCounts;
   if (
     window.__gwStaticHeatCsvFallbackDisabled === true &&
@@ -1963,16 +1976,23 @@ function scheduleObserverDictionaryWarmLoad(delay = 15000) {
 
 async function loadObserverDictionary() {
   if (window.__gwObserverDict) return window.__gwObserverDict;
+  if (window.__gwObserverDictPromise) return window.__gwObserverDictPromise;
+  const generation = window.__gwMetadataGeneration;
+  const job = (async () => {
+    const url = await getGridAssetUrl("observerDictionary", OBSERVER_DICT_URL);
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      throw new Error(`Failed to load observer dictionary: HTTP ${resp.status} for ${url}`);
+    }
 
-  const url = await getGridAssetUrl("observerDictionary", OBSERVER_DICT_URL);
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    throw new Error(`Failed to load observer dictionary: HTTP ${resp.status} for ${url}`);
-  }
-
-  const data = await resp.json();
-  window.__gwObserverDict = data || {};
-  return window.__gwObserverDict;
+    const data = await resp.json();
+    if (generation === window.__gwMetadataGeneration) window.__gwObserverDict = data || {};
+    return data || {};
+  })().finally(() => {
+    if (window.__gwObserverDictPromise === job) window.__gwObserverDictPromise = null;
+  });
+  window.__gwObserverDictPromise = job;
+  return job;
 }
 
 function parseMetadataShardCoords(shard) {
@@ -1996,38 +2016,72 @@ function parseMetadataShardCoords(shard) {
 async function ensureMetadataShardManifest() {
   if (window.GW_DISABLE_METADATA_SHARDS === true) return null;
   if (window.__gwMetadataShardManifest) return window.__gwMetadataShardManifest;
-  if (window.__gwMetadataShardUnavailable) return null;
-  if (!window.GridWildAssets?.loadMetadataShardManifest) return null;
-
-  try {
-    const manifest = await window.GridWildAssets.loadMetadataShardManifest();
-    if (!manifest?.shards?.length) {
-      window.__gwMetadataShardUnavailable = true;
+  if (window.__gwMetadataShardUnavailable) {
+    if (!window.__gwMetadataShardRetryAt || Date.now() < window.__gwMetadataShardRetryAt)
       return null;
-    }
+    window.__gwMetadataShardUnavailable = false;
+  }
+  if (!window.GridWildAssets?.loadMetadataShardManifest) return null;
+  if (window.__gwMetadataManifestPromise) return window.__gwMetadataManifestPromise;
 
-    const shardIndex = new Map();
-    for (const shard of manifest.shards || []) {
-      const coords = parseMetadataShardCoords(shard);
-      if (coords) {
-        shardIndex.set(`${coords.sx}_${coords.sy}`, {
-          ...shard,
-          sx: coords.sx,
-          sy: coords.sy
+  const generation = window.__gwMetadataGeneration;
+  const job = (async () => {
+    try {
+      const manifest = await window.GridWildAssets.loadMetadataShardManifest();
+      await ensureGridWildAssetManifest();
+      if (generation !== window.__gwMetadataGeneration) return null;
+      if (manifest?.prototype_only === true)
+        throw new Error("Prototype metadata is not a served release");
+      if (!manifest?.shards?.length && !manifest?.regions?.length) {
+        window.__gwMetadataShardUnavailable = true;
+        window.__gwMetadataShardRetryAt = 0;
+        return null;
+      }
+
+      const index = window.GridWildMetadataRegions.createShardIndex(
+        Number(manifest.shard_size),
+        Number(manifest.region_span_cells) || 16384
+      );
+      const indexShards = (shards) =>
+        index.addMany(shards.map((shard) => ({ ...shard, ...parseMetadataShardCoords(shard) })));
+      indexShards(manifest.shards || []);
+      const bundles = window.GridWildMetadataRegions.createBundleCache();
+      window.__gwMetadataShardPending = bundles.pending;
+
+      const loadedManifest = {
+        ...manifest,
+        __shardIndex: index.map,
+        __bundleIndex: index,
+        __bundles: bundles
+      };
+      if (manifest.regions?.length) {
+        loadedManifest.__regions = window.GridWildMetadataRegions.create({
+          manifest,
+          fetchJson: async (file) =>
+            fetchMetadataShardJson(await window.GridWildAssets.assetRelativeUrl(file)),
+          indexShards,
+          indexDictionaries: buildMetadataDictionaryIndex,
+          mergeObservers: async (data) => {
+            if (generation !== window.__gwMetadataGeneration) return;
+            const dict = await loadObserverDictionary();
+            if (generation === window.__gwMetadataGeneration) Object.assign(dict, data);
+          }
         });
       }
+      window.__gwMetadataShardManifest = loadedManifest;
+      return loadedManifest;
+    } catch (err) {
+      if (generation !== window.__gwMetadataGeneration) return null;
+      window.__gwMetadataShardUnavailable = true;
+      window.__gwMetadataShardRetryAt = Date.now() + 3000;
+      console.warn("GridWild metadata shards unavailable.", err);
+      return null;
     }
-
-    window.__gwMetadataShardManifest = {
-      ...manifest,
-      __shardIndex: shardIndex
-    };
-    return window.__gwMetadataShardManifest;
-  } catch (err) {
-    window.__gwMetadataShardUnavailable = true;
-    console.warn("GridWild metadata shards unavailable; falling back to superchunks.", err);
-    return null;
-  }
+  })().finally(() => {
+    if (window.__gwMetadataManifestPromise === job) window.__gwMetadataManifestPromise = null;
+  });
+  window.__gwMetadataManifestPromise = job;
+  return job;
 }
 
 function buildMetadataDictionaryIndex(dictionaries) {
@@ -2050,7 +2104,11 @@ function buildMetadataDictionaryIndex(dictionaries) {
   };
 }
 
-async function loadMetadataDictionaries() {
+async function loadMetadataDictionaries(region = null) {
+  if (region) {
+    const root = await ensureMetadataShardManifest();
+    return root.__regions.dictionary(region);
+  }
   if (window.__gwMetadataDictionaries) return window.__gwMetadataDictionaries;
 
   const manifest = await ensureMetadataShardManifest();
@@ -2064,8 +2122,9 @@ async function loadMetadataDictionaries() {
     );
   }
 
-  window.__gwMetadataDictionaries = buildMetadataDictionaryIndex(await resp.json());
-  return window.__gwMetadataDictionaries;
+  const data = buildMetadataDictionaryIndex(await resp.json());
+  if (window.__gwMetadataShardManifest === manifest) window.__gwMetadataDictionaries = data;
+  return data;
 }
 
 async function fetchMetadataShardJson(url) {
@@ -2115,6 +2174,7 @@ function metadataTaxonRowToGeneraRow(row, dictionaries) {
     reason_codes: Array.isArray(taxon.reason_codes) ? taxon.reason_codes.slice() : [],
     raw_taxa_count: Number(row?.[2]) || 0,
     count: Number(row?.[1]) || 0,
+    unknown_date_count: Number(row?.[6]) || 0,
     last_observed: metadataDate(dictionaries, row?.[3]),
     median_last10_observed: metadataDate(dictionaries, row?.[4]),
     month_counts: Array.isArray(row?.[5])
@@ -2168,45 +2228,65 @@ function metadataCellToSquareRecord(cell, dictionaries) {
 async function loadMetadataGeneraChunk(ix, iy) {
   const manifest = await ensureMetadataShardManifest();
   if (!manifest?.__shardIndex || !window.GridWildAssets?.assetRelativeUrl) return null;
+  await manifest.__regions?.forCell(ix, iy);
 
   const key = getGeneraSuperchunkKey(ix, iy);
   const cache = window.__gwMetadataShardCache;
-  const pending = window.__gwMetadataShardPending;
   if (cache.has(key)) return cache.get(key);
-  if (pending.has(key)) return pending.get(key);
 
   const shard = manifest.__shardIndex.get(key);
   if (!shard?.file) return null;
 
-  const job = (async () => {
-    const dictionaries = await loadMetadataDictionaries();
+  const chunk = await manifest.__bundles.load(shard.__packKey, async () => {
+    const dictionaries = shard.__region
+      ? await manifest.__regions.dictionary(shard.__region)
+      : await loadMetadataDictionaries();
     if (!dictionaries) return null;
 
     const url = await window.GridWildAssets.assetRelativeUrl(shard.file);
     const payload = await fetchMetadataShardJson(url);
+    if (
+      Number(payload.span) !== shard.span ||
+      Number(payload.sx) !== shard.sx ||
+      Number(payload.sy) !== shard.sy ||
+      !Array.isArray(payload.cells)
+    )
+      throw new Error("Metadata payload does not match its bundle catalog");
     const squares = {};
 
     for (const cell of payload?.cells || []) {
+      if (
+        !Number.isSafeInteger(cell[0]) ||
+        !Number.isSafeInteger(cell[1]) ||
+        cell[0] < shard.sx * shard.__baseSpan ||
+        cell[0] >= shard.sx * shard.__baseSpan + shard.span ||
+        cell[1] < shard.sy * shard.__baseSpan ||
+        cell[1] >= shard.sy * shard.__baseSpan + shard.span
+      )
+        throw new Error("Cell outside metadata bundle");
       const rec = metadataCellToSquareRecord(cell, dictionaries);
       if (!rec) continue;
-      squares[encodeGeneraSquareId(Number(cell[0]), Number(cell[1]))] = rec;
+      const id = encodeGeneraSquareId(Number(cell[0]), Number(cell[1]));
+      if (squares[id]) throw new Error("Duplicate cell in metadata bundle");
+      squares[id] = rec;
     }
 
     const chunk = {
       schema: "gridwild.metadata-shard.compat-square-genera.v1",
       source: "metadata_shard",
+      bundle_file: shard.file,
       super_ix: payload?.sx,
       super_iy: payload?.sy,
       squares
     };
-    cache.set(key, chunk);
     return chunk;
-  })().finally(() => {
-    pending.delete(key);
   });
-
-  pending.set(key, job);
-  return job;
+  if (chunk && window.__gwMetadataShardManifest === manifest)
+    for (const alias of manifest.__bundleIndex.keys(shard)) {
+      cache.set(alias, chunk);
+      window.__squareGeneraSuperchunkCache.set(alias, chunk);
+    }
+  return window.__gwMetadataShardManifest === manifest ? chunk : null;
 }
 
 async function loadGenusTaxonomyDictionary() {
@@ -2223,6 +2303,7 @@ async function loadGenusTaxonomyDictionary() {
 }
 
 async function loadGeneraSuperchunk(ix, iy) {
+  const generation = window.__gwMetadataGeneration;
   await ensureGridWildAssetManifest();
   const key = getGeneraSuperchunkKey(ix, iy);
   const cache = window.__squareGeneraSuperchunkCache;
@@ -2241,10 +2322,19 @@ async function loadGeneraSuperchunk(ix, iy) {
 
     try {
       const metadataChunk = await loadMetadataGeneraChunk(ix, iy);
+      if (generation !== window.__gwMetadataGeneration) return null;
       if (metadataChunk) {
         cache.set(key, metadataChunk);
         queueCoarseDataVersionBump("superchunks");
         return metadataChunk;
+      }
+
+      if (window.__gwAssetManifest?.legacy_payloads === false) {
+        if (window.__gwMetadataShardUnavailable)
+          throw new Error(
+            "GridWild cell details are temporarily unavailable; retry when connected."
+          );
+        return null;
       }
 
       const url = await getGeneraSuperchunkUrlAsync(ix, iy);
@@ -2262,7 +2352,7 @@ async function loadGeneraSuperchunk(ix, iy) {
       queueCoarseDataVersionBump("superchunks");
       return data;
     } finally {
-      pending.delete(key);
+      if (pending.get(key) === job) pending.delete(key);
       endGeneraSuperchunkDownloadToast();
     }
   })();
@@ -2317,7 +2407,7 @@ function endGeneraSuperchunkDownloadToast() {
 }
 
 async function ensureGridWildAssetManifest() {
-  if (window.__gwAssetManifest !== undefined) return window.__gwAssetManifest;
+  if (window.__gwAssetManifest) return window.__gwAssetManifest;
   if (!window.GridWildAssets?.loadManifest) {
     window.__gwAssetManifest = null;
     return null;
@@ -2406,7 +2496,7 @@ function hasMetadataShardForGenera(ix, iy) {
   const manifest = window.__gwMetadataShardManifest;
   const key = getGeneraSuperchunkKey(ix, iy);
   const shard = manifest?.__shardIndex?.get?.(key);
-  if (!shard) return false;
+  if (!shard) return Boolean(manifest?.__regions?.regionForCell(ix, iy));
 
   const bbox = Array.isArray(shard.bbox_grid) ? shard.bbox_grid : null;
   if (!bbox || bbox.length < 4) return true;
@@ -2621,17 +2711,19 @@ function requestCoarseRichMetricsForCell(ix, iy, options = {}) {
   }
 
   const superKey = getGeneraSuperchunkKey(ix, iy);
+  const metadataShard = window.__gwMetadataShardManifest?.__shardIndex?.get(superKey);
+  const networkKey = metadataShard?.__packKey || superKey;
   const chunkCached =
     window.__squareGeneraSuperchunkCache?.has?.(superKey) === true ||
     window.__gwMetadataShardCache?.has?.(superKey) === true;
   const chunkPending =
     window.__squareGeneraSuperchunkPending?.has?.(superKey) === true ||
-    window.__gwMetadataShardPending?.has?.(superKey) === true;
+    window.__gwMetadataShardPending?.has?.(networkKey) === true;
 
   if (
     !chunkCached &&
     !chunkPending &&
-    !state.requestedNetworkSuperchunks.has(superKey) &&
+    !state.requestedNetworkSuperchunks.has(networkKey) &&
     state.requestedNetworkSuperchunks.size >= COARSE_HEAT_RICH_VIEW_SUPERCHUNK_BUDGET
   ) {
     return false;
@@ -2639,7 +2731,7 @@ function requestCoarseRichMetricsForCell(ix, iy, options = {}) {
 
   state.requestedCells.add(key);
   state.requestedSuperchunks.add(superKey);
-  if (!chunkCached && !chunkPending) state.requestedNetworkSuperchunks.add(superKey);
+  if (!chunkCached && !chunkPending) state.requestedNetworkSuperchunks.add(networkKey);
 
   let cells = state.queuedBySuperchunk.get(superKey);
   if (!cells) {
@@ -6660,7 +6752,7 @@ window.GridWildCoarsePMTiles =
     async function openSource(assetInfo, modules) {
       const source = new modules.PMTilesCtor(makeRangeSource(assetInfo.url));
       const header = await source.getHeader();
-      return {
+      const info = {
         ...assetInfo,
         source,
         header,
@@ -6669,6 +6761,12 @@ window.GridWildCoarsePMTiles =
         layer: assetInfo.layer || shardInfo?.layer || "gridwild_coarse_cells",
         modules
       };
+      if (info.transport_layout) {
+        for (const level of shardInfo?.levels || []) {
+          getCoarsePMTilesTransportZoom(info, Number(level.bin_size ?? level));
+        }
+      }
+      return info;
     }
 
     function indexLevels(info) {
@@ -6760,7 +6858,9 @@ window.GridWildCoarsePMTiles =
           ...shard,
           id,
           layer: shard.layer || shardInfo?.layer || "gridwild_coarse_cells",
-          payload: shard.payload || shardInfo?.payload || null
+          payload: shard.payload || shardInfo?.payload || null,
+          transport_layout: shard.transport_layout ?? shardInfo?.transport_layout,
+          transport_zoom_by_bin: shard.transport_zoom_by_bin ?? shardInfo?.transport_zoom_by_bin
         },
         modules
       )
@@ -7015,7 +7115,12 @@ window.getGridWildHeatDataStats = function getGridWildHeatDataStats() {
       manifestLoaded: Boolean(window.__gwMetadataShardManifest),
       unavailable: window.__gwMetadataShardUnavailable === true,
       shardCount: window.__gwMetadataShardManifest?.shards?.length || 0,
+      regionCount: window.__gwMetadataShardManifest?.regions?.length || 0,
+      loadedRegions:
+        window.__gwMetadataShardManifest?.regions?.filter((r) => r.__manifest)?.length || 0,
       cachedShards: window.__gwMetadataShardCache?.size || 0,
+      cachedBundles: window.__gwMetadataShardManifest?.__bundles?.cache.size || 0,
+      indexedBundles: window.__gwMetadataShardManifest?.__bundleIndex?.bundleCount || 0,
       pendingShards: window.__gwMetadataShardPending?.size || 0
     }
   };
@@ -8146,6 +8251,32 @@ function precomputedCoarseMetrics(cell) {
   };
 }
 
+function getCoarsePMTilesTransportZoom(info, binSize) {
+  if (!info?.transport_layout) return getPMTilesHeatZoom(info);
+  if (info.transport_layout !== "gridwild.coarse-transport.by-bin.v1") {
+    throw new Error("Unsupported coarse heat transport layout");
+  }
+  const zoom = info.transport_zoom_by_bin?.[binSize];
+  if (!Number.isInteger(zoom) || zoom < info.minZoom || zoom > info.maxZoom) {
+    throw new Error(`Invalid coarse heat transport zoom for grid scale ${binSize}`);
+  }
+  return zoom;
+}
+
+function coarsePMTilesFeaturesForBin(tile, binSize) {
+  if (!tile) return [];
+  if (!tile.featuresByBin) {
+    const groups = new Map();
+    for (const props of tile.features || []) {
+      const bin = Number(props?.bin_size);
+      if (!groups.has(bin)) groups.set(bin, []);
+      groups.get(bin).push(props);
+    }
+    tile.featuresByBin = groups;
+  }
+  return tile.featuresByBin.get(Number(binSize)) || [];
+}
+
 function renderCoarsePMTilesHeatCanvas(options = {}) {
   if (!canUseCoarsePMTilesHeat()) return null;
 
@@ -8215,10 +8346,10 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
 
   const sourceRanges = sources.map((source) => ({
     source,
-    z: getPMTilesHeatZoom(source)
+    z: getCoarsePMTilesTransportZoom(source, binSize)
   }));
   for (const item of sourceRanges) {
-    item.range = getPMTilesHeatTileRange(item.z);
+    item.range = getPMTilesHeatTileRange(item.z, item.source);
   }
   const totalTileCount = sourceRanges.reduce((sum, item) => sum + (item.range.tileCount || 0), 0);
 
@@ -8280,7 +8411,9 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
         }
 
         tileHits += 1;
-        for (const props of tile.features || []) {
+        // The archive contains all six grid scales. Budget and scan the selected
+        // scale only; unrelated scales must not blank an otherwise valid view.
+        for (const props of coarsePMTilesFeaturesForBin(tile, binSize)) {
           featureCount += 1;
           if (featureCount > COARSE_PMTILES_FEATURE_BUDGET) {
             window.GridWildCoarsePMTiles.recordRender?.({
@@ -8389,6 +8522,7 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
     selectedShards: sourceSet?.selectedShards || 0,
     totalTileCount,
     painted,
+    transportZooms: [...new Set(sourceRanges.map((item) => item.z))],
     itemCount: items.length,
     tileHits,
     pendingTiles,
@@ -9148,33 +9282,8 @@ function metadataFilteredHeatSuperchunksForView(startX, endX, startY, endY) {
   if (!index?.size) return [];
 
   const range = visibleFineCellRange(startX, endX, startY, endY);
-  const superchunkSize = getGeneraSuperchunkSize();
-  const startSx = Math.floor(range.minIx / superchunkSize);
-  const endSx = Math.floor(range.maxIx / superchunkSize);
-  const startSy = Math.floor(range.minIy / superchunkSize);
-  const endSy = Math.floor(range.maxIy / superchunkSize);
   const center = getVisualGridFineCell();
-  const centerSx = Math.floor(center.ix / superchunkSize);
-  const centerSy = Math.floor(center.iy / superchunkSize);
-  const shards = [];
-
-  for (let sx = startSx; sx <= endSx; sx++) {
-    for (let sy = startSy; sy <= endSy; sy++) {
-      const key = `${sx}_${sy}`;
-      if (!index.has(key)) continue;
-      shards.push({
-        key,
-        sx,
-        sy,
-        ix: sx * superchunkSize,
-        iy: sy * superchunkSize,
-        distance: Math.abs(sx - centerSx) + Math.abs(sy - centerSy)
-      });
-    }
-  }
-
-  shards.sort((a, b) => a.distance - b.distance || a.sx - b.sx || a.sy - b.sy);
-  return shards;
+  return manifest.__bundleIndex.forRange(range, center);
 }
 
 function getCachedGeneraChunkForSuperKey(superKey) {
@@ -9202,7 +9311,7 @@ function decodeGeneraSquareId(squareId) {
 function requestMetadataFilteredHeatChunk(shard) {
   if (!shard) return;
   if (window.__squareGeneraSuperchunkPending?.has?.(shard.key)) return;
-  if (window.__gwMetadataShardPending?.has?.(shard.key)) return;
+  if (window.__gwMetadataShardPending?.has?.(shard.packKey || shard.key)) return;
 
   loadGeneraSuperchunk(shard.ix, shard.iy)
     .then(() => scheduleGridHeatCanvasRender())
@@ -9392,6 +9501,13 @@ function renderMetadataFilteredHeatCanvas(startX, endX, startY, endY, fogOn) {
   if (!window.__gwMetadataShardManifest?.__shardIndex) return null;
 
   const range = visibleFineCellRange(startX, endX, startY, endY);
+  const regionalLoad = window.__gwMetadataShardManifest.__regions?.loadRange(range);
+  if (regionalLoad) {
+    regionalLoad
+      .then(() => scheduleGridHeatCanvasRender())
+      .catch((err) => console.warn("Regional heat metadata unavailable.", err));
+    return { status: "pending", painted: 0, pendingShards: 1, itemCount: 0 };
+  }
   const shards = metadataFilteredHeatSuperchunksForView(startX, endX, startY, endY);
   if (!shards.length) return { status: "empty", painted: 0, pendingShards: 0, itemCount: 0 };
 
@@ -9552,11 +9668,46 @@ function isPMTilesFineZ19MidBand(z) {
   return Number(z) >= 19 && shouldUsePMTilesFineZ19();
 }
 
-function getPMTilesHeatTileRange(z) {
+function getPMTilesHeatTileRange(z, source = null) {
   const padRatio = PMTILES_HEAT_TILE_PAD_RATIO;
   const bounds = map.getBounds().pad(padRatio);
-  const nw = lngLatToPMTilesTile(bounds.getWest(), bounds.getNorth(), z);
-  const se = lngLatToPMTilesTile(bounds.getEast(), bounds.getSouth(), z);
+  let west = bounds.getWest(),
+    south = bounds.getSouth();
+  let east = bounds.getEast(),
+    north = bounds.getNorth();
+  const coverage = source?.bounds || source?.bbox;
+  if (coverage) {
+    const sourceWest = Number(coverage.west ?? coverage.min_lng ?? coverage[0]);
+    const sourceSouth = Number(coverage.south ?? coverage.min_lat ?? coverage[1]);
+    const sourceEast = Number(coverage.east ?? coverage.max_lng ?? coverage[2]);
+    const sourceNorth = Number(coverage.north ?? coverage.max_lat ?? coverage[3]);
+    if (
+      [sourceWest, sourceSouth, sourceEast, sourceNorth].every(Number.isFinite) &&
+      sourceWest <= sourceEast &&
+      sourceSouth <= sourceNorth
+    ) {
+      // A national view can cross several archives. Request only the tiles that
+      // intersect each archive's geometry, rather than repeating the entire view.
+      west = Math.max(west, sourceWest);
+      south = Math.max(south, sourceSouth);
+      east = Math.min(east, sourceEast);
+      north = Math.min(north, sourceNorth);
+      if (west > east || south > north) {
+        return {
+          startX: 0,
+          endX: -1,
+          startY: 0,
+          endY: -1,
+          cols: 0,
+          rows: 0,
+          tileCount: 0,
+          padRatio
+        };
+      }
+    }
+  }
+  const nw = lngLatToPMTilesTile(west, north, z);
+  const se = lngLatToPMTilesTile(east, south, z);
   const startX = Math.min(nw.x, se.x);
   const endX = Math.max(nw.x, se.x);
   const startY = Math.min(nw.y, se.y);
@@ -9805,7 +9956,7 @@ function renderPMTilesHeatCanvas(options = {}) {
     z: getPMTilesHeatZoom(source)
   }));
   for (const item of sourceRanges) {
-    item.range = getPMTilesHeatTileRange(item.z);
+    item.range = getPMTilesHeatTileRange(item.z, item.source);
   }
   const fineZ19MidBand = sourceRanges.some((item) => isPMTilesFineZ19MidBand(item.z));
   const totalTileCount = sourceRanges.reduce((sum, item) => sum + (item.range.tileCount || 0), 0);

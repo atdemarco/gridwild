@@ -1,0 +1,979 @@
+{
+  "build_id": "gridwild_us_inat_usa_20261210_v001",
+  "manifest_url": "https://assets.gridwild.com/previews/gridwild_us_inat_usa_20261210_v001/manifest.json",
+  "passed": true,
+  "completed_at": "2026-12-13T13:31:15.100Z",
+  "mobile": {
+    "width": 390,
+    "height": 844
+  },
+  "candidate_app_local": true,
+  "candidate_data_real_cdn": true,
+  "account_backend_fixture": true,
+  "live_changed": false,
+  "metrics": {
+    "build_id": "gridwild_us_inat_usa_20261210_v001",
+    "regions": 2103,
+    "observations": 56317789,
+    "cells": 37331006,
+    "objects": 251310,
+    "bytes": 78191113614,
+    "components": {
+      "fine": 9565352907,
+      "coarse": 66762541126,
+      "metadata": 670886107,
+      "dictionaries": 1094831964,
+      "catalogs": 97501510
+    }
+  },
+  "checks": [
+    {
+      "name": "national catalog public bytes match local catalog",
+      "file": "manifest.json",
+      "bytes": 1864,
+      "transfer_encoding": "br",
+      "passed": true
+    },
+    {
+      "name": "national catalog public bytes match local catalog",
+      "file": "pmtiles/shards_manifest.json",
+      "bytes": 1056436,
+      "transfer_encoding": "br",
+      "passed": true
+    },
+    {
+      "name": "national catalog public bytes match local catalog",
+      "file": "coarse_pmtiles/shards_manifest.json",
+      "bytes": 5498272,
+      "transfer_encoding": "br",
+      "passed": true
+    },
+    {
+      "name": "national catalog public bytes match local catalog",
+      "file": "metadata/regions_manifest.json",
+      "bytes": 463820,
+      "transfer_encoding": "br",
+      "passed": true
+    },
+    {
+      "name": "national catalog public bytes match local catalog",
+      "file": "observer_dictionary.json",
+      "bytes": 3,
+      "transfer_encoding": null,
+      "passed": true
+    },
+    {
+      "name": "all national receipt totals agree with verified analytical baseline",
+      "passed": true
+    },
+    {
+      "name": "browser pins the finished national candidate",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "georgetown",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "georgetown",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "georgetown",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "georgetown",
+      "count": 13,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "georgetown",
+      "taxa": 12,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "georgetown",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "georgetown",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "severna",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "severna",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "severna",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "severna",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "severna",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "severna",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "severna",
+      "iconic": "Aves",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "san-francisco",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "san-francisco",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "san-francisco",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "san-francisco",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "san-francisco",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "san-francisco",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "san-francisco",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "anchorage",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "anchorage",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "anchorage",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "anchorage",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "anchorage",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "anchorage",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "anchorage",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "honolulu",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "honolulu",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "honolulu",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "honolulu",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "honolulu",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "honolulu",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "honolulu",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "new-york",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "new-york",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "new-york",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "new-york",
+      "count": 2,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "new-york",
+      "taxa": 2,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "new-york",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "new-york",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "chicago",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "chicago",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "chicago",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "chicago",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "chicago",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "chicago",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "chicago",
+      "iconic": "Insecta",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "florida",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "florida",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "florida",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "florida",
+      "count": 31,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "florida",
+      "taxa": 25,
+      "observers": 10,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "florida",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "florida",
+      "iconic": "Mammalia",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "rural-kansas",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "rural-kansas",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "rural-kansas",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "rural-kansas",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "rural-kansas",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "rural-kansas",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "rural-kansas",
+      "iconic": "Arachnida",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "remote-alaska",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "remote-alaska",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "remote-alaska",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "remote-alaska",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "remote-alaska",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "remote-alaska",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "remote-alaska",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "aleutian",
+      "zoom": 11,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "aleutian",
+      "zoom": 14,
+      "passed": true
+    },
+    {
+      "name": "basemap and heat both render at current location and zoom",
+      "area": "aleutian",
+      "zoom": 19,
+      "passed": true
+    },
+    {
+      "name": "fine vector count matches independent Parquet source",
+      "area": "aleutian",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "name": "organism names, monthly totals, unknown dates and attribution match source",
+      "area": "aleutian",
+      "taxa": 1,
+      "observers": 1,
+      "passed": true
+    },
+    {
+      "name": "warm details reuse the metadata cache",
+      "area": "aleutian",
+      "passed": true
+    },
+    {
+      "name": "organism filter renders from national metadata",
+      "area": "aleutian",
+      "iconic": "Plantae",
+      "passed": true
+    },
+    {
+      "name": "returning across regions keeps correct dictionary bindings",
+      "passed": true
+    },
+    {
+      "name": "empty offshore cell returns no invented data",
+      "passed": true
+    },
+    {
+      "name": "national compact contract prevents bulk CSV and legacy detail fallback",
+      "passed": true
+    },
+    {
+      "name": "concurrent cross-piece lookups share one national bundle download",
+      "passed": true
+    },
+    {
+      "name": "a failed national metadata download can retry",
+      "passed": true
+    },
+    {
+      "name": "late metadata response cannot overwrite reset caches",
+      "passed": true
+    },
+    {
+      "name": "analytical lens works with national data",
+      "lens": "dominantlife",
+      "passed": true
+    },
+    {
+      "name": "analytical lens works with national data",
+      "lens": "seasonalpulse",
+      "passed": true
+    },
+    {
+      "name": "browser has no JavaScript or interception exceptions",
+      "passed": true
+    },
+    {
+      "name": "both production pointers remained unchanged",
+      "passed": true
+    }
+  ],
+  "areas": [
+    {
+      "id": "georgetown",
+      "name": "Georgetown, DC",
+      "lat": 38.911300426652275,
+      "lng": -77.0767210203449,
+      "count": 13,
+      "browser": {
+        "seconds": 33.211,
+        "heat_requests": 94,
+        "response_bytes": 90744357,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 27.712,
+            "heat_requests": 45,
+            "response_bytes": 79998037,
+            "largest_range_bytes": 17458644
+          },
+          {
+            "zoom": 14,
+            "seconds": 3.782,
+            "heat_requests": 18,
+            "response_bytes": 10274424,
+            "largest_range_bytes": 1507143
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.888,
+            "heat_requests": 25,
+            "response_bytes": 56101,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "severna",
+      "name": "Severna Park, Maryland",
+      "lat": 39.07006077603895,
+      "lng": -76.54526260656301,
+      "count": 1,
+      "browser": {
+        "seconds": 12.912,
+        "heat_requests": 67,
+        "response_bytes": 31033530,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 11.354,
+            "heat_requests": 35,
+            "response_bytes": 30270382,
+            "largest_range_bytes": 4556569
+          },
+          {
+            "zoom": 14,
+            "seconds": 1.101,
+            "heat_requests": 15,
+            "response_bytes": 695994,
+            "largest_range_bytes": 137871
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.235,
+            "heat_requests": 15,
+            "response_bytes": 9866,
+            "largest_range_bytes": 6502
+          }
+        ]
+      }
+    },
+    {
+      "id": "san-francisco",
+      "name": "Golden Gate Park, California",
+      "lat": 37.76943569529421,
+      "lng": -122.48621454190028,
+      "count": 1,
+      "browser": {
+        "seconds": 49.213,
+        "heat_requests": 93,
+        "response_bytes": 107136492,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 43.44,
+            "heat_requests": 41,
+            "response_bytes": 95638550,
+            "largest_range_bytes": 11775519
+          },
+          {
+            "zoom": 14,
+            "seconds": 4.762,
+            "heat_requests": 28,
+            "response_bytes": 11407150,
+            "largest_range_bytes": 1184543
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.354,
+            "heat_requests": 20,
+            "response_bytes": 29332,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "anchorage",
+      "name": "Anchorage, Alaska",
+      "lat": 61.218227604567694,
+      "lng": -149.90032355599217,
+      "count": 1,
+      "browser": {
+        "seconds": 3.52,
+        "heat_requests": 65,
+        "response_bytes": 6204048,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 2.555,
+            "heat_requests": 31,
+            "response_bytes": 5167277,
+            "largest_range_bytes": 862401
+          },
+          {
+            "zoom": 14,
+            "seconds": 0.493,
+            "heat_requests": 20,
+            "response_bytes": 940479,
+            "largest_range_bytes": 151196
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.23,
+            "heat_requests": 10,
+            "response_bytes": 21705,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "honolulu",
+      "name": "Honolulu, Hawaii",
+      "lat": 21.309793426734174,
+      "lng": -157.85823563129182,
+      "count": 1,
+      "browser": {
+        "seconds": 6.337,
+        "heat_requests": 65,
+        "response_bytes": 14881349,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 5.043,
+            "heat_requests": 24,
+            "response_bytes": 13147034,
+            "largest_range_bytes": 5116448
+          },
+          {
+            "zoom": 14,
+            "seconds": 0.699,
+            "heat_requests": 18,
+            "response_bytes": 1664597,
+            "largest_range_bytes": 485154
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.339,
+            "heat_requests": 19,
+            "response_bytes": 23217,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "new-york",
+      "name": "Central Park, New York",
+      "lat": 40.782997068538336,
+      "lng": -73.96523873155843,
+      "count": 2,
+      "browser": {
+        "seconds": 25.309,
+        "heat_requests": 80,
+        "response_bytes": 68547875,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 20.532,
+            "heat_requests": 38,
+            "response_bytes": 59933941,
+            "largest_range_bytes": 12336385
+          },
+          {
+            "zoom": 14,
+            "seconds": 4.031,
+            "heat_requests": 18,
+            "response_bytes": 8436333,
+            "largest_range_bytes": 1480090
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.331,
+            "heat_requests": 20,
+            "response_bytes": 33584,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "chicago",
+      "name": "Lincoln Park, Chicago",
+      "lat": 41.921373911374886,
+      "lng": -87.63382342555113,
+      "count": 1,
+      "browser": {
+        "seconds": 14.381,
+        "heat_requests": 79,
+        "response_bytes": 37103111,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 11.894,
+            "heat_requests": 28,
+            "response_bytes": 32295039,
+            "largest_range_bytes": 7227571
+          },
+          {
+            "zoom": 14,
+            "seconds": 1.779,
+            "heat_requests": 21,
+            "response_bytes": 4581559,
+            "largest_range_bytes": 719683
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.351,
+            "heat_requests": 26,
+            "response_bytes": 45847,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "florida",
+      "name": "Orlando, Florida",
+      "lat": 28.53797304788153,
+      "lng": -81.37871396504258,
+      "count": 31,
+      "browser": {
+        "seconds": 10.326,
+        "heat_requests": 69,
+        "response_bytes": 25700650,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 8.175,
+            "heat_requests": 41,
+            "response_bytes": 24178086,
+            "largest_range_bytes": 2772863
+          },
+          {
+            "zoom": 14,
+            "seconds": 1.126,
+            "heat_requests": 18,
+            "response_bytes": 1455555,
+            "largest_range_bytes": 241257
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.23,
+            "heat_requests": 6,
+            "response_bytes": 23692,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "rural-kansas",
+      "name": "Tallgrass prairie, Kansas",
+      "lat": 38.434987619994736,
+      "lng": -96.5580533957086,
+      "count": 1,
+      "browser": {
+        "seconds": 1.844,
+        "heat_requests": 84,
+        "response_bytes": 1384407,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 0.89,
+            "heat_requests": 35,
+            "response_bytes": 821245,
+            "largest_range_bytes": 344022
+          },
+          {
+            "zoom": 14,
+            "seconds": 0.45,
+            "heat_requests": 20,
+            "response_bytes": 511836,
+            "largest_range_bytes": 209902
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.218,
+            "heat_requests": 25,
+            "response_bytes": 26384,
+            "largest_range_bytes": 16384
+          }
+        ]
+      }
+    },
+    {
+      "id": "remote-alaska",
+      "name": "Sparse interior Alaska",
+      "lat": 66.18004332187802,
+      "lng": -149.5221967814261,
+      "count": 1,
+      "browser": {
+        "seconds": 2.853,
+        "heat_requests": 10,
+        "response_bytes": 21194,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 1.733,
+            "heat_requests": 2,
+            "response_bytes": 17289,
+            "largest_range_bytes": 16384
+          },
+          {
+            "zoom": 14,
+            "seconds": 0.228,
+            "heat_requests": 2,
+            "response_bytes": 1721,
+            "largest_range_bytes": 918
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.125,
+            "heat_requests": 2,
+            "response_bytes": 2008,
+            "largest_range_bytes": 1834
+          }
+        ]
+      }
+    },
+    {
+      "id": "aleutian",
+      "name": "Sparse Aleutian Islands, east of the date line",
+      "lat": 51.92513718707967,
+      "lng": 179.60975244784476,
+      "count": 1,
+      "browser": {
+        "seconds": 1.157,
+        "heat_requests": 10,
+        "response_bytes": 21122,
+        "zooms": [
+          {
+            "zoom": 11,
+            "seconds": 0.227,
+            "heat_requests": 2,
+            "response_bytes": 17299,
+            "largest_range_bytes": 16384
+          },
+          {
+            "zoom": 14,
+            "seconds": 0.126,
+            "heat_requests": 2,
+            "response_bytes": 1643,
+            "largest_range_bytes": 925
+          },
+          {
+            "zoom": 19,
+            "seconds": 0.641,
+            "heat_requests": 2,
+            "response_bytes": 2007,
+            "largest_range_bytes": 1833
+          }
+        ]
+      }
+    }
+  ],
+  "errors": [],
+  "heat_requests": 754,
+  "heat_response_bytes": 383076495,
+  "heat_wire_bytes": 387420462,
+  "largest_heat_range_bytes": 17458644,
+  "warning_note": "Expected fixture profile-fetch failure and injected metadata 503 are recorded in the local full report.",
+  "functional_passed": true,
+  "production_promotion_ready": false,
+  "remaining_issue": {
+    "code": "coarse_payload_size",
+    "description": "Dense wide-zoom heat tiles contain all six grid scales together. Reduce per-zoom payloads before mobile production rollout.",
+    "scope": "Coarse delivery optimization; fine tiles and metadata need not be rebuilt."
+  },
+  "traffic_note": "Multi-location synthetic mobile test, including three zooms per area and recovery probes. Response lengths may include cached resources; wire bytes are separately recorded. Not a typical outing or a billed R2 operation count."
+}

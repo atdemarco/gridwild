@@ -5,6 +5,69 @@ const path = require("node:path");
 const vm = require("node:vm");
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 
+function byteRangeFixture(response) {
+  const source = read("js/mapinit.js"),
+    calls = [];
+  const context = {
+    window: { Headers: globalThis.Headers },
+    normalizeGridWildBasemapUrl: (value) => value,
+    gridWildBasemapFetchCacheMode: () => "no-store",
+    publishGridWildBasemapStatus: () => {},
+    recordGridWildBasemapByteServingFailure: (_url, error) => error,
+    fetch: async (_url, options) => {
+      calls.push(options);
+      return response;
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    source.slice(
+      source.indexOf("function createGridWildBasemapRangeSource("),
+      source.indexOf("function createGridWildBasemapPMTilesArchive(")
+    ),
+    context
+  );
+  return {
+    source: context.createGridWildBasemapRangeSource("https://assets.gridwild.com/test.pmtiles"),
+    calls
+  };
+}
+
+test("a server's accidental 163 MB full-file response is canceled before reading its body", async () => {
+  let canceled = false,
+    readBody = false;
+  const { source } = byteRangeFixture({
+    status: 200,
+    headers: new globalThis.Headers({ "Content-Length": "163156608" }),
+    body: {
+      cancel: async () => {
+        canceled = true;
+      }
+    },
+    arrayBuffer: async () => {
+      readBody = true;
+      throw new Error("Must not read the archive");
+    }
+  });
+  await assert.rejects(source.getBytes(0, 16384), /too much content/);
+  assert.equal(canceled, true);
+  assert.equal(readBody, false);
+});
+
+test("a map read requests only its byte slice and accepts a proper partial response", async () => {
+  const { source, calls } = byteRangeFixture({
+    status: 206,
+    headers: new globalThis.Headers({
+      "Content-Length": "16384",
+      "Content-Range": "bytes 0-16383/163156608"
+    }),
+    arrayBuffer: async () => new ArrayBuffer(16384)
+  });
+  const result = await source.getBytes(0, 16384);
+  assert.equal(calls[0].headers.get("Range"), "bytes=0-16383");
+  assert.equal(result.data.byteLength, 16384);
+});
+
 function basemapSelection() {
   const bounds = ([[south, west], [north, east]]) => ({
     isValid: () => [south, west, north, east].every(Number.isFinite),
