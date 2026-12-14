@@ -11,6 +11,11 @@ const { GetObjectCommand } = require("@aws-sdk/client-s3");
 const replacement = process.argv.includes("--coarse-transport");
 const previewIndex = process.argv.indexOf("--app-origin");
 const previewOrigin = previewIndex < 0 ? null : new URL(process.argv[previewIndex + 1]).origin;
+const productionOrigin = process.argv.includes("--production-origin");
+assert(
+  !productionOrigin || previewOrigin,
+  "Production-origin testing requires candidate files from a preview"
+);
 if (previewOrigin) {
   const preview = new URL(previewOrigin);
   assert(
@@ -21,7 +26,9 @@ if (previewOrigin) {
     "Only an optimized candidate on a non-production Netlify preview can be tested"
   );
 }
-const appOrigin = previewOrigin || "https://www.gridwild.com";
+const appOrigin = productionOrigin
+  ? "https://www.gridwild.com"
+  : previewOrigin || "https://www.gridwild.com";
 const config = replacement
   ? require("../config/us-biodiversity-coarse-transport.json")
   : require("../config/us-biodiversity-national.json");
@@ -332,12 +339,16 @@ async function browser() {
         return;
       }
       if (url.origin === appOrigin) {
-        if (previewOrigin && !url.pathname.startsWith("/.netlify/functions/")) {
+        const appFile = !url.pathname.startsWith("/.netlify/functions/");
+        if (previewOrigin && !productionOrigin && appFile) {
           assert.equal(request.method, "GET", "Preview app files are read-only");
           await tab.rpc("Fetch.continueRequest", { requestId, interceptResponse: true });
           return;
         }
-        const r = await fetch(harness.origin + url.pathname + url.search),
+        // Exercise the deployed candidate bytes under the existing allowed CDN
+        // origin. All account calls stay on the fixture; production is untouched.
+        const sourceOrigin = previewOrigin && appFile ? previewOrigin : harness.origin;
+        const r = await fetch(sourceOrigin + url.pathname + url.search),
           body = Buffer.from(await r.arrayBuffer());
         await tab.rpc("Fetch.fulfillRequest", {
           requestId,
@@ -639,6 +650,8 @@ async function main() {
       mobile: { width: 390, height: 844 },
       candidate_app_local: !previewOrigin,
       app_origin: appOrigin,
+      candidate_app_preview_source: previewOrigin,
+      production_origin_simulated: productionOrigin,
       default_release_configuration: !!previewOrigin,
       candidate_data_real_cdn: true,
       account_backend_fixture: true,

@@ -36,7 +36,22 @@ boundary geometry experiment remains reverted.
 
 The packaged preview contains only public application files, not local data banks,
 credentials, browser profiles, development dependencies, or research artifacts.
-Its deployed default configuration will be tested separately before approval.
+The corrected draft package contains 196 files (9.97 MB), including dynamically
+imported map decoders. Every deployed file matches its local SHA-256 fingerprint;
+cache headers and six excluded private/build paths were checked.
+
+The deployed default configuration passed all 95 nationwide browser checks across
+eleven locations, with no JavaScript or interception exceptions. Candidate HTML
+and scripts were fetched from the draft deployment and exercised under the existing
+allowed production origin, with fixture account endpoints. Nothing was published
+at that production origin. See the
+[validation receipt](data/release-preview-validation-20261214.json).
+
+CDN configuration remains untouched. Its existing origin allowlist restricts map
+loading directly from the Netlify preview hostname. This is a preview limitation;
+the tested production origin remains allowed. The draft deployment is
+`6b1ff24b4bdeef20dbcad7a9`, with offline release fingerprint
+`37cca6b7ab642788d2df`. The app implementation is committed as `50f338c1a`.
 
 ## Limits and release gate
 
