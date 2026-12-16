@@ -513,7 +513,8 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 .gw-life-segment + .gw-life-segment {
   border-left: 1px solid rgba(0, 0, 0, 0.28);
 }
-.gw-life-segment svg {
+.gw-life-segment svg,
+.gw-season-marker svg {
   display: block;
   width: 17px;
   height: 17px;
@@ -533,13 +534,19 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   font-weight: 750;
 }
 
-.gw-month-initial {
-  display: block;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: 10px;
-  font-weight: 850;
-  line-height: 1;
-  text-align: center;
+.gw-season-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.gw-season-marker {
+  position: absolute;
+  top: 50%;
+  left: clamp(10px, var(--gw-season-position), calc(100% - 10px));
+  transform: translate(-50%, -50%);
+  color: #10170f;
+  pointer-events: auto;
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.35));
 }
 .gw-month-colorbar.gw-life-colorbar-labeled {
   height: 28px;
@@ -1713,11 +1720,10 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 }
 
 .gw-godseye-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-}
-
-.gw-godseye-label {
-  margin: 0;
+  flex-wrap: wrap;
 }
 
 .gw-clear-fog-btn {
@@ -1735,7 +1741,102 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 
 .gw-togglegrid {
   display: grid;
-  gap: 10px;
+  gap: 1px;
+}
+
+.gw-layer-option {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.gw-layer-option > label {
+  flex: 1;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .gw-togglegrid > .gw-layer-option:is(:hover, :focus-within) {
+    border-radius: 10px;
+    background: rgba(215, 183, 116, 0.1);
+  }
+}
+
+.gw-layer-help {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--gw-jrpg-gold);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.gw-layer-help span {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1px solid var(--gw-jrpg-border-strong);
+  background: rgba(38, 31, 23, 0.85);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.gw-layer-help:is(:hover, :focus-visible, :active) span {
+  background: var(--gw-jrpg-gold);
+  color: #21190f;
+}
+
+.gw-layer-help:focus-visible,
+.gw-layer-help-dialog button:focus-visible {
+  outline: 2px solid var(--gw-jrpg-gold);
+  outline-offset: 1px;
+}
+
+.gw-layer-help-dialog {
+  box-sizing: border-box;
+  width: min(340px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--gw-jrpg-border-strong);
+  border-radius: 18px;
+  background: var(--gw-jrpg-bg);
+  color: var(--gw-jrpg-ink);
+  box-shadow: var(--gw-jrpg-shadow), var(--gw-jrpg-inner);
+  overscroll-behavior: contain;
+}
+
+.gw-layer-help-dialog::backdrop {
+  background: rgba(12, 10, 7, 0.58);
+}
+
+.gw-layer-help-dialog form {
+  padding: 20px;
+}
+
+.gw-layer-help-dialog h2 {
+  margin: 0;
+  color: var(--gw-jrpg-gold);
+  font-size: 18px;
+}
+
+.gw-layer-help-dialog p {
+  margin: 10px 0 18px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.gw-layer-help-dialog .gw-mini-btn {
+  width: 100%;
+  min-height: 42px;
 }
 
 .gw-toggleline {
@@ -1750,7 +1851,8 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 }
 
 .gw-basemap-toggle {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
   align-items: center;
   gap: 6px;
   margin: 0 0 12px;
@@ -1771,7 +1873,7 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 
 .gw-basemap-option {
   position: relative;
-  flex: 1 1 0;
+  display: grid;
   min-width: 0;
 }
 
@@ -1812,10 +1914,6 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   height: 1px;
   opacity: 0;
   pointer-events: none;
-}
-
-.gw-hud-menu-pill-line {
-  min-width: 0;
 }
 
 .gw-hud-menu-pill-toggle {
@@ -1892,6 +1990,24 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px 10px;
+}
+
+#taxaChecklistClone {
+  row-gap: 1px;
+}
+
+@media (max-width: 375px) {
+  .gw-basemap-toggle {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .gw-basemap-label {
+    grid-column: 1 / -1;
+  }
+
+  #taxaChecklistClone {
+    grid-template-columns: 1fr;
+  }
 }
 
 .gw-checklist label {
@@ -2412,6 +2528,7 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 .gw-hud-menu-pill-toggle.is-on {
   border-color: rgba(215, 183, 116, 0.52);
   background: linear-gradient(180deg, rgba(92, 73, 43, 0.88), rgba(49, 36, 20, 0.94));
+  color: var(--gw-jrpg-ink);
 }
 
 .gw-hud-menu-pill {

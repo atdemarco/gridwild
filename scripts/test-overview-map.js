@@ -13,7 +13,11 @@ function overviewFixture() {
   const source = { ready: false, url: "/first.pmtiles" };
   const emit = (name) => (listeners.get(name) || []).forEach((callback) => callback());
   const element = () => ({
-    classList: { toggle() {} },
+    classList: {
+      toggle(name, value) {
+        this[name] = value;
+      }
+    },
     addEventListener(name, callback) {
       this[name] = callback;
     }
@@ -31,12 +35,19 @@ function overviewFixture() {
     timers.set(id, callback);
     return id;
   };
+  const point = (x, y) => ({
+    x,
+    y,
+    subtract: (p) => point(x - p.x, y - p.y),
+    divideBy: (n) => point(x / n, y / n)
+  });
   class MapFixture {
     constructor() {
       this.center = { lat: 38.91, lng: -77.07 };
       this.zoom = 19;
       this.layers = new Set();
       this.listeners = new Map();
+      this.events = [];
     }
     on(names, callback) {
       names.split(" ").forEach((name) => {
@@ -44,7 +55,24 @@ function overviewFixture() {
       });
     }
     emit(name) {
+      this.events.push(name);
       (this.listeners.get(name) || []).forEach((callback) => callback());
+    }
+    fire(name) {
+      this.emit(name);
+    }
+    getPane(name) {
+      assert.equal(name, "mapPane");
+      return this;
+    }
+    getSize() {
+      return point(390, 844);
+    }
+    project(center) {
+      return point(center.lng * 2 ** this.zoom, -center.lat * 2 ** this.zoom);
+    }
+    getPixelOrigin() {
+      return point(600, 800);
     }
     getCenter() {
       return this.center;
@@ -52,8 +80,8 @@ function overviewFixture() {
     getZoom() {
       return this.zoom;
     }
-    getBounds() {
-      return {};
+    getZoomScale(to, from) {
+      return 2 ** (to - from);
     }
     setView(center, zoom) {
       this.center = center;
@@ -77,13 +105,33 @@ function overviewFixture() {
       return this;
     },
     on() {},
-    setBounds() {},
     clearLayers() {}
   });
-  const L = { map: () => inset, layerGroup: () => layer(), rectangle: () => layer() };
+  const viewport = { style: {} };
+  const L = {
+    map: (id, options) => {
+      inset.options = options;
+      return inset;
+    },
+    layerGroup: () => layer(),
+    DomUtil: {
+      create: () => viewport,
+      setPosition(target, position) {
+        const offset = target.getSize().divideBy(2).subtract(position);
+        const origin = target.getPixelOrigin();
+        target.center = {
+          lng: (origin.x + offset.x) / 2 ** target.zoom,
+          lat: -(origin.y + offset.y) / 2 ** target.zoom
+        };
+      }
+    }
+  };
   const window = {
     L,
     map: main,
+    disableLocationLock() {
+      main.unlocked = true;
+    },
     setTimeout: timer,
     clearTimeout: (id) => timers.delete(id),
     addEventListener(name, callback) {
@@ -120,6 +168,7 @@ function overviewFixture() {
     source,
     main,
     inset,
+    viewport,
     calls,
     emit,
     flush,
@@ -166,8 +215,51 @@ test("panning and expanding refresh the basemap for the minimap's own viewport",
   assert.deepEqual(f.inset.center, f.main.center);
   assert.equal(f.inset.zoom, 12);
   const before = f.calls.length;
-  f.elements.get("gwOverviewShell").click({ target: { closest: () => null } });
+  f.inset.emit("click");
   f.flush();
   assert(f.inset.invalidated);
   assert(f.calls.length > before);
 });
+
+for (const expanded of [false, true]) {
+  test(`dragging the ${expanded ? "expanded" : "inset"} Field Map drives one main-map pan`, () => {
+    const { inset, main, viewport, elements, flush } = overviewFixture();
+    assert(inset.options.dragging);
+    if (expanded) inset.emit("click");
+    flush();
+    assert(!main.unlocked);
+
+    // A pending main-map frame must not pull the inset back during a gesture.
+    main.emit("move");
+    main.events.length = 0;
+    inset.emit("dragstart");
+    assert(main.unlocked);
+    const destination = { lat: 38.916513, lng: -77.073071 };
+    inset.center = destination;
+    flush();
+    assert.deepEqual(inset.getCenter(), destination);
+    inset.emit("drag");
+    flush();
+    assert.deepEqual(main.getCenter(), destination);
+    assert.equal(viewport.style.width, `${main.getSize().x / 32}px`);
+    assert.equal(viewport.style.height, `${main.getSize().y / 32}px`);
+    assert.equal(main.getZoom(), 19);
+    assert.equal(inset.getZoom(), 14);
+
+    inset.center = { lat: 38.92, lng: -77.08 };
+    inset.emit("drag");
+    inset.emit("dragend");
+    inset.emit("moveend");
+    elements.get("gwOverviewShell").click({ target: { closest: () => null } });
+    flush();
+    assert.deepEqual(main.events, ["movestart", "move", "move", "moveend"]);
+    assert.deepEqual(main.getCenter(), inset.getCenter());
+    assert.equal(Boolean(elements.get("gwOverviewShell").classList["is-expanded"]), expanded);
+
+    main.setView({ lat: 38.88, lng: -77.04 }, 16);
+    flush();
+    assert.deepEqual(inset.getCenter(), main.getCenter());
+    assert.equal(inset.getZoom(), 12);
+    assert.equal(viewport.style.width, `${main.getSize().x / 16}px`);
+  });
+}

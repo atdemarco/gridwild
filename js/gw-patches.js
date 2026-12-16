@@ -66,9 +66,10 @@
   const PATCH_GROUP_YEAR_DICE_THRESHOLD = 0.04;
   const PATCH_GROUP_YEAR_COVERAGE_THRESHOLD = 0.08;
   const PATCH_GROUP_MIN_INTERSECTION_M2 = 35;
-  const OSM_CLIPPED_GROUP_GAP_M = 36;
-  const OSM_CLIPPED_FALLBACK_GROUP_GAP_M = 8;
   const OSM_CLIPPED_GROUP_SOURCE_ID_LIMIT = 80;
+  // Candidate geometry survives shallow copies into the HUD. Keep the decoded
+  // source tiles out of saved patches and release them with the preview.
+  const patchTileGroups = new WeakMap();
   const PATCH_SUBSCRIPTION_POLL_MS = 10 * 60 * 1000;
   const PATCH_SUBSCRIPTION_INITIAL_DELAY_MS = 4500;
   const PATCH_SUBSCRIPTION_SCAN_LIMIT = 6;
@@ -1823,15 +1824,22 @@
   }
 
   function rawBoundsFromRings(rings = []) {
-    const points = validRingPoints(rings);
-    if (!points.length) return null;
-
-    return {
-      south: Math.min(...points.map((point) => point.lat)),
-      north: Math.max(...points.map((point) => point.lat)),
-      west: Math.min(...points.map((point) => point.lng)),
-      east: Math.max(...points.map((point) => point.lng))
-    };
+    let south = Infinity,
+      north = -Infinity,
+      west = Infinity,
+      east = -Infinity;
+    for (const ring of rings) {
+      for (const point of ring || []) {
+        const lat = Number(point?.lat),
+          lng = Number(point?.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        south = Math.min(south, lat);
+        north = Math.max(north, lat);
+        west = Math.min(west, lng);
+        east = Math.max(east, lng);
+      }
+    }
+    return south === Infinity ? null : { south, north, west, east };
   }
 
   function rawBoundsFromLatLngBounds(bounds) {
@@ -1966,6 +1974,7 @@
   }
 
   function patchGroupEdge(a, b) {
+    if (a.metadata?.basemap_id && b.metadata?.basemap_id) return null;
     const metrics = patchOverlapMetrics(a, b);
     const aYear = isYearINatProjectPatch(a);
     const bYear = isYearINatProjectPatch(b);
@@ -2253,10 +2262,14 @@
       return [patch];
     }
 
-    const rows = await showPatchViewAtLatLng(point, {
+    const discovery = showPatchViewAtLatLng(point, {
       ...options,
+      raisedPoint: point,
       includeINatProjects: options.includeINatProjects === true
     });
+    const runId = state.peekRunId;
+    const rows = await discovery;
+    if (runId !== state.peekRunId) return [];
     const exactPatch = rows.find((row) => pointInRings(point, patchRings(row))) || rows[0] || null;
     if (!exactPatch) return [];
 
@@ -2857,8 +2870,50 @@
   function selectPatch(patch) {
     if (!patch?.id) return;
     const target = patchSelectionTarget(patch);
+    const runId = ++state.peekRunId;
     selectPatchHudLabel(target?.id || patch.id);
     raiseHereForSelectedPatch(target || patch);
+    const seed = patchTileGroups.get(target?.geometry);
+    if (seed && !getPatch(target.id)) {
+      expandRaisedPatch(target, seed, runId).catch((err) =>
+        console.warn("Could not extend the local patch outline:", err)
+      );
+    }
+  }
+
+  async function expandRaisedPatch(patch, seed, runId) {
+    const layer = window.GridWildOsmFeaturesLayer;
+    if (!layer?.readPatchTile) return;
+    const current = () =>
+      state.peekRunId === runId &&
+      state.selectedPatchId === patch.id &&
+      state.peekRows.some((row) => row.geometry === patch.geometry);
+    const result = await window.GridWildPatchTiles.expand(seed, layer.readPatchTile, current);
+    if (!result || !current() || getPatch(patch.id)) return;
+
+    const { group, places } = result;
+    const expanded = patchFromTileGroup(group, buildOsmLabelContext(group.features, places));
+    if (!expanded) return;
+    if (
+      expanded.metadata.osm_label_source !== "own" &&
+      patch.metadata.osm_label_source !== "fallback"
+    ) {
+      expanded.name = patch.name;
+      expanded.metadata.osm_label_source = patch.metadata.osm_label_source;
+    }
+    // Keep the selection stable while updating its geometry, survey and progress.
+    expanded.id = patch.id;
+    expanded.candidate = true;
+    expanded.distance_m = patch.distance_m;
+    const members = new Set(group.features.map((f) => f.id));
+    for (const part of group.parts) for (const id of part.copies || []) members.add(id);
+    const rows = state.peekRows.flatMap((row) => {
+      if (row.geometry === patch.geometry) return [expanded];
+      const other = patchTileGroups.get(row.geometry);
+      return other?.features.every((f) => members.has(f.id)) ? [] : [row];
+    });
+    highlightPatchRows(rows);
+    raiseHereForSelectedPatch(expanded);
   }
 
   function selectPatchHudLabel(patchId) {
@@ -3430,6 +3485,18 @@
     return window.GridWildOsmFeaturesLayer || null;
   }
 
+  // A coverage check returns a promise even on a cache hit. Compare revisions
+  // as well as its result in case another map request finished in the meantime.
+  function watchPatchFeatures() {
+    const source = localOsmFeatureSource();
+    const version = source?.getVersion?.();
+    return (loaded) => {
+      if (source !== localOsmFeatureSource() || loaded === true) return true;
+      if (version == null) return loaded !== false;
+      return version !== source.getVersion();
+    };
+  }
+
   function delay(ms) {
     return new Promise((resolve) => window.setTimeout(resolve, Math.max(0, Number(ms) || 0)));
   }
@@ -3542,13 +3609,13 @@
     const debug = options.debugSummary || null;
     if (debug) debug.osm = {};
     const savedRows = state.patches
+      .filter((patch) => patchTouchesLatLngArea(patch, point, bounds, radiusM))
       .map((patch) => ({
         ...patch,
         is_home_patch: patch.id === state.homePatchId,
         distance_m: distanceToRingsM(point, patchRings(patch)),
         candidate: false
-      }))
-      .filter((patch) => patchTouchesLatLngArea(patch, point, bounds, radiusM));
+      }));
 
     const candidateRows = nearbyOsmPatchCandidates({
       origin: point,
@@ -3559,15 +3626,9 @@
       includeClippedBasemap: true,
       debug: debug?.osm
     });
-    const seen = new Set();
-
-    const rows = [...savedRows, ...candidateRows]
-      .filter((patch) => {
-        if (!patch?.id || seen.has(patch.id)) return false;
-        seen.add(patch.id);
-        return patchTouchesLatLngArea(patch, point, bounds, radiusM);
-      })
-      .sort((a, b) => Number(a.distance_m || Infinity) - Number(b.distance_m || Infinity));
+    const rows = mergePatchRows([...savedRows, ...candidateRows]).sort(
+      (a, b) => Number(a.distance_m || Infinity) - Number(b.distance_m || Infinity)
+    );
     if (debug) {
       debug.pointSearch = {
         bounds: summarizeBounds(bounds),
@@ -3630,8 +3691,17 @@
 
     let skippedOversizeRows = 0;
     let skippedTinyCandidateRows = 0;
+    const oversizedHits = [];
     const filtered = (Array.isArray(rows) ? rows : []).filter((patch) => {
       if (!patchFitsVisibleFov(patch, fovBounds)) {
+        if (
+          options.raisedPoint &&
+          patchTileGroups.has(patch.geometry) &&
+          pointInRings(options.raisedPoint, patchRings(patch))
+        ) {
+          oversizedHits.push(patch);
+          return false;
+        }
         skippedOversizeRows++;
         return false;
       }
@@ -3641,6 +3711,9 @@
       }
       return true;
     });
+    // A reconstructed reserve can extend beyond the screen. Keep it reachable
+    // on direct taps, behind the smaller patches that already fit the view.
+    filtered.push(...oversizedHits);
 
     const debug = options.debugSummary || null;
     if (debug) {
@@ -4031,6 +4104,7 @@
     const debugOptions = debugSummary
       ? { ...options, bounds: searchBounds, debugSummary }
       : { ...options, bounds: searchBounds };
+    const featuresChanged = watchPatchFeatures();
     const featureHydratePromise = searchBounds?.isValid?.()
       ? hydrateLocalPatchFeaturesForBounds(searchBounds, {
           silent: true,
@@ -4044,8 +4118,8 @@
     highlightPatchRows(rows);
 
     if (featureHydratePromise?.then) {
-      await featureHydratePromise;
-      if (state.peekRunId === runId) {
+      const loaded = await featureHydratePromise;
+      if (state.peekRunId === runId && featuresChanged(loaded)) {
         if (debugSummary) debugSummary.phase = "after-osm-hydrate";
         rows = filterPatchRowsForVisibleFov(localPatchesInFov(debugOptions), debugOptions);
         highlightPatchRows(rows);
@@ -4113,15 +4187,15 @@
     const searchBounds = boundsAroundLatLng(point, searchRadiusM);
     const osmFetchBounds = boundsAroundLatLng(point, osmFetchRadiusM);
     const inatBounds = boundsAroundLatLng(point, inatRadiusM);
-    let rows = filterPatchRowsForVisibleFov(
+    const featuresChanged = watchPatchFeatures();
+    const readLocalRows = () =>
       localPatchesAtLatLng(point, {
         ...debugOptions,
         bounds: searchBounds,
         radiusM: searchRadiusM,
         candidateLimit: options.candidateLimit || PATCH_VIEW_OSM_CANDIDATE_LIMIT
-      }),
-      debugOptions
-    );
+      });
+    let rows = filterPatchRowsForVisibleFov(readLocalRows(), debugOptions);
     let hydratedINatRows = [];
     highlightPatchRows(rows);
 
@@ -4133,18 +4207,10 @@
     });
 
     if (featureHydratePromise?.then) {
-      await featureHydratePromise;
-      if (state.peekRunId === runId) {
+      const loaded = await featureHydratePromise;
+      if (state.peekRunId === runId && featuresChanged(loaded)) {
         if (debugSummary) debugSummary.phase = "after-osm-hydrate";
-        rows = filterPatchRowsForVisibleFov(
-          localPatchesAtLatLng(point, {
-            ...debugOptions,
-            bounds: searchBounds,
-            radiusM: searchRadiusM,
-            candidateLimit: options.candidateLimit || PATCH_VIEW_OSM_CANDIDATE_LIMIT
-          }),
-          debugOptions
-        );
+        rows = filterPatchRowsForVisibleFov(readLocalRows(), debugOptions);
         highlightPatchRows(rows);
       }
     }
@@ -4161,15 +4227,9 @@
         if (state.peekRunId === runId && hydratedINatRows.length) {
           if (debugSummary) debugSummary.phase = "after-inat-hydrate";
           rows = filterPatchRowsForVisibleFov(
-            mergePatchRows([
-              ...localPatchesAtLatLng(point, {
-                ...debugOptions,
-                bounds: searchBounds,
-                radiusM: searchRadiusM,
-                candidateLimit: options.candidateLimit || PATCH_VIEW_OSM_CANDIDATE_LIMIT
-              }),
-              ...hydratedINatRows
-            ]).sort((a, b) => Number(a.distance_m || Infinity) - Number(b.distance_m || Infinity)),
+            mergePatchRows([...readLocalRows(), ...hydratedINatRows]).sort(
+              (a, b) => Number(a.distance_m || Infinity) - Number(b.distance_m || Infinity)
+            ),
             debugOptions
           );
           highlightPatchRows(rows);
@@ -4573,11 +4633,11 @@
   }
 
   function osmHumanName(tags = {}) {
-    const label = OSM_NAME_TAG_KEYS.map((key) => tags[key]).find((value) =>
-      String(value || "").trim()
-    );
-
-    return label ? String(label).trim() : "";
+    for (const key of OSM_NAME_TAG_KEYS) {
+      const name = String(tags[key] || "").trim();
+      if (name) return name;
+    }
+    return "";
   }
 
   function osmBoundaryKind(tags = {}) {
@@ -4697,15 +4757,18 @@
   }
 
   function buildOsmLabelContext(features = [], places = []) {
-    const namedBoundaries = features
-      .filter((feature) => feature?.closed !== false)
-      .map((feature) => ({
-        feature,
-        name: osmHumanName(feature.tags),
-        kindTokens: osmKindTokens(feature.tags),
-        boundary: osmFeatureBoundary(feature)
-      }))
-      .filter((row) => row.name && row.boundary.length >= 3);
+    // A name can come from outside the search box. Keep those references
+    // without copying the geometry of every unnamed feature in the viewport.
+    const namedBoundaries = [];
+    for (const feature of features) {
+      if (feature?.closed === false) continue;
+      const name = osmHumanName(feature.tags);
+      if (!name) continue;
+      const boundary = osmFeatureBoundary(feature);
+      if (boundary.length >= 3) {
+        namedBoundaries.push({ feature, name, kindTokens: osmKindTokens(feature.tags), boundary });
+      }
+    }
 
     const namedPlaces = places
       .map((place) => ({
@@ -4719,7 +4782,12 @@
         (row) => row.name && Number.isFinite(row.point?.lat) && Number.isFinite(row.point?.lng)
       );
 
-    return { namedBoundaries, namedPlaces };
+    const namesById = new Map();
+    for (const place of places) {
+      const name = osmHumanName(place.tags);
+      if (place.basemap_id && name) namesById.set(place.basemap_id, name);
+    }
+    return { namedBoundaries, namedPlaces, namesById };
   }
 
   function inheritedOsmBoundaryName(feature, boundary, context = {}) {
@@ -4767,7 +4835,7 @@
 
   function osmFeatureLabel(feature, context = {}) {
     const tags = feature?.tags || {};
-    const ownName = osmHumanName(tags);
+    const ownName = osmHumanName(tags) || context.namesById?.get(feature.basemap_id);
     if (ownName) return { name: ownName, source: "own" };
 
     const boundary = osmFeatureBoundary(feature);
@@ -4786,209 +4854,54 @@
     return osmFeatureLabel(feature, context).name;
   }
 
-  function patchFromOsmFeature(feature, context = {}) {
+  function patchFromTileGroup(group, context = {}) {
+    const feature = group.features[0];
     if (!feature?.id || !Array.isArray(feature.points) || feature.points.length < 3) return null;
     const boundary = feature.points
       .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) }))
       .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
     if (boundary.length < 3) return null;
 
-    const id = patchIdFor("osm", feature.id);
+    const sourceIds = group.features.map((f) => f.id).sort();
+    const sourceId = group.rings
+      ? `basemap_clipped_group:${shortHash(sourceIds.join("|"))}`
+      : feature.id;
+    const id = patchIdFor("osm", sourceId);
     const label = osmFeatureLabel(feature, context);
     const kind = osmBoundaryKind(feature.tags);
     const localMapSource = feature.source === "basemap_pmtiles";
-    return withDerivedPatchFields({
+    const rings = group.rings || [boundary];
+    const patch = withDerivedPatchFields({
       id,
       name: label.name,
       source: "osm",
-      source_id: feature.id,
-      source_label: localMapSource ? `Local map ${kind} boundary` : `OSM ${kind} boundary`,
-      boundary,
-      geometry: {
-        type: "polygon",
-        rings: [boundary]
-      },
-      metadata: {
-        tags: feature.tags || {},
-        map_source: feature.source || null,
-        osm_id: feature.id,
-        osm_label_source: label.source,
-        clipped_to_tile: feature.clipped_to_tile === true
-      },
-      created_at: new Date().toISOString()
-    });
-  }
-
-  function isClippedBasemapPatchCandidate(patch) {
-    return (
-      patch?.source === "osm" &&
-      patch?.metadata?.map_source === "basemap_pmtiles" &&
-      patch?.metadata?.clipped_to_tile === true
-    );
-  }
-
-  function normalizedOsmPatchNameKey(patch) {
-    return String(patch?.name || "")
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, " ");
-  }
-
-  function clippedBasemapPatchGroupKey(patch) {
-    if (!isClippedBasemapPatchCandidate(patch)) return null;
-    const name = normalizedOsmPatchNameKey(patch);
-    if (!name) return null;
-    const tags = patch?.metadata?.tags || {};
-    return [patch?.metadata?.osm_label_source || "fallback", osmBoundaryKind(tags), name].join("|");
-  }
-
-  function rawBoundsGapM(a, b) {
-    if (!a || !b) return Infinity;
-    const latGap =
-      a.south > b.north ? a.south - b.north : b.south > a.north ? b.south - a.north : 0;
-    const lngGap = a.west > b.east ? a.west - b.east : b.west > a.east ? b.west - a.east : 0;
-    const midLat = (a.south + a.north + b.south + b.north) / 4;
-    const lngScale = Math.max(0.18, Math.cos((midLat * Math.PI) / 180));
-    return Math.hypot(latGap * 111320, lngGap * 111320 * lngScale);
-  }
-
-  function clippedBasemapPatchesConnect(a, b) {
-    const gapM = Math.min(
-      OSM_CLIPPED_GROUP_GAP_M,
-      a?.metadata?.osm_label_source === "fallback" || b?.metadata?.osm_label_source === "fallback"
-        ? OSM_CLIPPED_FALLBACK_GROUP_GAP_M
-        : OSM_CLIPPED_GROUP_GAP_M
-    );
-    return (
-      rawBoundsGapM(rawBoundsFromRings(patchRings(a)), rawBoundsFromRings(patchRings(b))) <= gapM
-    );
-  }
-
-  function clippedBasemapPatchComponents(rows = []) {
-    const parent = rows.map((_, index) => index);
-
-    function root(index) {
-      let current = index;
-      while (parent[current] !== current) {
-        parent[current] = parent[parent[current]];
-        current = parent[current];
-      }
-      return current;
-    }
-
-    function unite(a, b) {
-      const ra = root(a);
-      const rb = root(b);
-      if (ra !== rb) parent[rb] = ra;
-    }
-
-    for (let i = 0; i < rows.length; i++) {
-      for (let j = i + 1; j < rows.length; j++) {
-        if (clippedBasemapPatchesConnect(rows[i], rows[j])) unite(i, j);
-      }
-    }
-
-    const byRoot = new Map();
-    rows.forEach((row, index) => {
-      const key = root(index);
-      if (!byRoot.has(key)) byRoot.set(key, []);
-      byRoot.get(key).push(row);
-    });
-
-    return Array.from(byRoot.values());
-  }
-
-  function collapseClippedBasemapPatchGroup(rows = [], groupKey = "") {
-    if (!Array.isArray(rows) || rows.length <= 1) return rows[0] || null;
-    const rings = rows
-      .flatMap((patch) => patchRings(patch))
-      .map((ring) =>
-        (Array.isArray(ring) ? ring : [])
-          .map((point) => ({ lat: Number(point.lat), lng: Number(point.lng) }))
-          .filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lng))
-      )
-      .filter((ring) => ring.length >= 3);
-    if (!rings.length) return rows[0] || null;
-
-    const sourceIds = rows
-      .map((patch) => String(patch.source_id || patch.metadata?.osm_id || patch.id || "").trim())
-      .filter(Boolean)
-      .sort();
-    const base = rows
-      .slice()
-      .sort((a, b) => ringsAreaM2(patchRings(b)) - ringsAreaM2(patchRings(a)))[0];
-    const id = patchIdFor("osm_clipped_group", `${groupKey}:${sourceIds.join("|")}`);
-    const kind = osmBoundaryKind(base?.metadata?.tags || {});
-    const sourceId = `basemap_clipped_group:${shortHash(sourceIds.join("|") || groupKey)}`;
-
-    return withDerivedPatchFields({
-      ...base,
-      id,
       source_id: sourceId,
-      source_label: `Local map ${kind} boundary`,
+      source_label: localMapSource ? `Local map ${kind} boundary` : `OSM ${kind} boundary`,
       boundary: rings[0],
       geometry: {
         type: "polygon",
         rings
       },
       metadata: {
-        ...(base?.metadata || {}),
-        map_source: "basemap_pmtiles",
+        tags: feature.tags || {},
+        map_source: feature.source || null,
         osm_id: sourceId,
-        osm_label_source: base?.metadata?.osm_label_source || "fallback",
-        clipped_to_tile: true,
-        clipped_group: true,
-        clipped_group_key: groupKey,
-        clipped_fragment_count: rows.length,
-        clipped_fragment_ids: sourceIds.slice(0, OSM_CLIPPED_GROUP_SOURCE_ID_LIMIT),
-        clipped_fragment_ids_truncated: sourceIds.length > OSM_CLIPPED_GROUP_SOURCE_ID_LIMIT
+        ...(feature.basemap_id ? { basemap_id: feature.basemap_id } : {}),
+        ...(group.rings
+          ? {
+              clipped_group: true,
+              clipped_fragment_count: sourceIds.length,
+              clipped_fragment_ids: sourceIds.slice(0, OSM_CLIPPED_GROUP_SOURCE_ID_LIMIT),
+              clipped_fragment_ids_truncated: sourceIds.length > OSM_CLIPPED_GROUP_SOURCE_ID_LIMIT
+            }
+          : {}),
+        osm_label_source: label.source,
+        clipped_to_tile: feature.clipped_to_tile === true
       },
-      centroid: centroidForPoints(validRingPoints(rings)) || base?.centroid || null
+      created_at: new Date().toISOString()
     });
-  }
-
-  function collapseClippedBasemapPatchRows(rows = [], debug = null) {
-    const grouped = new Map();
-    const passthrough = [];
-    const output = [];
-
-    (Array.isArray(rows) ? rows : []).forEach((patch) => {
-      const key = clippedBasemapPatchGroupKey(patch);
-      if (!key) {
-        passthrough.push(patch);
-        return;
-      }
-      if (!grouped.has(key)) grouped.set(key, []);
-      grouped.get(key).push(patch);
-    });
-
-    grouped.forEach((groupRows, key) => {
-      clippedBasemapPatchComponents(groupRows).forEach((component) => {
-        const collapsed =
-          component.length > 1 ? collapseClippedBasemapPatchGroup(component, key) : component[0];
-        if (collapsed) output.push(collapsed);
-      });
-    });
-
-    if (debug) {
-      const clippedInput = Array.from(grouped.values()).reduce(
-        (sum, groupRows) => sum + groupRows.length,
-        0
-      );
-      const collapsedRows = output.filter((patch) => patch?.metadata?.clipped_group === true);
-      debug.clippedBasemapCollapse = {
-        clippedInputRows: clippedInput,
-        passthroughRows: passthrough.length,
-        collapsedRows: collapsedRows.length,
-        collapsedFragmentRows: collapsedRows.reduce(
-          (sum, patch) => sum + (Number(patch?.metadata?.clipped_fragment_count) || 0),
-          0
-        ),
-        outputRows: passthrough.length + output.length
-      };
-    }
-
-    return [...passthrough, ...output];
+    if (group.parts) patchTileGroups.set(patch.geometry, group);
+    return patch;
   }
 
   function osmFeatureUsableAsPatchCandidate(feature, options = {}) {
@@ -5000,6 +4913,23 @@
     )
       return false;
     return true;
+  }
+
+  function groupMayReachSearch(group, bounds, origin, radiusM) {
+    const box = rawBoundsFromRings(group.rings || [group.features[0].points]);
+    if (!box) return false;
+    if (rawBoundsIntersect(box, bounds)) return true;
+    if (!origin) return false;
+    // An explicit origin or radius can extend beyond the supplied bounds.
+    // The nearest point on the box gives a lower bound on the ring distance.
+    const nearest = {
+      lat: Math.max(box.south, Math.min(box.north, origin.lat)),
+      lng: Math.max(box.west, Math.min(box.east, origin.lng))
+    };
+    if (nearest.lat === origin.lat && nearest.lng === origin.lng) return true;
+    if (!Number.isFinite(radiusM)) return false;
+    const { x, y } = localMetersFromLatLng(nearest, origin);
+    return Math.hypot(x, y) <= radiusM;
   }
 
   function nearbyOsmPatchCandidates(limitOrOptions = 12) {
@@ -5028,15 +4958,21 @@
     const features = rawParkFeatures.filter((feature) =>
       osmFeatureUsableAsPatchCandidate(feature, { includeClippedBasemap })
     );
+    // Group first so the search box never cuts off pieces of a larger patch.
+    const groups =
+      window.GridWildPatchTiles?.groups(features) ||
+      features.map((feature) => ({ features: [feature] }));
+    const bounds = rawBoundsFromLatLngBounds(searchBounds);
+    const nearbyGroups = bounds
+      ? groups.filter((group) => groupMayReachSearch(group, bounds, origin, radiusM))
+      : groups;
     const labelContext = buildOsmLabelContext(features, osmFeatures.places || []);
-
-    const patchRows = features
-      .map((feature) => patchFromOsmFeature(feature, labelContext))
+    const patchRows = nearbyGroups
+      .map((group) => patchFromTileGroup(group, labelContext))
       .filter(Boolean)
       .filter((patch) => !savedIds.has(patch.id));
-    const collapsedPatchRows = collapseClippedBasemapPatchRows(patchRows, debug);
 
-    const rows = collapsedPatchRows
+    const rows = patchRows
       .filter((patch) => {
         if (!searchBounds?.isValid?.()) return true;
         const rings = patch.geometry?.rings || [patch.boundary];
@@ -5060,6 +4996,7 @@
     );
 
     const withoutInheritedDuplicates = rows.filter((patch) => {
+      if (patch.metadata?.basemap_id) return true;
       if (patch.metadata?.osm_label_source === "own") return true;
       return !ownNames.has(String(patch.name || "").trim());
     });
@@ -5093,8 +5030,9 @@
           .map((feature) => osmHumanName(feature.tags))
           .filter(Boolean)
           .slice(0, 8),
-        patchCandidates: patchRows.length,
-        collapsedPatchCandidates: collapsedPatchRows.length,
+        patchCandidates: features.length,
+        collapsedPatchCandidates: groups.length,
+        preparedPatchCandidates: nearbyGroups.length,
         inBoundsCandidates: rows.length,
         namedCandidates: namedRows.length,
         fallbackCandidates: withoutInheritedDuplicates.length - namedRows.length,

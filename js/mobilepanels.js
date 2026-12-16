@@ -1573,6 +1573,47 @@ window.__gwUser = window.__gwUser || {
   `;
   }
 
+  function layerHelpButton(name, description) {
+    return `<button type="button" class="gw-layer-help" aria-haspopup="dialog"
+      aria-label="About ${escapeHtmlLocal(name)}" data-layer-name="${escapeHtmlLocal(name)}"
+      data-layer-help="${escapeHtmlLocal(description)}"><span aria-hidden="true">?</span></button>`;
+  }
+
+  function layerToggle(id, name, description, checked = false) {
+    return `
+      <div class="gw-layer-option">
+        <label class="gw-toggleline">
+          <input type="checkbox" id="${id}_clone" ${checked ? "checked" : ""} />
+          <span>${escapeHtmlLocal(name)}</span>
+        </label>
+        ${layerHelpButton(name, description)}
+      </div>`;
+  }
+
+  function showLayerHelp(event) {
+    const button = event.target.closest("button[data-layer-help]");
+    if (!button) return;
+
+    const dialog = document.createElement("dialog");
+    dialog.className = "gw-layer-help-dialog";
+    dialog.setAttribute("aria-labelledby", "gwLayerHelpTitle");
+    dialog.setAttribute("aria-describedby", "gwLayerHelpDescription");
+    dialog.innerHTML = `
+      <form method="dialog">
+        <h2 id="gwLayerHelpTitle"></h2>
+        <p id="gwLayerHelpDescription"></p>
+        <button class="gw-mini-btn" type="submit" autofocus>Got it</button>
+      </form>`;
+    dialog.querySelector("h2").textContent = button.dataset.layerName;
+    dialog.querySelector("p").textContent = button.dataset.layerHelp;
+    dialog.addEventListener("click", (evt) => {
+      if (evt.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
   function renderLegendContent() {
     return `
       
@@ -1628,135 +1669,61 @@ window.__gwUser = window.__gwUser || {
 
         <div class="gw-basemap-toggle" role="radiogroup" aria-label="Base map">
           <span class="gw-basemap-label">Base map</span>
-          <label class="gw-basemap-option">
-            <input type="radio" name="gwBaseMap" value="street" checked />
-            <span>Street</span>
-          </label>
-          <label class="gw-basemap-option">
-            <input type="radio" name="gwBaseMap" value="terrain" />
-            <span>Terrain</span>
-          </label>
+          <div class="gw-layer-option">
+            <label class="gw-basemap-option">
+              <input type="radio" name="gwBaseMap" value="street" checked />
+              <span>Street</span>
+            </label>
+            ${layerHelpButton("Street", "Shows roads, place names and landmarks beneath the grid. Switching base maps keeps your lens and filters in place.")}
+          </div>
+          <div class="gw-layer-option">
+            <label class="gw-basemap-option">
+              <input type="radio" name="gwBaseMap" value="terrain" />
+              <span>Terrain</span>
+            </label>
+            ${layerHelpButton("Terrain", "Selects the terrain base map. It currently uses the same map style as Street, so you won’t see elevation contours or shaded relief.")}
+          </div>
         </div>
 
-        
         <div class="gw-togglegrid">
-          <label class="gw-toggleline">
-            <input type="checkbox" id="togglePoints_clone" />
-            <span>Show points</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleHeat_clone" checked />
-            <span>Show heat</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleSuperchunkHeat_clone" />
-            <span>Coarse median heat</span>
-          </label>
-  
-          <label class="gw-toggleline">
-          <input type="checkbox" id="toggleOsmBuildings_clone" checked />
-          <span>Buildings / Roofs</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleSurveyView_clone" checked />
-            <span>Survey view</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleSmartQuestRoute_clone" checked />
-            <span>Smart quest route</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleDynamicINat_clone" />
-            <span>Live iNat</span>
-          </label>
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleShimmer_clone" />
-            <span>Captive shimmer</span>
-          </label>
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleFog_clone" />
-            <span>Fog of war</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleFogSmoothing_clone" checked />
-            <span>Fog smoothing</span>
-          </label>
-
-          <div class="gw-toggleline gw-godseye-row">
-            <label class="gw-toggleline gw-godseye-label">
-              <input type="checkbox" id="toggleGodsEye_clone" />
-              <span>God’s Eye</span>
-            </label>
-
-            <button class="gw-mini-btn gw-clear-fog-btn" id="gwClearFogCacheBtn" type="button">
-              clear cache
-            </button>
+          ${layerToggle("togglePoints", "Show points", "Draws a dot for each loaded iNaturalist observation. Tap a dot for its name and date. Turn on Live iNat to fetch observations as you move the map.")}
+          ${layerToggle("toggleHeat", "Show heat", "Colors the grid using your selected lens. Turn it off to see the base map more clearly without changing lenses.", true)}
+          ${layerToggle("toggleSuperchunkHeat", "Coarse median heat", "Groups nearby squares into larger blocks so broader patterns stand out. GridWild does this automatically when you zoom out. Zoom in to choose for yourself.")}
+          ${layerToggle("toggleOsmBuildings", "Buildings / Roofs", "Shows building footprints and other mapped features over the grid. Zoom in to see individual roofs.", true)}
+          ${layerToggle("toggleSurveyView", "Survey view", "Shows the boundaries, paths and markers of visible surveys. Hiding them keeps you enrolled in any surveys you’ve joined.", true)}
+          ${layerToggle("toggleSmartQuestRoute", "Smart quest route", "Sends your position and quest target to a routing service to find a walking route. When this is off or a route is unavailable, a straight line points toward the target.", true)}
+          ${layerToggle("toggleDynamicINat", "Live iNat", "Fetches up to 200 observations within 30 meters of the map center as you pan. Requires a connection. Turn on Show points to see individual observations.")}
+          ${layerToggle("toggleShimmer", "Captive shimmer", "This effect is currently unavailable. It’s designed to mark squares where many observations are of captive animals or cultivated plants.")}
+          ${layerToggle("toggleFog", "Fog of war", "Covers unexplored squares. Walking through an area clears the fog temporarily. Squares where you document an observation stay visible.")}
+          ${layerToggle("toggleFogSmoothing", "Fog smoothing", "Softens the edges of the fog between visible and hidden squares. Turn it off for sharper grid edges. Your exploration history stays the same.", true)}
+          <div class="gw-godseye-row">
+            ${layerToggle("toggleGodsEye", "God’s Eye", "Clears fog around the map center as you pan. It also marks the center squares as visited, even when you’re exploring from home.")}
+            <div class="gw-layer-option">
+              <button class="gw-mini-btn gw-clear-fog-btn" id="gwClearFogCacheBtn" type="button">
+                clear cache
+              </button>
+              ${layerHelpButton("Clear cache", "After confirmation, clears the squares you marked as visited on this device. Squares with recorded observations stay documented.")}
+            </div>
           </div>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleLockLocation_clone" checked />
-            <span>Lock to current location</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleVerboseConsole_clone" />
-            <span>Verbose Console</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleHighContrast_clone" />
-            <span>Contrast</span>
-          </label>
-
-          <div class="gw-toggleline gw-hud-menu-pill-line">
+          ${layerToggle("toggleLockLocation", "Lock to current location", "Keeps the map centered on your GPS position as you move. Drag the map to stop following and explore elsewhere.", true)}
+          ${layerToggle("toggleVerboseConsole", "Verbose Console", "Writes extra timing and map diagnostics to the browser’s developer console. Leave it off unless you’re troubleshooting.")}
+          ${layerToggle("toggleHighContrast", "Contrast", "Makes differences between lens colors stand out more on the map and its legend. Observation counts stay the same.")}
+          <div class="gw-layer-option">
             <input class="gw-hud-menu-hidden-check" type="checkbox" id="toggleLocalNiches_clone" tabindex="-1" aria-hidden="true" />
             <button class="gw-hud-menu-pill-toggle" id="gwNicheViewMenuToggle" type="button" aria-pressed="true">
               <span class="gw-hud-menu-pill">N</span>
               <span class="gw-hud-menu-label">Niche view</span>
               <span class="gw-hud-menu-check" aria-hidden="true">&#10003;</span>
             </button>
+            ${layerHelpButton("Niche view", "Outlines local niches on the map. These are clusters of nearby squares with similar observations or habitat. Turn it off to hide the outlines.")}
           </div>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleNicheSparkles_clone" />
-            <span>Niche Sparkle</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleSeasonality_clone" />
-            <span>Seasonality</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="togglePyritePool_clone" />
-            <span>Pyrite pool</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleMeFilter_clone" />
-            <span>Me</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleHaptics_clone" checked />
-            <span>Haptic enabled</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleMetricUnits_clone" />
-            <span>Metric</span>
-          </label>
-
-          <label class="gw-toggleline">
-            <input type="checkbox" id="toggleGpsCircle_clone" />
-            <span>Show GPS circle</span>
-          </label>
+          ${layerToggle("toggleNicheSparkles", "Niche Sparkle", "Adds occasional glints to suggest squares worth exploring for local niches. Zoom in to see them.")}
+          ${layerToggle("toggleSeasonality", "Seasonality", "Filters observations to this month, the month before and the month after, across all years. Turn it off to see the full year.")}
+          ${layerToggle("togglePyritePool", "Pyrite pool", "Adds extra iNaturalist observations saved in the Pyrite pool on this device to the heat map. If the pool is empty, the map stays the same.")}
+          ${layerToggle("toggleMeFilter", "Me", "Shows heat from your recent iNaturalist observations saved on this device. If the map looks empty, refresh your recent observations in Me.")}
+          ${layerToggle("toggleHaptics", "Haptic enabled", "Gives a short vibration for certain map actions on phones that support it. Turn it off to stop the vibrations.", true)}
+          ${layerToggle("toggleMetricUnits", "Metric", "Displays distances in meters and kilometers instead of feet and miles. Grid squares and quest targets stay the same size.")}
+          ${layerToggle("toggleGpsCircle", "Show GPS circle", "Draws a circle around your position to show estimated GPS accuracy. A larger circle means your location is less certain.")}
         </div>
 
         <div class="gw-card-title" style="margin-top:14px;">Iconic taxa</div>
@@ -2626,7 +2593,17 @@ window.__gwUser = window.__gwUser || {
 
       row.appendChild(clone);
       row.appendChild(span);
-      hostClone.appendChild(row);
+      const option = document.createElement("div");
+      option.className = "gw-layer-option";
+      option.appendChild(row);
+      option.insertAdjacentHTML(
+        "beforeend",
+        layerHelpButton(
+          labelText,
+          `Select ${labelText.toLowerCase()} to include them in the filtered heat map and Live iNat results. You can combine groups. Clear all selections to show every group.`
+        )
+      );
+      hostClone.appendChild(option);
     });
   }
 
@@ -2677,7 +2654,10 @@ window.__gwUser = window.__gwUser || {
     if (infoBody) infoBody.innerHTML = renderFieldContent();
     if (communityBody) communityBody.innerHTML = renderCommunityContent();
     if (questBody) questBody.innerHTML = renderQuestContent();
-    if (legendBody) legendBody.innerHTML = renderLegendContent();
+    if (legendBody) {
+      legendBody.innerHTML = renderLegendContent();
+      legendBody.addEventListener("click", showLayerHelp);
+    }
 
     mirrorCheckbox("togglePoints", "togglePoints_clone");
     mirrorCheckbox("toggleHeat", "toggleHeat_clone");

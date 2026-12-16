@@ -96,9 +96,9 @@ async function main() {
       "document.querySelector('.gw-lens-card[data-lens=seasonalpulse]').click();true"
     );
     check(
-      "Season Pulse shows twelve solid calendar-ordered month segments with full-name labels",
+      "Season Pulse shows twelve solid month segments and four named seasonal icons without initials",
       await tab.evaluate(
-        "(()=>{const s=[...document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment')];return s.length===12&&s.map(e=>e.textContent).join(' ')==='J F M A M J J A S O N D'&&s.map(e=>e.dataset.month).join(',')==='1,2,3,4,5,6,7,8,9,10,11,12'&&s.every((e,i)=>e.title===GWLenses.seasonalityMonths[i].label&&e.getAttribute('aria-label')===e.title)&&getComputedStyle(document.getElementById('gwHudCompactLegendBar')).backgroundImage==='none'&&document.getElementById('gwHudCompactCategoryTitle').textContent==='Season Pulse'&&!document.querySelector('#gwHudCompactLegendBar svg');})()"
+        "(()=>{const s=[...document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment')],icons=[...document.querySelectorAll('#gwHudCompactLegendBar .gw-season-marker')];return s.length===12&&s.every(e=>!e.textContent)&&s.map(e=>e.dataset.month).join(',')==='1,2,3,4,5,6,7,8,9,10,11,12'&&s.every((e,i)=>e.title===GWLenses.seasonalityMonths[i].label&&e.getAttribute('aria-label')===e.title)&&getComputedStyle(document.getElementById('gwHudCompactLegendBar')).backgroundImage==='none'&&document.getElementById('gwHudCompactCategoryTitle').textContent==='Season Pulse'&&icons.length===4&&icons.map(e=>e.dataset.season).join(',')==='winter,spring,summer,fall'&&icons.every(e=>e.querySelector('svg')&&e.title&&e.getAttribute('aria-label')===e.title);})()"
       )
     );
     for (const contrast of [false, true]) {
@@ -125,9 +125,9 @@ async function main() {
       });
       await tab.evaluate("map.invalidateSize();GridWildHudCompactLegend.refresh();true");
       check(
-        `all twelve month initials are centered and fit their segments at ${width}px`,
+        `all four seasonal icons are legible and fit inside the colorbar at ${width}px`,
         await tab.evaluate(
-          "(()=>{const bar=document.getElementById('gwHudCompactLegend').getBoundingClientRect();return bar.left>=0&&bar.right<=innerWidth&&[...document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment')].every(e=>{const r=e.getBoundingClientRect(),letter=e.querySelector('.gw-month-initial'),s=letter.getBoundingClientRect();return getComputedStyle(letter).fontSize==='10px'&&s.left>=r.left&&s.right<=r.right&&s.top>=r.top&&s.bottom<=r.bottom&&Math.abs((s.left+s.right-r.left-r.right)/2)<=1&&Math.abs((s.top+s.bottom-r.top-r.bottom)/2)<=1;});})()"
+          "(()=>{const pill=document.getElementById('gwHudCompactLegend').getBoundingClientRect(),bar=document.getElementById('gwHudCompactLegendBar').getBoundingClientRect(),icons=[...document.querySelectorAll('#gwHudCompactLegendBar .gw-season-marker svg')];return pill.left>=0&&pill.right<=innerWidth&&icons.length===4&&icons.every((icon,i)=>{const s=icon.getBoundingClientRect(),previous=icons[i-1]?.getBoundingClientRect();return s.width>=16&&s.height>=16&&s.left>=bar.left&&s.right<=bar.right&&s.top>=bar.top&&s.bottom<=bar.bottom&&(!previous||s.left>previous.right);});})()"
         )
       );
       if (width === 390)
@@ -142,7 +142,7 @@ async function main() {
     check(
       "switching from months to Dominant Life restores exactly six group icons",
       await tab.evaluate(
-        "document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment').length===6&&document.querySelectorAll('#gwHudCompactLegendBar svg').length===6&&!document.querySelector('#gwHudCompactLegendBar .gw-month-initial')&&document.getElementById('gwHudCompactCategoryTitle').textContent==='Dominant Life'"
+        "document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment').length===6&&document.querySelectorAll('#gwHudCompactLegendBar svg').length===6&&!document.querySelector('#gwHudCompactLegendBar .gw-season-markers')&&document.getElementById('gwHudCompactCategoryTitle').textContent==='Dominant Life'"
       )
     );
     await tab.evaluate("document.querySelector('.gw-lens-card[data-lens=classic]').click();true");

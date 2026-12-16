@@ -34,7 +34,7 @@ async function main() {
         const point={lat:(sw.lat+ne.lat)/2,lng:(sw.lng+ne.lng)/2};f.points[name]=point;
         return{id:'completion-'+name,tags:{name:'Completion '+name,leisure:'park'},points:[sw,{lat:sw.lat,lng:ne.lng},ne,{lat:ne.lat,lng:sw.lng}]};
       });
-      window.GridWildOsmFeaturesLayer={getFeatures:()=>({parks,places:[]}),fetchBasemapFeaturesForBounds:async()=>{},fetchBasemapFeaturesForCurrentView:async()=>{}};
+      window.GridWildOsmFeaturesLayer={getFeatures:()=>({parks,places:[]}),getVersion:()=>1,fetchBasemapFeaturesForBounds:async()=>false,fetchBasemapFeaturesForCurrentView:async()=>false};
       window.GridWildHerePanel={isOpen:()=>false};
       GridWildGrid.mergedGeneraRecordForCells=(cells,options)=>{
         const avg=cells.reduce((n,c)=>n+c.ix,0)/cells.length;
@@ -42,6 +42,9 @@ async function main() {
         return new Promise(resolve=>f.jobs.push({name,total:cells.length,options,resolve}));
       };
       for(const p of GridWildPatches.nearbyOsmPatchCandidates({limit:Infinity}))f.patches[p.name.slice(-1)]=p;
+      const group=GridWildPatchTiles.groups;
+      f.passes=0;
+      GridWildPatchTiles.groups=features=>{f.passes++;return group(features);};
       f.label=name=>document.querySelector('.gw-patch-hud-label[data-patch-id="'+f.patches[name].id+'"]');
       f.release=(index,observed)=>f.jobs[index].resolve({__metrics:{nActiveSquares:observed},genera:[]});
       GridWildPatches.setVisible(true);return Object.keys(f.patches);
@@ -65,6 +68,10 @@ async function main() {
       await tab.evaluate(
         "__patchFixture.jobs[0].total===48&&!GridWildPatches.getPatch(__patchFixture.patches.A.id)&&__patchFixture.jobs[0].options.applyFilters===false"
       )
+    );
+    check(
+      "cached map coverage only requires one candidate pass",
+      await tab.evaluate("__patchFixture.passes===1")
     );
     await tab.evaluate("__patchFixture.release(0,24);true");
     await harness.waitFor(
@@ -129,6 +136,42 @@ async function main() {
       await tab.evaluate(
         "__patchFixture.label('A').querySelector('.gw-patch-label-name').textContent==='Updated Completion A'"
       )
+    );
+    check(
+      "a map revision arriving during the coverage check refreshes the selection",
+      await tab.evaluate(`(async()=>{
+        const f=__patchFixture, source=GridWildOsmFeaturesLayer;
+        const park=source.getFeatures().parks[1];
+        GridWildPatches.clearLocalPatchHighlights();
+        let revision=1;
+        source.getFeatures=()=>({parks:revision===1?[]:[park],places:[]});
+        source.getVersion=()=>revision;
+        source.fetchBasemapFeaturesForBounds=async()=>{await Promise.resolve();revision++;return false;};
+        f.passes=0;
+        const rows=await GridWildPatches.showPatchViewAtLatLng(f.points.B);
+        return f.passes===2&&rows.some(p=>p.id===f.patches.B.id);
+      })()`)
+    );
+    check(
+      "the early filter keeps a surrounding boundary, its nearby name and a separate radius hit",
+      await tab.evaluate(`(()=>{
+        const p=__patchFixture.points.B;
+        const at=(x,y)=>({lat:p.lat+y/111320,lng:p.lng+x/86600});
+        const square=(id,x,r)=>({id,tags:{leisure:"park"},
+          points:[at(x-r,-r),at(x+r,-r),at(x+r,r),at(x-r,r)]});
+        const parks=[square("surrounding",0,50),square("within-radius",105,10),
+          ...Array.from({length:200},(_,i)=>square("far-"+i,1500+i,5))];
+        const places=[{tags:{name:"Neighbor Park",leisure:"park"},points:[at(35,0)]}];
+        GridWildOsmFeaturesLayer.getFeatures=()=>({parks,places});
+        const debug={};
+        const rows=GridWildPatches.nearbyOsmPatchCandidates({
+          bounds:L.latLngBounds(at(-10,-10),at(10,10)),origin:p,radiusM:110,
+          includeFallback:true,debug
+        });
+        return debug.preparedPatchCandidates===2&&rows.length===2&&
+          rows.some(r=>r.source_id==="surrounding"&&r.name==="Neighbor Park")&&
+          rows.some(r=>r.source_id==="within-radius");
+      })()`)
     );
     assert.deepEqual(tab.errors, []);
     fs.writeFileSync(

@@ -522,6 +522,8 @@
     return (feature.loadGeometry() || [])
       .map((part) => ({
         clippedToTile: basemapGeometryPartTouchesTileEdge(part, extent),
+        grid: part,
+        extent,
         points: (part || [])
           .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
           .map((point) => tilePointToLatLng(tile, point, extent))
@@ -570,6 +572,10 @@
       points,
       closed: !!closed,
       clipped_to_tile: options.clippedToTile === true,
+      ...(Number.isSafeInteger(options.featureId) && options.featureId > 0
+        ? { basemap_id: options.featureId }
+        : {}),
+      ...(options.patchTile ? { patch_tile: options.patchTile } : {}),
       ...(kind === "buildings" ? { source_tile: { z: tile.z, x: tile.x, y: tile.y } } : {}),
       source: "basemap_pmtiles"
     });
@@ -781,7 +787,22 @@
             { ...tags, kind, ...basemapNameTagsFromProps(props) },
             part.points,
             true,
-            { clippedToTile: part.clippedToTile }
+            {
+              clippedToTile: part.clippedToTile,
+              featureId: feature.id,
+              patchTile:
+                part.clippedToTile && feature.id
+                  ? {
+                      z: tile.z,
+                      x: tile.x,
+                      y: tile.y,
+                      layer: layerName,
+                      extent: part.extent,
+                      grid: part.grid,
+                      source: basemapBuildingSourceUrl
+                    }
+                  : null
+            }
           );
         });
       }
@@ -840,7 +861,7 @@
             { ...pointTags, ...nameTags },
             part.points.slice(0, 1),
             false,
-            { clippedToTile: part.clippedToTile }
+            { clippedToTile: part.clippedToTile, featureId: feature.id }
           );
         });
       }
@@ -854,9 +875,22 @@
     if (basemapBuildingTileCache.has(key)) return basemapBuildingTileCache.get(key);
 
     const tileData = await source.getZxy(tile.z, tile.x, tile.y);
+    if (source !== basemapBuildingSource) return emptyFeatures();
     const featuresForTile = basemapTileFeatures(tile, tileData, decoders);
     rememberBasemapBuildingTile(key, featuresForTile);
     return featuresForTile;
+  }
+
+  // Patch discovery can read neighboring tiles without replacing the visible map's coverage.
+  async function readPatchTile({ source, z, x, y }) {
+    const archive = basemapBuildingSource;
+    if (!archive || !source || source !== basemapBuildingSourceUrl || z !== BASEMAP_BUILDING_TILE_Z)
+      return null;
+    const decoders = await ensureBasemapBuildingImports();
+    const tile = await fetchBasemapBuildingTile(archive, { z, x, y }, decoders);
+    if (archive !== basemapBuildingSource || source !== window.GridWildOsmBasemap?.url?.())
+      return null;
+    return { parks: tile.parks, places: tile.places };
   }
 
   function scheduleBasemapBuildingFetch(delayMs = FETCH_DEBOUNCE_MS) {
@@ -2358,6 +2392,7 @@
     fetchParksForBounds,
     fetchParksForCurrentView,
     fetchBasemapFeaturesForBounds,
+    readPatchTile,
     fetchBasemapFeaturesForCurrentView: fetchBasemapBuildingsForCurrentView,
     fetchBasemapBuildingsForCurrentView,
     scheduleFetch,

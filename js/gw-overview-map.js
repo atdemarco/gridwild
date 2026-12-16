@@ -14,7 +14,8 @@
   let patchLayer = null;
   let userDot = null;
   let userAccuracy = null;
-  let syncing = false;
+  let draggingOverview = false;
+  let mainInMotion = false;
   let expanded = false;
   let lastPatchSignature = "";
 
@@ -127,6 +128,7 @@
         overflow: hidden;
         border-radius: inherit;
         contain: layout paint;
+        touch-action: none;
       }
 
       #gwOverviewMap .leaflet-control-container {
@@ -141,12 +143,18 @@
       }
 
       .gw-overview-viewport {
-        color: #ffe082;
-        fill: rgba(255,224,130,0.12);
-        fill-opacity: 0.18;
-        weight: 2;
+        position: absolute;
+        z-index: 1;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        max-width: calc(100% + 8px);
+        max-height: calc(100% + 8px);
+        pointer-events: none;
+        outline: 3px solid #3388ff;
+        outline-offset: -1px;
+        background: rgba(255,224,130,0.02);
         opacity: 0.95;
-        dash-array: 4 4;
       }
 
       .gw-overview-patch {
@@ -220,10 +228,7 @@
         event.preventDefault();
         event.stopPropagation();
         setExpanded(false);
-        return;
       }
-
-      if (!expanded) setExpanded(true);
     });
   }
 
@@ -244,7 +249,7 @@
     overviewMap = L.map("gwOverviewMap", {
       zoomControl: false,
       attributionControl: false,
-      dragging: false,
+      dragging: true,
       scrollWheelZoom: false,
       doubleClickZoom: false,
       boxZoom: false,
@@ -262,13 +267,27 @@
 
     patchLayer = L.layerGroup().addTo(overviewMap);
 
-    viewportRect = L.rectangle(map.getBounds(), {
-      className: "gw-overview-viewport",
-      interactive: false
-    }).addTo(overviewMap);
+    // The maps share a center. Keep the viewport outside Leaflet's moving
+    // SVG so long drags cannot clip its edges before the next moveend.
+    viewportRect = L.DomUtil.create(
+      "div",
+      "gw-overview-viewport",
+      document.getElementById("gwOverviewShell")
+    );
+    sizeViewportRect();
 
+    // Leaflet suppresses clicks after a drag, unlike a click listener on the shell.
     overviewMap.on("click", () => {
       if (!expanded) setExpanded(true);
+    });
+    overviewMap.on("dragstart", beginOverviewDrag);
+    overviewMap.on("drag", followOverviewDrag);
+    overviewMap.on("dragend", endOverviewDrag);
+    map.on("movestart", () => {
+      mainInMotion = true;
+    });
+    map.on("moveend", () => {
+      mainInMotion = false;
     });
     map.on("move zoom resize moveend zoomend", scheduleSync);
     overviewMap.on("moveend zoomend resize", scheduleBaseLayerRefresh);
@@ -312,7 +331,7 @@
     expanded = show === true;
     document.getElementById("gwOverviewShell")?.classList.toggle("is-expanded", expanded);
     window.setTimeout(() => {
-      overviewMap?.invalidateSize?.({ animate: false, pan: false });
+      overviewMap?.invalidateSize?.({ animate: false, pan: true });
       syncFromMainMap();
     }, 0);
   }
@@ -323,28 +342,49 @@
     return clamp(mainZoom - OVERVIEW_ZOOM_OFFSET, MIN_OVERVIEW_ZOOM, MAX_OVERVIEW_ZOOM);
   }
 
-  function syncFromMainMap() {
-    if (!overviewMap || syncing) return;
+  function sizeViewportRect() {
+    const scale = overviewMap.getZoomScale(overviewMap.getZoom(), map.getZoom());
+    const size = map.getSize();
+    viewportRect.style.width = `${size.x * scale}px`;
+    viewportRect.style.height = `${size.y * scale}px`;
+  }
 
-    syncing = true;
+  // Match Leaflet's drag translation at the destination map's own zoom. Keep
+  // fractional pixels here: one inset pixel can span many main-map pixels.
+  function centerMapPane(target, center) {
+    const layerPoint = target.project(center).subtract(target.getPixelOrigin());
+    const position = target.getSize().divideBy(2).subtract(layerPoint);
+    L.DomUtil.setPosition(target.getPane("mapPane"), position);
+  }
+
+  function beginOverviewDrag() {
+    draggingOverview = true;
+    window.disableLocationLock?.();
+    if (mainInMotion) map.stop();
+    map.fire("movestart");
+  }
+
+  function followOverviewDrag() {
+    if (!draggingOverview) return;
+    // panTo/setView would fire moveend and reload the HUD for every pointer move.
+    centerMapPane(map, overviewMap.getCenter());
+    map.fire("move");
+  }
+
+  function endOverviewDrag() {
+    if (!draggingOverview) return;
+    draggingOverview = false;
+    map.fire("moveend");
+  }
+
+  function syncFromMainMap() {
+    if (!overviewMap || draggingOverview) return;
 
     const center = map.getCenter();
-
-    // Keep the inset broader than the HUD while following the same zoom direction.
-    overviewMap.setView(center, getOverviewZoom(), {
-      animate: false,
-      pan: { animate: false },
-      zoom: { animate: false }
-    });
-
-    // Still update the little rectangle from the main map bounds.
-    // As the main map zooms in, this rectangle gets smaller.
-    if (viewportRect) {
-      viewportRect.setBounds(map.getBounds());
-    }
-
+    overviewMap.setView(center, getOverviewZoom(), { animate: false });
+    centerMapPane(overviewMap, center);
+    sizeViewportRect();
     renderPatchLayer();
-    syncing = false;
   }
 
   function isINatPatch(patch) {
@@ -450,7 +490,7 @@
 
   let raf = null;
   function scheduleSync() {
-    if (raf) return;
+    if (draggingOverview || raf) return;
     raf = requestAnimationFrame(() => {
       raf = null;
       syncFromMainMap();

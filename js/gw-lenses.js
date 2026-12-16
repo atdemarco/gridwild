@@ -54,21 +54,27 @@ window.GWLenses = (function () {
 
   const seasonalityMonths = Object.freeze(
     [
-      "January",
-      "February",
-      "March",
-      "April",
-      "May",
-      "June",
-      "July",
-      "August",
-      "September",
-      "October",
-      "November",
-      "December"
-    ].map((label, index) =>
-      Object.freeze({ month: index + 1, label, initial: label[0], hue: index * 30 })
-    )
+      { label: "January", hue: 202, saturation: 66 },
+      { label: "February", hue: 179, saturation: 42 },
+      { label: "March", hue: 145, saturation: 38 },
+      { label: "April", hue: 93, saturation: 43 },
+      { label: "May", hue: 70, saturation: 50 },
+      { label: "June", hue: 52, saturation: 66 },
+      { label: "July", hue: 42, saturation: 80 },
+      { label: "August", hue: 30, saturation: 76 },
+      { label: "September", hue: 18, saturation: 57 },
+      { label: "October", hue: 7, saturation: 42 },
+      { label: "November", hue: 15, saturation: 28, lightOffset: -8 },
+      { label: "December", hue: 217, saturation: 37 }
+    ].map((month, index) => Object.freeze({ ...month, month: index + 1 }))
+  );
+  const seasonalitySeasons = Object.freeze(
+    [
+      { id: "winter", label: "Winter", months: "December–February", month: 1, icon: "snowflake" },
+      { id: "spring", label: "Spring", months: "March–May", month: 4, icon: "sprout" },
+      { id: "summer", label: "Summer", months: "June–August", month: 7, icon: "sun" },
+      { id: "fall", label: "Fall", months: "September–November", month: 10, icon: "autumnLeaf" }
+    ].map(Object.freeze)
   );
 
   function parseDateMs(value) {
@@ -210,8 +216,12 @@ window.GWLenses = (function () {
 
     seasonalpulse: {
       title: "Season Pulse",
-      subtitle: "When life peaks here.",
-      lines: ["Color = peak month (Jan–Dec)", "Opacity = seasonal strength"]
+      subtitle: "Color shows the peak month.",
+      lines: [
+        "Blue = winter · Green = spring",
+        "Gold = summer · Rust = fall",
+        "Opacity increases with more observations and a stronger seasonal peak."
+      ]
     },
 
     stability: {
@@ -471,15 +481,18 @@ window.GWLenses = (function () {
 
     seasonalpulse(metrics) {
       const month = seasonalityMonths[Number(metrics.peak_month || 1) - 1] || seasonalityMonths[0];
-      const strength = metrics.seasonal_strength || 0;
+      const strength = clamp01(metrics.seasonal_strength || 0);
+      // A single observation always peaks in one month. Weight that peak
+      // by the same observation volume curve as Dominant Life.
+      const vol = logScale(metrics.count, 30);
 
       const hue = month.hue;
 
       return {
         hue,
-        sat: 30 + 55 * strength,
-        light: 72 - 20 * strength,
-        alpha: 0.18 + 0.62 * strength
+        sat: month.saturation * (0.4 + 0.6 * strength),
+        light: 72 - 20 * strength + (month.lightOffset || 0),
+        alpha: 0.18 + 0.62 * vol * strength
       };
     },
 
@@ -695,6 +708,7 @@ window.GWLenses = (function () {
     recipes,
     dominantLifeGroups,
     seasonalityMonths,
+    seasonalitySeasons,
     compose,
     applyHighContrast
   };
