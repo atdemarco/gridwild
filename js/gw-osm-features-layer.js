@@ -24,6 +24,8 @@
   let buildingTopLeft = L.point(0, 0);
   let contextLayout = null;
   let buildingLayout = null;
+  let paintedFrame = null;
+  const geometryBounds = new WeakMap();
 
   let raf = null;
   let fetchTimer = null;
@@ -164,6 +166,10 @@
   function makeCanvas(id, paneName, zIndex) {
     const c = document.createElement("canvas");
     c.id = id;
+    c.addEventListener("contextrestored", () => {
+      paintedFrame = null;
+      scheduleRender();
+    });
 
     Object.assign(c.style, {
       position: "absolute",
@@ -503,6 +509,7 @@
     basemapBuildingBounds = null;
     basemapPmtilesFeatures = emptyFeatures();
     basemapBuildingFeatures = [];
+    paintedFrame = null;
     basemapBuildingLastFetchKey = null;
     return basemapBuildingSource;
   }
@@ -2143,6 +2150,55 @@
     fetchTimer = setTimeout(fetchFeatures, Math.max(0, delay));
   }
 
+  // The two HUD canvases share a padded viewport. Include stroke joins and
+  // projection rounding beyond the edge, even when the map is rotated.
+  function hudDrawBounds() {
+    const margin = 16;
+    const { topLeft, width, height } = contextLayout;
+    return L.latLngBounds(
+      map.layerPointToLatLng(L.point(topLeft.x - margin, topLeft.y - margin)),
+      map.layerPointToLatLng(L.point(topLeft.x + width + margin, topLeft.y + height + margin))
+    );
+  }
+
+  function intersectsHud(feature, bounds) {
+    // Geometry arrays are replaced on data updates. Don't retain discarded
+    // tiles or filter the data used by patch lookup and other map consumers.
+    const points = feature.points;
+    if (!points?.length) return false;
+    let box = geometryBounds.get(points);
+    if (!box) {
+      box = L.latLngBounds(points);
+      geometryBounds.set(points, box);
+    }
+    // A path can cross the canvas with every vertex outside it.
+    return bounds.intersects(box);
+  }
+
+  function hudFrameKey() {
+    // Leaflet pans by translating its pane, but resets the pixel origin on
+    // zoom. Compare world pixels so either kind of movement is accounted for.
+    const origin = map.getPixelOrigin();
+    const { topLeft, width, height } = contextLayout;
+    const state = window.__gwState || {};
+    return [
+      featuresVersion,
+      map.getZoom(),
+      origin.x + topLeft.x,
+      origin.y + topLeft.y,
+      width,
+      height,
+      window.GridWildCanvasPerf.getDpr("osm-features"),
+      state.showOsmFeatures !== false,
+      state.showOsmBuildings !== false,
+      state.showOsmParks !== false,
+      state.showOsmWater !== false,
+      state.showOsmRoads !== false,
+      state.showOsmTrails !== false,
+      state.osmLinesOnTop !== false
+    ].join("|");
+  }
+
   function tracePath(path, points, topLeft) {
     points.forEach((ll, i) => {
       const p = pointForCanvas(ll, topLeft);
@@ -2198,8 +2254,6 @@
 
     ctxLocal.strokeStyle = style.stroke;
     ctxLocal.lineWidth = style.lineWidth;
-    ctxLocal.lineCap = "round";
-    ctxLocal.lineJoin = "round";
 
     ctxLocal.stroke();
   }
@@ -2214,11 +2268,10 @@
     }
   }
 
-  function renderContextLayer(lineCtx) {
+  function renderContextLayer(lineCtx, active, bounds) {
     const showParks = window.__gwState?.showOsmParks ?? true;
     const showWater = window.__gwState?.showOsmWater ?? true;
     const showTrails = window.__gwState?.showOsmTrails ?? true;
-    const active = activeFeatureSet();
 
     function drawArea(feature, style) {
       if (lineCtx === contextCtx) return drawPolygon(contextCtx, feature, style);
@@ -2241,6 +2294,7 @@
     // Habitat polygons: parks, woods, wetlands, gardens, orchards, cemeteries, etc.
     if (showParks) {
       for (const f of active.parks) {
+        if (!intersectsHud(f, bounds)) continue;
         drawArea(f, {
           //          fill: "rgba(72, 132, 82, 0.28)",
           //         stroke: "rgba(42, 94, 52, 0.45)",
@@ -2254,9 +2308,13 @@
       }
     }
 
-    // Water
+    // An open waterway sets rounded joins for subsequent shorelines, even
+    // when that waterway is outside the canvas. Keep that existing style.
+    lineCtx.lineCap = "round";
     if (showWater) {
       for (const f of active.water) {
+        if (!f.closed) lineCtx.lineJoin = "round";
+        if (!intersectsHud(f, bounds)) continue;
         const style = {
           //  fill: "rgba(60, 140, 190, 0.34)",
           //    stroke: "rgba(45, 105, 155, 0.58)",
@@ -2276,8 +2334,10 @@
       }
     }
 
+    lineCtx.lineJoin = "round";
     if (window.__gwState?.showOsmRoads ?? true) {
       for (const f of active.roads) {
+        if (!intersectsHud(f, bounds)) continue;
         drawLine(lineCtx, f, {
           stroke: "rgba(82, 74, 68, 0.34)",
           lineWidth: 2.0
@@ -2288,6 +2348,7 @@
     // Trails / paths
     if (showTrails) {
       for (const f of active.trails) {
+        if (!intersectsHud(f, bounds)) continue;
         drawLine(lineCtx, f, {
           //stroke: "rgba(255, 248, 214, 0.88)",
           // lineWidth: 2.8
@@ -2305,17 +2366,9 @@
     }
   }
 
-  function renderBuildingLayer() {
-    const showBuildings = window.__gwState?.showOsmBuildings ?? true;
-
-    if (currentQueryProfile() !== QUERY_PROFILE_DETAIL) return;
-    if (!showBuildings) return;
-
-    if (!basemapBuildingCoverageReady(getCoverageBoundsForProfile(QUERY_PROFILE_DETAIL))) {
-      scheduleBasemapBuildingFetch();
-    }
-
-    for (const f of activeBuildingFeatures()) {
+  function renderBuildingLayer(buildings, bounds) {
+    for (const f of buildings) {
+      if (!intersectsHud(f, bounds)) continue;
       drawPolygon(buildingCtx, f, {
         //    fill: "rgba(92, 82, 68, 0.58)",
         //      stroke: "rgba(255, 235, 190, 0.72)",
@@ -2343,23 +2396,42 @@
         return;
       }
 
-      ensureCanvas();
       resizeCanvas();
+      const showBuildings =
+        window.__gwState?.showOsmFeatures !== false &&
+        window.__gwState?.showOsmBuildings !== false &&
+        currentQueryProfile() === QUERY_PROFILE_DETAIL;
+      // A matching image can still need more data around its edges.
+      if (
+        showBuildings &&
+        !basemapBuildingCoverageReady(getCoverageBoundsForProfile(QUERY_PROFILE_DETAIL))
+      ) {
+        scheduleBasemapBuildingFetch();
+      }
+
+      const key = hudFrameKey();
+      if (key === paintedFrame) return;
+      paintedFrame = null;
       clearCanvases();
 
-      if (!hasVisibleHudFeatures()) return;
-      if (map.getZoom() < MIN_ZOOM) return;
+      if (!hasVisibleHudFeatures() || map.getZoom() < MIN_ZOOM) {
+        paintedFrame = key;
+        return;
+      }
 
+      const bounds = hudDrawBounds();
+      const active = activeFeatureSet();
       // Reuse the upper canvas before roofs are drawn. Keep rounded trail
       // caps and joins from changing the subsequent building outlines.
       const lineCtx = window.__gwState?.osmLinesOnTop !== false ? buildingCtx : contextCtx;
       lineCtx.save();
       try {
-        renderContextLayer(lineCtx);
+        renderContextLayer(lineCtx, active, bounds);
       } finally {
         lineCtx.restore();
       }
-      if (window.__gwState?.showOsmFeatures !== false) renderBuildingLayer();
+      if (showBuildings) renderBuildingLayer(active.buildings, bounds);
+      paintedFrame = key;
     });
   }
 

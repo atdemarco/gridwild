@@ -7,9 +7,11 @@ const vm = require("node:vm");
 const style = { fill: "rgba(92,82,68,.56)", stroke: "rgba(40,40,40,.20)", lineWidth: 1.6 };
 
 function renderer() {
+  const view = { x: 0, y: 0, zoom: 16, dpr: 1, width: 16 };
   const window = {
     GridWildCanvasPerf: {
-      layoutPaddedCanvas: () => ({ width: 16, height: 32, topLeft: { x: 0, y: 0 } })
+      getDpr: () => view.dpr,
+      layoutPaddedCanvas: () => ({ width: view.width, height: 32, topLeft: { x: 0, y: 0 } })
     },
     Path2D: class {
       moveTo() {}
@@ -20,16 +22,32 @@ function renderer() {
   const L = {
     point: (x, y) => ({ x, y }),
     latLng: (lat, lng) => ({ lat, lng }),
-    latLngBounds: (southwest, northeast) => ({
-      getNorthWest: () => ({ lat: northeast.lat, lng: southwest.lng }),
-      getSouthEast: () => ({ lat: southwest.lat, lng: northeast.lng })
-    })
+    latLngBounds: (a, b) => {
+      const points = b ? [a, b] : a;
+      const west = Math.min(...points.map((p) => p.lng));
+      const east = Math.max(...points.map((p) => p.lng));
+      const south = Math.min(...points.map((p) => p.lat));
+      const north = Math.max(...points.map((p) => p.lat));
+      return {
+        west,
+        east,
+        north,
+        south,
+        getNorthWest: () => ({ lat: north, lng: west }),
+        getSouthEast: () => ({ lat: south, lng: east }),
+        intersects: (box) =>
+          box.west <= east && box.east >= west && box.south <= north && box.north >= south
+      };
+    }
   };
   const source = fs
     .readFileSync(path.join(__dirname, "../js/gw-osm-features-layer.js"), "utf8")
     .replace(
       "  window.GridWildOsmFeaturesLayer = {",
       `  window.testBuildings = {
+        view,
+        all: () => window.GridWildOsmFeaturesLayer.getFeatures(),
+        dataChanged: () => featuresVersion++,
         renderHud(state, data, below, above) {
           window.__gwState = state;
           features = data;
@@ -54,14 +72,18 @@ function renderer() {
     );
   vm.runInNewContext(source, {
     window,
+    view,
     L,
     document: { addEventListener() {} },
     map: {
-      getZoom: () => 16,
+      getZoom: () => view.zoom,
+      getBounds: () => ({ pad: () => null }),
+      getPixelOrigin: () => view,
+      layerPointToLatLng: (p) => ({ lat: 80 - (p.y + view.y) * 5, lng: (p.x + view.x) * 5 - 40 }),
       latLngToLayerPoint: (point) => ({
         subtract: (origin) => ({
-          x: (point.lng + 40) / 5 - origin.x,
-          y: (80 - point.lat) / 5 - origin.y
+          x: (point.lng + 40) / 5 - origin.x - view.x,
+          y: (80 - point.lat) / 5 - origin.y - view.y
         })
       })
     }
@@ -156,6 +178,115 @@ const rectangle = (south, west, north, east) => [
   { lat: north, lng: west }
 ];
 
+function hudCanvas() {
+  return {
+    ...canvas(),
+    fills: [],
+    clears: 0,
+    fill() {
+      this.fills.push(this.fillStyle);
+    },
+    clearRect() {
+      this.clears++;
+      this.fills.length = 0;
+      this.strokes.length = 0;
+    }
+  };
+}
+
+test("HUD skips distant geometry but keeps crossings, edge strokes and loaded features", () => {
+  const r = renderer();
+  r.view.zoom = 17;
+  const below = hudCanvas();
+  const above = hudCanvas();
+  const far = { id: "far", points: rectangle(10, 150, 20, 160), closed: true };
+  const data = {
+    trails: [
+      far,
+      {
+        id: "across",
+        points: [
+          { lat: 0, lng: -180 },
+          { lat: 0, lng: 180 }
+        ]
+      }
+    ],
+    roads: [
+      far,
+      {
+        id: "edge",
+        points: [
+          { lat: 0, lng: 41 },
+          { lat: 5, lng: 41 }
+        ]
+      }
+    ],
+    parks: [far, { id: "surround", points: rectangle(-85, -175, 85, 175) }],
+    water: [far],
+    buildings: [far]
+  };
+  r.renderHud({}, data, below, above);
+  assert.equal(below.fills.length, 1);
+  assert.equal(above.fills.length, 0);
+  assert.equal(above.strokes.length, 4); // Park outline, edge road and both trail strokes.
+  assert.equal(r.all().roads.length, 2);
+  assert.equal(r.all().buildings.length, 1);
+
+  r.view.x = 30;
+  r.renderHud({}, data, below, above);
+  assert.equal(below.fills.length, 3);
+  assert.equal(above.fills.length, 1);
+});
+
+test("skipping an off-screen stream preserves the joins of the next shoreline", () => {
+  const r = renderer();
+  const above = hudCanvas();
+  const joins = [];
+  above.stroke = () => joins.push(above.lineJoin);
+  r.renderHud(
+    {},
+    {
+      water: [
+        { id: "stream", points: rectangle(10, 150, 20, 160), closed: false },
+        { id: "lake", points: rectangle(10, 10, 20, 20), closed: true }
+      ]
+    },
+    hudCanvas(),
+    above
+  );
+  assert.deepEqual(joins, ["round"]);
+});
+
+test("duplicate HUD draws leave both canvases intact until the view, options or data change", () => {
+  const r = renderer();
+  const above = hudCanvas();
+  const below = hudCanvas();
+  const data = { roads: [{ id: "road", points: rectangle(10, 10, 20, 20) }] };
+  const state = {};
+  function checkPaint(count) {
+    r.renderHud(state, data, below, above);
+    r.renderHud(state, data, below, above);
+    assert.equal(above.clears, count);
+    assert.equal(below.clears, count);
+  }
+  checkPaint(1);
+  assert.equal(above.strokes.length, 1);
+  data.roads = [];
+  r.dataChanged();
+  checkPaint(2);
+  assert.equal(above.strokes.length, 0);
+  state.showOsmTrails = false;
+  checkPaint(3);
+  r.view.y++;
+  checkPaint(4);
+  r.view.zoom = 16.5;
+  checkPaint(5);
+  r.view.width++;
+  checkPaint(6);
+  r.view.dpr = 2;
+  checkPaint(7);
+});
+
 test("Lines on top moves only HUD strokes, once each, while areas stay below heat", () => {
   const r = renderer();
   const points = rectangle(20, -20, 40, -10);
@@ -168,19 +299,8 @@ test("Lines on top moves only HUD strokes, once each, while areas stay below hea
     roads: [{ id: "road", points }],
     trails: [{ id: "path", points }]
   };
-  const layer = () => ({
-    ...canvas(),
-    fills: [],
-    fill() {
-      this.fills.push(this.fillStyle);
-    },
-    clearRect() {
-      this.fills.length = 0;
-      this.strokes.length = 0;
-    }
-  });
-  const below = layer();
-  const above = layer();
+  const below = hudCanvas();
+  const above = hudCanvas();
   const paint = (state) => r.renderHud(state, features, below, above);
   paint({ osmLinesOnTop: false });
   const fills = [...below.fills];
