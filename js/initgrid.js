@@ -42,9 +42,8 @@ let gridHeatCanvas = null;
 let gridHeatCtx = null;
 let gridHeatRaf = null;
 let gridHeatPendingRenderOptions = null;
-let gridHeatThrottleTimer = null;
+let gridHeatTileBatchTimer = null;
 let gridHeatLoadingRetryTimer = null;
-let gridHeatLastRenderAt = 0;
 let gridHeatRenderAttempt = 0;
 let gridHeatLastRenderState = null;
 let gridHeatCanvasTopLeft = L.point(0, 0);
@@ -59,14 +58,15 @@ const gridHeatMotionState = {
   frozenEffectiveBinSize: null,
   frozenPMTilesHeatZoom: null,
   frozenPMTilesFineZ19: null,
-  skipNextUntypedRender: false
+  skipNextUntypedRender: false,
+  tilesChanged: false
 };
 const coarseHeatAutoState = {
   binSize: 0,
   mapZoom: null,
   changedAt: 0
 };
-const GRID_HEAT_INTERACTION_RENDER_INTERVAL_MS = 80;
+const GRID_HEAT_TILE_BATCH_MS = 100;
 const GRID_HEAT_STALE_FRAME_MAX_MS = 9000;
 const COARSE_HEAT_AUTO_SCALE_PX = 118;
 const COARSE_HEAT_AUTO_HYSTERESIS_ZOOM_DELTA = 0.18;
@@ -464,14 +464,10 @@ function isGridHeatPendingOutcome(outcome) {
   return ["pending", "overBudget", "missing", "unavailable"].includes(outcome?.status);
 }
 
-function isGridHeatLoadingOutcome(outcome) {
-  if (!outcome || outcome.status !== "pending") return false;
-  return (
-    (Number(outcome.pendingTiles) || 0) > 0 ||
-    (Number(outcome.deferredTiles) || 0) > 0 ||
-    (Number(outcome.requestedMissingTiles) || 0) > 0 ||
-    (Number(outcome.pendingSources) || 0) > 0
-  );
+function needsGridHeatLoadingRetry(outcome) {
+  // In-flight tiles already schedule a redraw on success, failure or an empty
+  // result. Poll only for sources or work we couldn't request on this frame.
+  return outcome?.status === "pending" && (outcome.deferredTiles > 0 || outcome.pendingSources > 0);
 }
 
 function scheduleGridHeatLoadingRetry(reason = "heat-loading", delayMs = 180) {
@@ -6014,8 +6010,8 @@ window.GridWildCoarsePyramid =
         })
         .finally(() => {
           tilePending.delete(key);
-          if (typeof scheduleGridHeatCanvasRender === "function" && isCoarseHeatEnabled()) {
-            scheduleGridHeatCanvasRender({ force: true });
+          if (isCoarseHeatEnabled()) {
+            scheduleHeatTileRedraw(tilePending.size, lastRender, tileCache.get(key) !== EMPTY_TILE);
           }
         });
 
@@ -6522,7 +6518,7 @@ window.GridWildPMTilesHeat =
         })
         .finally(() => {
           tilePending.delete(key);
-          scheduleHeatRender();
+          scheduleHeatTileRedraw(tilePending.size, lastRender, tileCache.get(key) !== EMPTY_TILE);
         });
 
       tilePending.set(key, job);
@@ -7014,7 +7010,9 @@ window.GridWildCoarsePMTiles =
         })
         .finally(() => {
           tilePending.delete(key);
-          scheduleHeatRender();
+          if (isCoarseHeatEnabled()) {
+            scheduleHeatTileRedraw(tilePending.size, lastRender, tileCache.get(key) !== EMPTY_TILE);
+          }
         });
 
       tilePending.set(key, job);
@@ -7105,7 +7103,7 @@ window.getGridWildHeatDataStats = function getGridWildHeatDataStats() {
     render: {
       attempts: gridHeatRenderAttempt,
       scheduled: Boolean(gridHeatRaf),
-      throttled: Boolean(gridHeatThrottleTimer),
+      throttled: gridHeatTileBatchTimer !== null || gridHeatMotionState.tilesChanged,
       last: gridHeatLastRenderState
     },
     pmtiles: window.GridWildPMTilesHeat?.stats?.() || null,
@@ -9065,11 +9063,6 @@ function beginGridHeatMotion(evt) {
   gridHeatMotionState.frozenPMTilesHeatZoom = getPMTilesHeatZoom({ minZoom: 0, maxZoom: 19 });
   gridHeatMotionState.frozenPMTilesFineZ19 = shouldUsePMTilesFineZ19(mapZoom);
 
-  if (gridHeatThrottleTimer) {
-    clearTimeout(gridHeatThrottleTimer);
-    gridHeatThrottleTimer = null;
-  }
-
   gridHeatLastRenderState = {
     ...(gridHeatLastRenderState || {}),
     motionActive: true,
@@ -9099,6 +9092,8 @@ function endGridHeatMotion(evt) {
 
   if (coveredPanEnd) {
     gridHeatMotionState.skipNextUntypedRender = true;
+    // The old canvas covers this pan, but it may be missing newly arrived tiles.
+    if (gridHeatMotionState.tilesChanged) requestGridHeatCanvasFrame();
     return;
   }
 
@@ -9108,20 +9103,53 @@ function endGridHeatMotion(evt) {
   });
 }
 
-function isGridHeatInteractionEvent(evt) {
-  return evt?.type === "move" || evt?.type === "zoom";
+function flushHeatTileRedraw() {
+  if (gridHeatMotionState.active && gridHeatLastRenderState?.painted > 0) {
+    gridHeatMotionState.tilesChanged = true;
+    return;
+  }
+  requestGridHeatCanvasFrame({ reason: "heat-tiles-ready" });
 }
 
-function isGridHeatSettledEvent(evt) {
-  return (
-    evt?.type === "moveend" ||
-    evt?.type === "zoomend" ||
-    evt?.type === "resize" ||
-    evt?.type === "viewreset"
-  );
+function scheduleHeatTileRedraw(remaining, outcome, hasData) {
+  if (gridHeatRaf) return; // The queued frame will read the latest cache.
+
+  // The renderer issues the next round of requests when its tile budget was
+  // exhausted. Don't serialize those rounds behind a timer or a long gesture.
+  if (outcome?.deferredTiles > 0) {
+    requestGridHeatCanvasFrame({ reason: "heat-next-tiles" });
+    return;
+  }
+
+  // Show the first useful tile and the final result promptly. Z19 deliberately
+  // holds partial data, and an empty response can't provide the first heat.
+  const firstHeat = hasData && !gridHeatLastRenderState?.painted && !outcome?.partialDrawHeld;
+  if (!remaining || firstHeat) {
+    flushHeatTileRedraw();
+    return;
+  }
+
+  // Bound the wait from the first arrival. Slow or continuous responses
+  // cannot keep pushing the next progressive update further into the future.
+  if (gridHeatTileBatchTimer !== null) return;
+  gridHeatTileBatchTimer = window.setTimeout(() => {
+    gridHeatTileBatchTimer = null;
+    flushHeatTileRedraw();
+  }, GRID_HEAT_TILE_BATCH_MS);
 }
 
 function requestGridHeatCanvasFrame(options = {}) {
+  // Direct actions and settled views supersede any pending tile-only paint.
+  if (gridHeatTileBatchTimer !== null) {
+    clearTimeout(gridHeatTileBatchTimer);
+    gridHeatTileBatchTimer = null;
+  }
+  // The new frame will rearm the loading retry if data is still pending.
+  if (gridHeatLoadingRetryTimer !== null) {
+    clearTimeout(gridHeatLoadingRetryTimer);
+    gridHeatLoadingRetryTimer = null;
+  }
+  gridHeatMotionState.tilesChanged = false;
   const allowCoarseTileMisses = options.allowCoarseTileMisses !== false;
   const allowPMTilesTileMisses = options.allowPMTilesTileMisses !== false;
 
@@ -9186,31 +9214,7 @@ function scheduleGridHeatCanvasRender(evt) {
     return;
   }
 
-  const force = evt?.force === true || isGridHeatSettledEvent(evt);
-  const throttle = isGridHeatInteractionEvent(evt) && !force;
-
-  if (!throttle) {
-    if (gridHeatThrottleTimer) {
-      clearTimeout(gridHeatThrottleTimer);
-      gridHeatThrottleTimer = null;
-    }
-    requestGridHeatCanvasFrame();
-    return;
-  }
-
-  const now = performance.now();
-  const elapsed = now - gridHeatLastRenderAt;
-  if (elapsed >= GRID_HEAT_INTERACTION_RENDER_INTERVAL_MS) {
-    requestGridHeatCanvasFrame();
-    return;
-  }
-
-  if (gridHeatThrottleTimer) return;
-
-  gridHeatThrottleTimer = setTimeout(() => {
-    gridHeatThrottleTimer = null;
-    requestGridHeatCanvasFrame();
-  }, GRID_HEAT_INTERACTION_RENDER_INTERVAL_MS - elapsed);
+  requestGridHeatCanvasFrame();
 }
 
 function drawFineHeatItem(item, fogOn) {
@@ -10218,7 +10222,6 @@ function renderGridHeatCanvas() {
   const renderOptions = gridHeatPendingRenderOptions || {};
   gridHeatPendingRenderOptions = null;
   gridHeatRaf = null;
-  gridHeatLastRenderAt = performance.now();
   gridHeatRenderAttempt += 1;
 
   ensureGridHeatCanvas();
@@ -10296,7 +10299,7 @@ function renderGridHeatCanvas() {
       ) {
         gridHeatLastRenderState.status = `coarse-${coarseOutcome?.status || "pending"}`;
         restoreGridHeatStaleFrame(staleFrame, gridHeatLastRenderState.status);
-        if (isGridHeatLoadingOutcome(coarseOutcome)) {
+        if (needsGridHeatLoadingRetry(coarseOutcome)) {
           scheduleGridHeatLoadingRetry("coarse-heat-loading-retry");
         }
       }
@@ -10307,7 +10310,7 @@ function renderGridHeatCanvas() {
       gridHeatLastRenderState.finePMTilesSkippedForCoarse = true;
       if (isGridHeatPendingOutcome(coarseOutcome)) {
         restoreGridHeatStaleFrame(staleFrame, gridHeatLastRenderState.status);
-        if (isGridHeatLoadingOutcome(coarseOutcome)) {
+        if (needsGridHeatLoadingRetry(coarseOutcome)) {
           scheduleGridHeatLoadingRetry("coarse-heat-hold-retry");
         }
       }
@@ -10326,7 +10329,7 @@ function renderGridHeatCanvas() {
       if (pmtilesPainted === 0 && isGridHeatPendingOutcome(pmtilesOutcome)) {
         gridHeatLastRenderState.status = `${gridHeatLastRenderState.status}-${pmtilesOutcome?.status || "pending"}`;
         restoreGridHeatStaleFrame(staleFrame, gridHeatLastRenderState.status);
-        if (isGridHeatLoadingOutcome(pmtilesOutcome)) {
+        if (needsGridHeatLoadingRetry(pmtilesOutcome)) {
           scheduleGridHeatLoadingRetry("pmtiles-heat-loading-retry");
         }
       }

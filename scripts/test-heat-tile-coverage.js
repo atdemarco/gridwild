@@ -84,3 +84,127 @@ test("unrelated grid scales cannot exhaust the selected scale's feature budget",
   assert.equal(context.coarsePMTilesFeaturesForBin(tile, "64"), rows, "reuse indexed scale");
   assert.equal(context.coarsePMTilesFeaturesForBin(tile, 32).length, 0);
 });
+
+// Exercise the live redraw scheduler with a controllable clock and frame queue.
+function heatScheduler(painted = 10) {
+  const frames = [];
+  const timers = new Map();
+  const motion = { active: false, tilesChanged: false };
+  const context = {
+    gridHeatRaf: null,
+    gridHeatTileBatchTimer: null,
+    gridHeatLoadingRetryTimer: null,
+    gridHeatPendingRenderOptions: null,
+    gridHeatLastRenderState: { painted },
+    gridHeatMotionState: motion,
+    gridHeatCanvasCoversCurrentViewport: () => true,
+    clearTimeout: (key) => timers.delete(key),
+    window: {
+      setTimeout(fn, delay) {
+        timers.set(fn, delay);
+        return fn;
+      },
+      GridWildMapMotionQueue: {
+        requestFrame: (key, draw) => {
+          assert.equal(key, "grid-heat");
+          frames.push(draw);
+        }
+      }
+    },
+    renderGridHeatCanvas() {
+      context.gridHeatRaf = null;
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    code.slice(
+      code.indexOf("const GRID_HEAT_TILE_BATCH_MS"),
+      code.indexOf("const GRID_HEAT_STALE_FRAME_MAX_MS")
+    ) +
+      code.slice(
+      code.indexOf("function needsGridHeatLoadingRetry("),
+        code.indexOf("window.setShimmerVisible =")
+      ) +
+      code.slice(
+        code.indexOf("function endGridHeatMotion("),
+        code.indexOf("function drawFineHeatItem(")
+      ),
+    context
+  );
+  return { context, timers, frames, motion, arrive: context.scheduleHeatTileRedraw };
+}
+
+test("pending requests don't repaint identical heat on a retry timer", () => {
+  const { needsGridHeatLoadingRetry: retry } = heatScheduler().context;
+  const pending = { status: "pending", pendingTiles: 6, requestedMissingTiles: 6 };
+  assert.equal(retry(pending), false);
+  assert.equal(retry({ ...pending, deferredTiles: 2 }), true);
+  assert.equal(retry({ status: "pending", pendingSources: 1 }), true);
+  assert.equal(retry({ status: "empty" }), false);
+});
+
+test("intermediate heat tiles share a fixed deadline even with a slow last tile", () => {
+  const { arrive, frames, timers } = heatScheduler();
+  arrive(4, {}, true);
+  const [timer] = timers.keys();
+  arrive(3, {}, true);
+  arrive(2, {}, false);
+  assert.equal(frames.length, 0);
+  assert.equal(timers.size, 1);
+  assert.equal(timers.get(timer), 100);
+  timers.delete(timer);
+  timer();
+  assert.equal(frames.length, 1);
+  arrive(1, {}, true);
+  assert.equal(timers.size, 0);
+  frames.shift()();
+  arrive(0, {}, false);
+  assert.equal(frames.length, 1);
+});
+
+test("the first useful heat and final response bypass batching and replace loading retries", () => {
+  const { context, arrive, frames, timers } = heatScheduler(0);
+  context.scheduleGridHeatLoadingRetry();
+  arrive(6, {}, false);
+  assert.equal(frames.length, 0);
+  arrive(5, {}, true);
+  assert.equal(frames.length, 1);
+  assert.equal(timers.size, 0);
+  frames.shift()();
+  context.gridHeatLastRenderState.painted = 12;
+  arrive(4, {}, true);
+  arrive(1, {}, true);
+  arrive(0, {}, true);
+  assert.equal(timers.size, 0);
+  assert.equal(frames.length, 1);
+});
+
+test("held Z19 tiles batch while budgeted requests and direct UI changes proceed immediately", () => {
+  const { context, arrive, frames, timers } = heatScheduler(0);
+  arrive(8, { partialDrawHeld: true }, true);
+  assert.equal(frames.length, 0);
+  arrive(7, { partialDrawHeld: true, deferredTiles: 2 }, false);
+  assert.equal(frames.length, 1);
+  assert.equal(timers.size, 0);
+  frames.shift()();
+  arrive(4, { partialDrawHeld: true }, true);
+  context.scheduleGridHeatCanvasRender({ force: true, reason: "lens" });
+  assert.equal(frames.length, 1);
+  assert.equal(timers.size, 0);
+});
+
+test("heat arriving during a covered pan repaints once on release, even if the canvas still fits", () => {
+  const { context, arrive, frames, motion } = heatScheduler();
+  motion.active = true;
+  arrive(0, {}, true);
+  assert.equal(frames.length, 0);
+  assert.equal(motion.tilesChanged, true);
+  context.endGridHeatMotion({ type: "moveend" });
+  context.scheduleGridHeatCanvasRender();
+  assert.equal(frames.length, 1);
+  assert.equal(motion.tilesChanged, false);
+  frames.shift()();
+  motion.active = true;
+  context.endGridHeatMotion({ type: "moveend" });
+  assert.equal(frames.length, 0);
+});
