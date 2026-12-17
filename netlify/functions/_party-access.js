@@ -1,5 +1,6 @@
 const { applyPartyTiming } = require("./_party-duration");
 const { httpError } = require("./_gridwild-player-session");
+const { checkLink } = require("./_party-links");
 
 async function requirePartyAccess(supabase, options = {}) {
   const partyId = options.partyId || options.party_id || options.party?.id || null;
@@ -66,7 +67,9 @@ async function requirePartyJoinable(supabase, options = {}) {
 
   if (error) throw error;
   if (!party) throw httpError(404, "Party not found.");
-  if (party.visibility !== "public" && party.created_by !== playerId) {
+  if (options.inviteToken) {
+    await checkLink(supabase, partyId, options.inviteToken);
+  } else if (party.visibility !== "public" && party.created_by !== playerId) {
     throw httpError(403, "This party is private.");
   }
 

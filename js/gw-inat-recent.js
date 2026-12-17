@@ -19,6 +19,7 @@
   const PHOTO_BACKFILL_BATCH_SIZE = 20;
 
   let recentObsCache = loadMetadata();
+  let visibleCacheLogin = "";
   let storeReadyPromise = initObservationStore();
   const photoBackfillPending = new Map();
 
@@ -34,6 +35,27 @@
 
   function emptyCache() {
     return { observations: [], refreshed_at: null };
+  }
+
+  // The observation store is shared by everyone using this browser. A cached
+  // login can identify its contents, but must never select the active explorer.
+  function currentCache() {
+    const login = window.GridWildINatAuth?.getUsername?.();
+    if (login) return recentObsCache.username === login ? recentObsCache : emptyCache();
+    if (
+      window.navigator?.onLine === false &&
+      recentObsCache.player_id &&
+      recentObsCache.player_id === window.GridWildAPI?.getPlayerId?.() &&
+      window.GridWildAPI.getSessionToken?.()
+    )
+      return recentObsCache;
+    return emptyCache();
+  }
+
+  function publishCache() {
+    const cache = currentCache();
+    visibleCacheLogin = cache.username || "";
+    window.dispatchEvent(new CustomEvent("gwRecentINatUpdated", { detail: cache }));
   }
 
   function stripObservationsFromMetadata(value) {
@@ -139,11 +161,7 @@
         observations: sortObservationsNewestFirst(compactedRows)
       };
 
-      window.dispatchEvent(
-        new CustomEvent("gwRecentINatUpdated", {
-          detail: recentObsCache
-        })
-      );
+      publishCache();
 
       return recentObsCache;
     } catch (err) {
@@ -158,6 +176,9 @@
   async function persistObservations(observations, options = {}) {
     const username = options.username || recentObsCache.username || window.__gwUser?.username || "";
     const compacted = compactObservationPhotos(observations);
+    const cache = recentObsCache;
+    if (username && window.GridWildINatAuth?.getUsername?.() === username)
+      cache.player_id = window.GridWildAPI.getPlayerId();
 
     if (window.GridWildObservationStore) {
       if (options.replace) {
@@ -167,7 +188,8 @@
       }
     }
 
-    recentObsCache.observations = sortObservationsNewestFirst(compacted);
+    if (cache !== recentObsCache) return;
+    cache.observations = sortObservationsNewestFirst(compacted);
     saveMetadata();
   }
 
@@ -380,9 +402,7 @@
   }
 
   function getRecentObservations() {
-    return Array.isArray(recentObsCache.observations)
-      ? recentObsCache.observations.map(unpackObservationPayload).filter(Boolean)
-      : [];
+    return currentCache().observations.map(unpackObservationPayload).filter(Boolean);
   }
 
   function observationSortTime(obs) {
@@ -474,9 +494,7 @@
   async function applyObservationPhotoBackfill(photoById, options = {}) {
     if (!(photoById instanceof Map) || !photoById.size) return 0;
 
-    const rows = Array.isArray(recentObsCache.observations)
-      ? sortObservationsNewestFirst(recentObsCache.observations)
-      : [];
+    const rows = sortObservationsNewestFirst(currentCache().observations);
 
     let changed = 0;
     const merged = rows.map((row) => {
@@ -509,11 +527,7 @@
 
     saveMetadata();
 
-    window.dispatchEvent(
-      new CustomEvent("gwRecentINatUpdated", {
-        detail: recentObsCache
-      })
-    );
+    publishCache();
 
     return changed;
   }
@@ -613,7 +627,7 @@
   async function refreshRecentObservations(username) {
     await storeReadyPromise;
 
-    username = (username || window.__gwUser?.username || "andrew2285").trim().replace(/^@+/, "");
+    username = window.GridWildINatAuth.requireUsername(username);
 
     const d1 = isoDateDaysAgo(DAYS_BACK);
 
@@ -703,6 +717,7 @@
       await sleep(PAGE_DELAY_MS);
     }
 
+    window.GridWildINatAuth.requireUsername(username);
     recentObsCache = {
       username,
       refreshed_at: new Date().toISOString(),
@@ -724,11 +739,7 @@
       pct: 100
     });
 
-    window.dispatchEvent(
-      new CustomEvent("gwRecentINatUpdated", {
-        detail: recentObsCache
-      })
-    );
+    publishCache();
 
     return recentObsCache;
   }
@@ -736,9 +747,7 @@
   async function getMoreObservations(username) {
     await storeReadyPromise;
 
-    username = (username || window.__gwUser?.username || recentObsCache?.username || "andrew2285")
-      .trim()
-      .replace(/^@+/, "");
+    username = window.GridWildINatAuth.requireUsername(username);
 
     const existing = getRecentObservations();
     const existingIds = new Set(existing.map((obs) => String(obs?.id || "")).filter(Boolean));
@@ -845,12 +854,14 @@
       await sleep(PAGE_DELAY_MS);
     }
 
+    window.GridWildINatAuth.requireUsername(username);
+    const previous = currentCache();
     recentObsCache = {
-      ...recentObsCache,
+      ...previous,
       username,
-      refreshed_at: recentObsCache?.refreshed_at || new Date().toISOString(),
+      refreshed_at: previous.refreshed_at || new Date().toISOString(),
       expanded_at: new Date().toISOString(),
-      days_back: recentObsCache?.days_back || DAYS_BACK,
+      days_back: previous.days_back || DAYS_BACK,
       max_accuracy_m: MAX_ACCURACY_M,
       observations: []
     };
@@ -872,11 +883,7 @@
       pct: 100
     });
 
-    window.dispatchEvent(
-      new CustomEvent("gwRecentINatUpdated", {
-        detail: recentObsCache
-      })
-    );
+    publishCache();
 
     return {
       cache: recentObsCache,
@@ -896,14 +903,7 @@
       throw new Error("Selection bounds are not available.");
     }
 
-    const username = (
-      options.username ||
-      window.__gwUser?.username ||
-      recentObsCache?.username ||
-      "andrew2285"
-    )
-      .trim()
-      .replace(/^@+/, "");
+    const username = window.GridWildINatAuth.requireUsername(options.username);
 
     const existing = getRecentObservations();
     const existingIds = new Set(existing.map((obs) => String(obs?.id || "")).filter(Boolean));
@@ -1019,10 +1019,12 @@
       await sleep(PAGE_DELAY_MS);
     }
 
+    window.GridWildINatAuth.requireUsername(username);
+    const previous = currentCache();
     recentObsCache = {
-      ...recentObsCache,
+      ...previous,
       username,
-      refreshed_at: recentObsCache?.refreshed_at || new Date().toISOString(),
+      refreshed_at: previous.refreshed_at || new Date().toISOString(),
       selection_downloaded_at: new Date().toISOString(),
       max_accuracy_m: MAX_ACCURACY_M,
       observations: []
@@ -1046,11 +1048,7 @@
       pct: 100
     });
 
-    window.dispatchEvent(
-      new CustomEvent("gwRecentINatUpdated", {
-        detail: recentObsCache
-      })
-    );
+    publishCache();
 
     return {
       cache: recentObsCache,
@@ -1069,9 +1067,36 @@
     getRecentObservations,
     ensureObservationPhotos,
     applyRecentObservationsToFog,
-    ready: () => storeReadyPromise,
-    getCache: () => recentObsCache
+    ready: () => storeReadyPromise.then(currentCache),
+    getCache: currentCache
   };
+
+  window.addEventListener("gwINatAuthChanged", async () => {
+    await storeReadyPromise;
+    if (!recentObsCache.username) return;
+    const playerId = window.GridWildAPI?.getPlayerId?.();
+    if (
+      recentObsCache.username === window.GridWildINatAuth.getUsername() &&
+      playerId &&
+      recentObsCache.player_id !== playerId
+    ) {
+      recentObsCache.player_id = playerId;
+      saveMetadata();
+    }
+    if ((currentCache().username || "") === visibleCacheLogin) return;
+    publishCache();
+    applyRecentObservationsToFog();
+  });
+
+  window.addEventListener("gwINatDisconnected", () => {
+    if (
+      recentObsCache.player_id &&
+      recentObsCache.player_id === window.GridWildAPI?.getPlayerId?.()
+    ) {
+      delete recentObsCache.player_id;
+      saveMetadata();
+    }
+  });
 
   document.addEventListener("DOMContentLoaded", async () => {
     try {

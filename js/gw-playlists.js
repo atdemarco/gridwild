@@ -482,15 +482,6 @@
     });
   }
 
-  function getRecentObservationSyncUser() {
-    return (
-      window.__gwUser?.username ||
-      window.GridWildINatAuth?.getUsername?.() ||
-      window.__gwState?.player?.inat_login ||
-      "andrew2285"
-    );
-  }
-
   function openRecentObservationSyncPrompt(options = {}) {
     if (document.querySelector(".gw-playlist-sync-prompt")) return null;
 
@@ -512,7 +503,7 @@
         }
 
         setStatus("Syncing local observations...");
-        await refresh(getRecentObservationSyncUser());
+        await refresh();
         window.refreshGridWildMePanel?.();
         options.onSynced?.(getRecentObs());
         showPlaylistToast("Local observations synced.");

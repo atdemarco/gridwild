@@ -526,7 +526,7 @@
         <div class="gw-avatar-panel-section">
           <div class="gw-avatar-section-title">Interactions</div>
           <div class="gw-player-interaction-note">
-            Sign in with a GridWild account to chat, join parties, and manage blocks.
+            Sign in with a GridWild account to start private chats and manage blocks.
           </div>
         </div>
       `;
@@ -539,6 +539,7 @@
     const actions = [];
 
     if (!blocked) {
+      if (window.GridWildFriends) actions.push({ action: "friend", label: "Add friend" });
       actions.push({
         action: "chat",
         label: currentConversation ? "Message" : "Chat"
@@ -623,7 +624,9 @@
     setButtonsBusy(root, true);
 
     try {
-      if (action === "chat") {
+      if (action === "friend") {
+        toast(await window.GridWildFriends.request(targetId));
+      } else if (action === "chat") {
         const result = await window.GridWildAPI.createPlayerInteraction({
           type: "chat_request",
           target_player_id: targetId
@@ -703,6 +706,8 @@
     const party = row.party?.name || row.payload?.party_name || "party";
 
     if (row.status === "declined") {
+      if (row.type === "friend_request")
+        return ["Friend request declined", `${recipient} declined your friend request.`];
       if (row.type === "chat_request")
         return ["Chat request declined", `${recipient} declined the chat request.`];
       if (row.type === "party_invite")
@@ -711,6 +716,7 @@
         return ["Party request declined", `${recipient} declined the request to join ${party}.`];
     }
 
+    if (row.type === "friend_request") return ["Friend request", `${sender} wants to be friends.`];
     if (row.type === "chat_request")
       return ["Chat request", `${sender} wants to start a private chat.`];
     if (row.type === "party_invite") return ["Party invite", `${sender} invited you to ${party}.`];
@@ -789,7 +795,7 @@
       `;
     }
 
-    if (row.type === "chat_request") {
+    if (row.type === "chat_request" || row.type === "friend_request") {
       return `
         <button class="gw-player-inbox-action" type="button" data-gw-interaction-response="accept" data-interaction-id="${esc(row.id)}">
           Accept
@@ -931,7 +937,9 @@
       const row = result?.interaction || null;
       await refresh({ quiet: true });
 
-      if (response === "accept" && row?.type === "chat_request" && row?.room_id) {
+      if (response === "accept" && row?.type === "friend_request") {
+        toast(`You and ${playerName(row.sender)} are now friends.`);
+      } else if (response === "accept" && row?.type === "chat_request" && row?.room_id) {
         openDirectChat(row);
       } else if (response === "accept" && row?.type === "party_invite") {
         window.GridWildPartyLive?.setActivePartyId?.(row.party_id);

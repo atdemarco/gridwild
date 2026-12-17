@@ -13,7 +13,21 @@ exports.handler = async function (event) {
     if (!player_id) throw new Error("player_id is required");
     if (!party_id) throw new Error("party_id is required");
 
-    await requirePartyJoinable(supabase, { partyId: party_id, playerId: player_id });
+    await requirePartyJoinable(supabase, {
+      partyId: party_id,
+      playerId: player_id,
+      inviteToken: body.invite_token
+    });
+
+    // A member reopening a shared URL must keep their role (especially the host).
+    const existing = await supabase
+      .from("party_members")
+      .select("*")
+      .eq("party_id", party_id)
+      .eq("player_id", player_id)
+      .maybeSingle();
+    if (existing.error) throw existing.error;
+    if (existing.data) return { statusCode: 200, body: JSON.stringify({ member: existing.data }) };
 
     const { data: member, error } = await supabase
       .from("party_members")

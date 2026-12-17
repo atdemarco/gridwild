@@ -9,6 +9,8 @@ on public JavaScript CDNs during demos or production traffic.
   `https://unpkg.com/protomaps-leaflet/dist/protomaps-leaflet.js`.
 - `pmtiles/`: PMTiles 3.2.1, Mapbox Vector Tile 1.3.1, PBF 3.3.0,
   Point Geometry 0.1.0, and IEEE754 1.2.1 ESM bundles from jsDelivr.
+- `qrcode.js`: qrcode-generator 2.0.4 (MIT), from the npm package's
+  `dist/qrcode.js`. Party invitation codes are generated entirely on-device.
 
 The PMTiles support modules have local relative imports where the CDN bundle
 originally referenced other jsDelivr package URLs. Refresh these files from

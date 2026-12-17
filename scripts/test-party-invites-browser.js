@@ -1,0 +1,248 @@
+/* global window, document */
+// Phone-sized test of the real app shell. Fulfil every request locally and never send messages.
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const player = "f4c3092d-ce7c-40d0-837c-9e80714498a2";
+const party = "812ea2e1-6730-4173-9da9-171c820bc28a";
+const token = "5821cac1-647a-446a-823d-522829cb4d51";
+const friend = {
+  player_id: "24c33ef5-7d96-495f-a160-292cb9ace646",
+  username: "riverotter",
+  friendship: "friends"
+};
+const naturalist = { inat_id: 55, login: "coastwalker" };
+const origin = "http://localhost:8888";
+const url = origin + "/?party=" + party + "#invite=" + token;
+const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+
+test("guest invite, signup return, QR, search, in-app and reviewed iNat invitations", async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME_PATH || (fs.existsSync(edge) ? edge : undefined),
+    headless: true,
+    args: ["--disable-background-networking"]
+  });
+  const calls = [],
+    errors = [];
+  let linked = false;
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 720 },
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: "block",
+    permissions: []
+  });
+  page.setDefaultTimeout(6500);
+  page.on("pageerror", (error) => errors.push(error.message));
+  const shot = (name) =>
+    process.env.GW_SCREENSHOTS
+      ? page.screenshot({ path: ".netlify/invite-" + name + ".png" })
+      : null;
+  const click = (name) => page.getByRole("button", { name, exact: true }).last().click();
+  const opened = {
+    id: party,
+    name: "Marsh walk",
+    created_by: player,
+    created_at: new Date().toISOString(),
+    duration_minutes: 90,
+    status: "active",
+    visibility: "private",
+    target: 20
+  };
+  const lookup = (action) => calls.filter((c) => c.action === action);
+
+  async function respond(route) {
+    const req = route.request();
+    const u = new URL(req.url());
+    if (u.origin !== origin) return route.abort();
+    if (u.pathname.startsWith("/.netlify/functions/")) {
+      const name = u.pathname.split("/").pop();
+      const body = req.postDataJSON() || {};
+      calls.push({ name, ...body });
+      const base = {
+        player: { id: player, display_name: "Field explorer", username: "explorer", level: 1 },
+        player_session: { token: "guest", expires_at: "2099-01-01T00:00:00Z" },
+        state: {},
+        quests: [],
+        surveys: [],
+        player_surveys: [],
+        player_inventory: [],
+        player_equipment: {},
+        player_achievements: [],
+        identification_claims: [],
+        niches: [],
+        parties: [],
+        members: [],
+        messages: []
+      };
+      let json = base;
+      if (name === "get-party" && body.party_id === party)
+        json = {
+          party: opened,
+          members: [{ player_id: player, party_id: party, role: "leader" }],
+          events: []
+        };
+      if (name === "inat-token")
+        json = {
+          connected: linked,
+          api_token: "mock",
+          user: { id: 32, login: "explorer" },
+          expires_at: "2099-01-01T00:00:00Z"
+        };
+      if (name === "inat-oauth-start") {
+        linked = true;
+        json = { authorize_url: origin + "/?inat=connected" };
+      }
+      if (name === "gridwild-account-login" || name === "gridwild-account-signup")
+        json = {
+          player: base.player,
+          account: { player_id: player, username: "explorer" },
+          session: { token: "signed-in", expires_at: "2099-01-01T00:00:00Z" }
+        };
+      if (name === "party-social") {
+        if (body.action === "preview" && body.invite_token !== token)
+          return route.fulfill({
+            status: 410,
+            json: { error: "This invitation is no longer valid." }
+          });
+        json = {
+          preview: { name: "Marsh walk", host: "Jules", count: 4, ends_at: Date.now() + 3600000 },
+          link: { token, leader: true },
+          rotate: { token: player, leader: true },
+          preferences: { discoverable: body.discoverable ?? true },
+          friends: { people: [friend] },
+          recent: { people: [{ player_id: player, username: "dawn" }] },
+          following: { people: [naturalist] },
+          search: { people: [friend] },
+          naturalists: { people: [naturalist, { ...friend, login: "otter", inat_id: 99 }] },
+          message: { sent: true }
+        }[body.action];
+      }
+      if (name === "create-player-interaction") json = { interaction: { status: "pending" } };
+      return route.fulfill({ json });
+    }
+    const relative = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
+    if (
+      !/^(?:index\.html|favicon\.ico|manifest\.webmanifest|connection-check\.json|(?:js|css|vendor|assets|config)\/[\w./-]+)$/.test(
+        relative
+      ) ||
+      relative.includes("..") ||
+      !fs.existsSync(relative) ||
+      !fs.statSync(relative).isFile()
+    )
+      return route.fulfill({ status: 404 });
+    return route.fulfill({ path: path.resolve(relative) });
+  }
+  await page.route("**/*", respond);
+  try {
+    await page.goto(url);
+    await page.getByText("Marsh walk", { exact: true }).first().waitFor();
+    await shot("guest");
+    assert.equal(
+      calls.some((c) => c.name === "join-party"),
+      false
+    );
+    await click("Join as guest");
+    await page.locator("#gwPartyInviteBtn").waitFor();
+    assert.equal(calls.find((c) => c.name === "join-party").invite_token, token);
+    assert.equal(new URL(page.url()).searchParams.has("party"), false);
+    await page.waitForSelector("img.gw-party-qr[src^='data:image/']");
+    await click("+ Invite");
+    await page.locator(".gw-social-person").first().waitFor();
+    assert.equal(await page.getByText("iNat Following", { exact: true }).count(), 0);
+    await page.locator(".gw-social input").fill("co");
+    await page.locator(".gw-social-search button").click();
+    await page
+      .locator(".gw-social-person")
+      .filter({ hasText: "@coastwalker" })
+      .getByText("Invite")
+      .click();
+    await page
+      .locator(".gw-social [role=status]")
+      .getByText(/Link iNaturalist/)
+      .waitFor();
+    assert.equal(lookup("message").length, 0);
+    await page.goto(url);
+    await click("Create GridWild account");
+    await page.locator("#gwAccountUsername").fill("explorer");
+    await page.locator("#gwAccountPassword").fill("sample-only");
+    await page.locator("#gwAccountSubmitBtn").click();
+    await page
+      .locator(".gw-social")
+      .getByRole("button", { name: "Link iNaturalist", exact: true })
+      .click();
+    await page.waitForFunction(() => window.GridWildINatAuth?.isConnected());
+    await page.locator(".gw-social").getByText("Marsh walk", { exact: true }).waitFor();
+    assert.equal(lookup("preview").at(-1).invite_token, token);
+    assert.equal(calls.filter((c) => c.name === "join-party").length, 1);
+    await click("Join party");
+    await page.waitForSelector("img.gw-party-qr[src^='data:image/']");
+    await click("+ Invite");
+    await page.locator(".gw-social-person").first().waitFor();
+    await click("Recent");
+    await click("+ Friend");
+    await page.getByText("Friend request sent.", { exact: true }).waitFor();
+    assert.equal(calls.filter((c) => c.type === "friend_request").length, 1);
+    await click("iNat Following");
+    await page.getByText("@coastwalker", { exact: true }).waitFor();
+    await page.locator(".gw-social input").fill("ot");
+    await page.locator(".gw-social-search button").click();
+    await page.getByText("GridWild · iNat @otter", { exact: true }).waitFor();
+    assert.equal(await page.locator(".gw-social-person").count(), 2);
+    await shot("search");
+    const row = (login) => page.locator(".gw-social-person").filter({ hasText: login });
+    await row("@riverotter").getByText("Invite", { exact: true }).click();
+    await row("@riverotter").getByText("Invited ✓", { exact: true }).waitFor();
+    assert.equal(calls.find((c) => c.type === "party_invite").target_player_id, friend.player_id);
+    await row("@coastwalker").getByText("Invite", { exact: true }).click();
+    await page.locator(".gw-social textarea").waitFor();
+    assert.equal(lookup("message").length, 0);
+    assert.equal(await page.locator(".gw-social .gw-social-url").textContent(), url);
+    await shot("compose");
+    await click("Back");
+    assert.equal(lookup("message").length, 0);
+    await row("@coastwalker").getByText("Invite", { exact: true }).click();
+    await page.locator(".gw-social textarea").fill("Come join the walk!");
+    await click("Send message");
+    await page.getByText("Message sent to @coastwalker.").waitFor();
+    assert.equal(lookup("message").length, 1);
+    assert.equal(lookup("message")[0].confirmed, true);
+    assert.equal(lookup("message")[0].note, "Come join the walk!");
+    assert.equal(lookup("message")[0].reviewed_link, url);
+    assert.equal(lookup("message")[0].sender_inat_id, 32);
+    await page.locator(".gw-social header button").click();
+    // A missing encoder must never take the replacement link or copy action with it.
+    await page.evaluate(() => {
+      window.qrcode = undefined;
+    });
+    await click("Replace link");
+    await click("Replace now");
+    await page.waitForFunction(
+      (id) => document.querySelector("[data-party-qr] .gw-social-url")?.textContent.endsWith(id),
+      player
+    );
+    assert.equal(await page.locator("[data-party-qr] img").count(), 0);
+    await page.locator("[data-party-qr] .gw-invite-copy").waitFor();
+    await page.goto(url.replace(token, player));
+    await page.getByText("This invitation is no longer valid.").waitFor();
+    await page.evaluate(() => window.GridWildAccount.openModal());
+    await page.locator(".gw-social-privacy input").uncheck();
+    await page.getByText("Saved", { exact: true }).last().waitFor();
+    assert.equal(lookup("preferences").at(-1).discoverable, false);
+    assert.deepEqual(errors, []);
+  } catch (err) {
+    await shot("error");
+    console.log({
+      errors,
+      calls: calls.slice(-10).map((c) => [c.name, c.action]),
+      ui: await page.locator(".gw-social, .gw-account-modal").allTextContents()
+    });
+    throw err;
+  } finally {
+    await page.close();
+    await browser.close();
+  }
+});

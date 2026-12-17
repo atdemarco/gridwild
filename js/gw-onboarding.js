@@ -408,7 +408,7 @@
       };
       const signedIn = window.GridWildAccount?.getAccount?.();
       const iNatConnected = window.GridWildINatAuth?.isConnected?.();
-      const iNatUsername = localStorage.getItem("gw_inat_username") || "";
+      const iNatUsername = window.GridWildINatAuth?.getUsername?.() || "";
 
       card.innerHTML = `
     <div class="gw-splash-emoji">${c.emoji}</div>
@@ -759,7 +759,7 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    if (!localStorage.getItem(STORAGE_KEY)) {
+    if (!localStorage.getItem(STORAGE_KEY) && !window.GridWildPartyInvites?.hasLanding()) {
       setTimeout(launchSplash, 600);
     }
   });

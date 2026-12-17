@@ -1,4 +1,5 @@
 const { createClient } = require("@supabase/supabase-js");
+const { friends } = require("../../js/gw-social-features");
 const { accountTableHint, requireAccountSession } = require("./_gridwild-account-session");
 const {
   BLOCKS_TABLE,
@@ -102,8 +103,9 @@ exports.handler = async function (event) {
     const pendingRows = pendingResult.data || [];
     await markExpired(pendingRows);
 
-    const activePendingRows = pendingRows.filter((row) => !isExpired(row));
-    const declinedRows = declinedSentResult.data || [];
+    const enabled = (row) => friends || row.type !== "friend_request";
+    const activePendingRows = pendingRows.filter((row) => !isExpired(row) && enabled(row));
+    const declinedRows = (declinedSentResult.data || []).filter(enabled);
     const conversationRows = [
       ...(conversationsSentResult.data || []),
       ...(conversationsReceivedResult.data || [])

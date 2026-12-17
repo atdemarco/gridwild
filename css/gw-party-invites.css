@@ -1,0 +1,220 @@
+.gw-party-participant-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 2px 8px;
+}
+
+.gw-social {
+  position: fixed;
+  inset: 0;
+  z-index: 1000000;
+  background: rgba(8, 12, 10, 0.76);
+  display: grid;
+  place-items: center;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  color: #f6ecd8;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.4;
+  overscroll-behavior: contain;
+}
+body:has(> .gw-social) > .gw-account-backdrop {
+  z-index: 1000001;
+}
+.gw-social *,
+.gw-social {
+  box-sizing: border-box;
+}
+.gw-social-card {
+  width: min(456px, calc(100vw - 24px));
+  max-height: 91vh;
+  max-height: min(91dvh, 100%);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  border: 2px solid #a88a55;
+  background: linear-gradient(165deg, #352e24, #191612 80%);
+  box-shadow: 0 16px 70px #000a;
+  padding: 14px 16px 16px;
+  overflow: hidden;
+}
+.gw-social header,
+.gw-social-tabs,
+.gw-social-search,
+.gw-social-person,
+.gw-social-actions,
+.gw-social footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.gw-social header {
+  justify-content: space-between;
+}
+.gw-social h2,
+.gw-social h3 {
+  margin: 0;
+  color: #f4d89f;
+  font-size: 19px;
+  line-height: 1.2;
+}
+.gw-social h3 {
+  font-size: 22px;
+  color: #fff5e0;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.gw-social-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.gw-social-party,
+.gw-social-recipient {
+  margin-bottom: 14px;
+  color: #d9c59f;
+  overflow-wrap: anywhere;
+}
+.gw-social button,
+.gw-invite-copy,
+.gw-invite-rotate,
+[data-party-qr] button {
+  background: #ffffff0d;
+  color: #f4e2bd;
+  border: 1px solid #d7b77455;
+  border-radius: 12px;
+  padding: 8px 11px;
+  font: inherit;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  min-height: 40px;
+}
+.gw-social button:disabled {
+  opacity: 0.67;
+  cursor: default;
+}
+.gw-social button.gw-social-primary,
+.gw-social button[aria-pressed="true"] {
+  color: #2d2217;
+  background: linear-gradient(#efd7a3, #cda567);
+  border-color: #e8c98b;
+}
+.gw-social button.gw-social-minor,
+.gw-social header button,
+[data-party-qr] .gw-invite-rotate {
+  background: transparent;
+  color: #e2c48f;
+  border-color: transparent;
+  font-size: 13px;
+  padding: 6px;
+}
+.gw-social header button {
+  font-size: 24px;
+  width: 40px;
+}
+.gw-social input,
+.gw-social textarea,
+[data-party-qr] input {
+  color: #fff2dc;
+  border: 1px solid #d7b77461;
+  background: #130f0b90;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 16px;
+  padding: 10px;
+  min-width: 0;
+  width: 100%;
+}
+.gw-social input::placeholder {
+  color: #c6b89e;
+  font-size: 14px;
+}
+.gw-social textarea {
+  resize: vertical;
+  margin-top: 6px;
+}
+.gw-social-tabs {
+  margin-top: 10px;
+}
+.gw-social-tabs button {
+  flex: 1 1 auto;
+  font-size: 13px;
+  padding: 6px;
+}
+.gw-social-person {
+  padding: 10px 0;
+  border-top: 1px solid #d7b77425;
+}
+.gw-social-person-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gw-social-person-name span {
+  display: block;
+}
+.gw-social-person button {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.gw-social-caption,
+.gw-social-url,
+.gw-social-privacy {
+  color: #dacbb0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gw-social-url {
+  color: #f1d18f;
+  margin: 7px 0 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.gw-social-privacy {
+  margin: 12px 0;
+}
+.gw-social-privacy input {
+  width: auto;
+  accent-color: #d7b774;
+}
+.gw-social-results {
+  max-height: 39vh;
+  max-height: 39dvh;
+  overflow-y: auto;
+}
+.gw-social [role="status"] {
+  color: #f6d08a;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.gw-social-welcome {
+  display: grid;
+  gap: 8px;
+}
+.gw-social footer {
+  border-top: 1px solid #d7b77433;
+  margin-top: 8px;
+  padding-top: 10px;
+  flex-wrap: wrap;
+}
+.gw-social footer p {
+  margin: 0;
+}
+.gw-social footer .gw-invite-copy,
+.gw-social-actions .gw-social-primary {
+  flex: 1;
+}
+@media (max-width: 365px) {
+  .gw-social-card {
+    padding: 10px;
+  }
+  .gw-social-person {
+    gap: 3px;
+  }
+  .gw-social-person button {
+    padding: 6px;
+    font-size: 12px;
+  }
+}

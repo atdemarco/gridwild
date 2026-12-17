@@ -517,6 +517,7 @@
         </div>
       `;
       document.body.appendChild(root);
+      window.GridWildINatSocial?.mountPrivacy(root.querySelector(".gw-account-actions"));
       root.querySelector("#gwAccountCloseBtn").onclick = () => root.remove();
       root.querySelector("#gwAccountSignOutBtn").onclick = () => {
         signOut();

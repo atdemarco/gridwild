@@ -485,6 +485,7 @@
       joinBtn.onclick = async () => {
         const id = document.getElementById("gwJoinPartyInput").value.trim();
         if (!id) return;
+        if (window.GridWildPartyInvites?.openLink(id)) return;
 
         try {
           await window.GridWildAPI.joinParty(id);

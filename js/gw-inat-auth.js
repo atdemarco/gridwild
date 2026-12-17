@@ -1,6 +1,8 @@
 // js/gw-inat-auth.js
 (function () {
-  const USER_KEY = "gw_inat_username";
+  // A remembered username is not proof of a link for the current GridWild player.
+  localStorage.removeItem("gw_inat_username");
+  window.__gwUser = { username: "", profile: null };
   let connection = null;
   let pending = null;
   let generation = 0;
@@ -65,12 +67,14 @@
   }
 
   function notify() {
+    const login = connection?.user?.login || "";
+    if (!login || window.__gwUser.username !== login) window.__gwUser.profile = null;
+    window.__gwUser.username = login;
     window.dispatchEvent(new CustomEvent("gwINatAuthChanged"));
   }
 
   function clear() {
     connection = null;
-    localStorage.removeItem(USER_KEY);
     notify();
   }
 
@@ -121,15 +125,8 @@
       .then((data) => {
         if (version !== generation || !sameAccount(owner, credentials())) return null;
         connection = data.connected ? { ...data, owner } : null;
-        if (connection) {
-          localStorage.setItem(USER_KEY, connection.user.login);
-          window.__gwUser = window.__gwUser || {};
-          window.__gwUser.username = connection.user.login;
-        } else {
-          localStorage.removeItem(USER_KEY);
-          window.dispatchEvent(new CustomEvent("gwINatDisconnected"));
-        }
         notify();
+        if (!connection) window.dispatchEvent(new CustomEvent("gwINatDisconnected"));
         return connection;
       })
       .catch((error) => {
@@ -223,6 +220,16 @@
     getToken: () => (liveConnection() ? connection.api_token : ""),
     isConnected: () => !!liveConnection(),
     getUsername: () => (liveConnection() ? connection.user.login : ""),
+    requireUsername(requested) {
+      const username = this.getUsername();
+      if (!username) throw new Error("Connect iNaturalist in Me to import your observations.");
+      const expected = String(requested || "")
+        .trim()
+        .replace(/^@+/, "");
+      if (expected && expected.toLowerCase() !== username.toLowerCase())
+        throw new Error("Your iNaturalist account changed. Try again.");
+      return username;
+    },
     getUser: () => (liveConnection() ? connection.user : null),
     testToken: async () => {
       const current = await refresh(true);

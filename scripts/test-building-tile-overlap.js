@@ -7,7 +7,16 @@ const vm = require("node:vm");
 const style = { fill: "rgba(92,82,68,.56)", stroke: "rgba(40,40,40,.20)", lineWidth: 1.6 };
 
 function renderer() {
-  const window = {};
+  const window = {
+    GridWildCanvasPerf: {
+      layoutPaddedCanvas: () => ({ width: 16, height: 32, topLeft: { x: 0, y: 0 } })
+    },
+    Path2D: class {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    }
+  };
   const L = {
     point: (x, y) => ({ x, y }),
     latLng: (lat, lng) => ({ lat, lng }),
@@ -21,6 +30,16 @@ function renderer() {
     .replace(
       "  window.GridWildOsmFeaturesLayer = {",
       `  window.testBuildings = {
+        renderHud(state, data, below, above) {
+          window.__gwState = state;
+          features = data;
+          listenersBound = true;
+          contextCanvas = {};
+          buildingCanvas = {};
+          contextCtx = below;
+          buildingCtx = above;
+          render();
+        },
         feature(tile, points) {
           const out = emptyFeatures();
           addBasemapFeature(out, "buildings", tile, "buildings", 0, 0, {}, points, true);
@@ -38,6 +57,7 @@ function renderer() {
     L,
     document: { addEventListener() {} },
     map: {
+      getZoom: () => 16,
       latLngToLayerPoint: (point) => ({
         subtract: (origin) => ({
           x: (point.lng + 40) / 5 - origin.x,
@@ -135,6 +155,53 @@ const rectangle = (south, west, north, east) => [
   { lat: north, lng: east },
   { lat: north, lng: west }
 ];
+
+test("Lines on top moves only HUD strokes, once each, while areas stay below heat", () => {
+  const r = renderer();
+  const points = rectangle(20, -20, 40, -10);
+  const features = {
+    parks: [{ id: "park", points }],
+    water: [
+      { id: "pond", points, closed: true },
+      { id: "stream", points }
+    ],
+    roads: [{ id: "road", points }],
+    trails: [{ id: "path", points }]
+  };
+  const layer = () => ({
+    ...canvas(),
+    fills: [],
+    fill() {
+      this.fills.push(this.fillStyle);
+    },
+    clearRect() {
+      this.fills.length = 0;
+      this.strokes.length = 0;
+    }
+  });
+  const below = layer();
+  const above = layer();
+  const paint = (state) => r.renderHud(state, features, below, above);
+  paint({ osmLinesOnTop: false });
+  const fills = [...below.fills];
+  const strokes = [...below.strokes];
+  assert.equal(fills.length, 2);
+  assert.equal(strokes.length, 6); // Two outlines, a stream, a road, and both trail strokes.
+  assert.equal(above.strokes.length, 0);
+
+  paint({}); // No saved preference puts lines above heat.
+  assert.deepEqual(below.fills, fills);
+  assert.deepEqual(below.strokes, []);
+  assert.deepEqual(above.fills, []);
+  assert.deepEqual(above.strokes, strokes);
+
+  paint({ osmLinesOnTop: true, showOsmFeatures: false, showOsmBuildings: false });
+  assert.deepEqual(below.fills, []);
+  assert.deepEqual(above.strokes, strokes);
+  paint({ osmLinesOnTop: false });
+  assert.deepEqual(below.strokes, strokes);
+  assert.deepEqual(above.strokes, []);
+});
 
 test("buffered copies from adjacent tiles paint a crossing building once, without a gap", () => {
   const r = renderer();

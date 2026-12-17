@@ -1,4 +1,6 @@
 const crypto = require("crypto");
+const { friends } = require("../../js/gw-social-features");
+const { shouldAutoEndParty } = require("./_party-duration");
 const { createClient } = require("@supabase/supabase-js");
 const { accountTableHint, requireAccountSession } = require("./_gridwild-account-session");
 const {
@@ -49,13 +51,14 @@ async function grantPartyMembership(partyId, joiningPlayerId, eventPlayerId) {
 
   const { data: party, error: partyError } = await supabase
     .from("parties")
-    .select("id, name, status")
+    .select("id, name, status, starts_at, created_at, duration_minutes")
     .eq("id", partyId)
     .maybeSingle();
 
   if (partyError) throw partyError;
   if (!party) throw httpError(404, "Party not found.");
-  if (party.status === "ended") throw httpError(409, "This party has ended.");
+  if (party.status === "ended" || shouldAutoEndParty(party))
+    throw httpError(409, "This party has ended.");
 
   const { data: member, error: memberError } = await supabase
     .from("party_members")
@@ -111,7 +114,10 @@ async function acceptInteraction(row) {
     updated_at: new Date().toISOString()
   };
 
-  if (row.type === "chat_request") {
+  if (row.type === "friend_request" && friends) {
+    // The accepted interaction is the mutual friendship.
+    patch.expires_at = null;
+  } else if (row.type === "chat_request") {
     patch.room_id = row.room_id || crypto.randomUUID();
   } else if (row.type === "party_invite") {
     await grantPartyMembership(row.party_id, row.recipient_player_id, row.recipient_player_id);
@@ -137,6 +143,7 @@ async function acceptInteraction(row) {
     .from(INTERACTIONS_TABLE)
     .update(patch)
     .eq("id", row.id)
+    .eq("status", "pending")
     .select("*")
     .single();
 
@@ -166,7 +173,7 @@ async function dismissInteraction(row) {
     updated_at: new Date().toISOString()
   };
 
-  if (["declined", "expired", "pending"].includes(row.status)) {
+  if (row.type === "friend_request" || ["declined", "expired", "pending"].includes(row.status)) {
     patch.status = "dismissed";
   }
 

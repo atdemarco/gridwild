@@ -486,6 +486,7 @@ function saveUIState() {
     baseMap: getSelectedBaseMap(),
     onlyMeFilterEnabled: window.__gwFilters?.onlyMe === true,
     seasonalityFilterEnabled: window.__gwFilters?.seasonal === true,
+    osmLinesOnTop: window.__gwState?.osmLinesOnTop !== false,
     showOsmBuildings: byId("toggleOsmBuildings")?.checked ?? true,
     showSurveyView: byId("toggleSurveyView")?.checked ?? true,
     showPatchView: byId("togglePatchView")?.checked ?? true,
@@ -558,6 +559,7 @@ function applySavedUIState() {
     byId("toggleVerboseConsole").checked = s.verboseConsoleEnabled ?? false;
   if (byId("toggleFogSmoothing"))
     byId("toggleFogSmoothing").checked = s.fogSmoothingEnabled ?? false;
+  window.__gwState.osmLinesOnTop = s.osmLinesOnTop !== false;
   if (byId("toggleOsmBuildings")) byId("toggleOsmBuildings").checked = s.showOsmBuildings ?? true;
   if (byId("toggleSurveyView")) byId("toggleSurveyView").checked = s.showSurveyView ?? true;
   if (byId("togglePatchView")) byId("togglePatchView").checked = s.showPatchView ?? true;

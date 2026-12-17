@@ -183,7 +183,7 @@
           <div class="gw-store-item">
             <div class="gw-store-name">iNaturalist Link</div>
             <div class="gw-store-desc">
-              @${esc(iNat.login || window.__gwUser?.username || "unknown")}<br>
+              ${window.__gwUser?.username ? "@" + esc(window.__gwUser.username) : "Not linked"}<br>
               ${Number(iNat.observations_count || 0).toLocaleString()} observations<br>
               ${Number(iNat.species_count || 0).toLocaleString()} species
             </div>

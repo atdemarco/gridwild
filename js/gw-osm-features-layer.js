@@ -1,13 +1,14 @@
 // js/gw-osm-features-layer.js
 // OSM contextual features split into two canvas layers:
 //
-// 405: habitat polygons / water / trails     below HeatMap
-// 450: buildings / roofs          above HeatMap, below Fog
+// 405: area fills below HeatMap
+// 450: map lines by default, then buildings / roofs above HeatMap, below Fog
 //
 // Intended stack:
 // Base map
-// OSM habitat polygons / water / trails
+// OSM habitat polygons / water / lines when Lines on top is disabled
 // HeatMap
+// OSM lines when Lines on top is enabled
 // OSM buildings
 // Fog canvas
 // Grid outlines / HUD / popups
@@ -2004,8 +2005,12 @@
     }
   }
 
+  function hasVisibleHudFeatures() {
+    return window.__gwState?.showOsmFeatures !== false || window.__gwState?.osmLinesOnTop !== false;
+  }
+
   async function fetchFeatures() {
-    if ((window.__gwState?.showOsmFeatures ?? true) === false) return;
+    if (!hasVisibleHudFeatures()) return;
     const queryProfile = currentQueryProfile();
     const coverageBounds = getCoverageBoundsForProfile(queryProfile);
     const queryBounds = getQueryBoundsForProfile(queryProfile);
@@ -2138,14 +2143,12 @@
     fetchTimer = setTimeout(fetchFeatures, Math.max(0, delay));
   }
 
-  function beginPath(ctxLocal, points, topLeft) {
-    ctxLocal.beginPath();
-
+  function tracePath(path, points, topLeft) {
     points.forEach((ll, i) => {
       const p = pointForCanvas(ll, topLeft);
 
-      if (i === 0) ctxLocal.moveTo(p.x, p.y);
-      else ctxLocal.lineTo(p.x, p.y);
+      if (i === 0) path.moveTo(p.x, p.y);
+      else path.lineTo(p.x, p.y);
     });
   }
 
@@ -2168,7 +2171,8 @@
     }
 
     try {
-      beginPath(ctxLocal, feature.points, topLeft);
+      ctxLocal.beginPath();
+      tracePath(ctxLocal, feature.points, topLeft);
       ctxLocal.closePath();
 
       ctxLocal.fillStyle = style.fill;
@@ -2185,7 +2189,8 @@
   function drawLine(ctxLocal, feature, style) {
     if (!feature.points || feature.points.length < 2) return;
 
-    beginPath(
+    ctxLocal.beginPath();
+    tracePath(
       ctxLocal,
       feature.points,
       ctxLocal === buildingCtx ? buildingTopLeft : contextTopLeft
@@ -2209,16 +2214,34 @@
     }
   }
 
-  function renderContextLayer() {
+  function renderContextLayer(lineCtx) {
     const showParks = window.__gwState?.showOsmParks ?? true;
     const showWater = window.__gwState?.showOsmWater ?? true;
     const showTrails = window.__gwState?.showOsmTrails ?? true;
     const active = activeFeatureSet();
 
+    function drawArea(feature, style) {
+      if (lineCtx === contextCtx) return drawPolygon(contextCtx, feature, style);
+      if (!feature.points || feature.points.length < 3) return;
+
+      // Both canvases share the same padded viewport. Project once, then paint
+      // the fill and its outline on opposite sides of the heat layer.
+      const path = new window.Path2D();
+      tracePath(path, feature.points, contextTopLeft);
+      path.closePath();
+      if (window.__gwState?.showOsmFeatures !== false) {
+        contextCtx.fillStyle = style.fill;
+        contextCtx.fill(path);
+      }
+      lineCtx.strokeStyle = style.stroke;
+      lineCtx.lineWidth = style.lineWidth;
+      lineCtx.stroke(path);
+    }
+
     // Habitat polygons: parks, woods, wetlands, gardens, orchards, cemeteries, etc.
     if (showParks) {
       for (const f of active.parks) {
-        drawPolygon(contextCtx, f, {
+        drawArea(f, {
           //          fill: "rgba(72, 132, 82, 0.28)",
           //         stroke: "rgba(42, 94, 52, 0.45)",
           //       lineWidth: 1.2
@@ -2244,9 +2267,9 @@
           lineWidth: 1.1
         };
 
-        if (f.closed) drawPolygon(contextCtx, f, style);
+        if (f.closed) drawArea(f, style);
         else
-          drawLine(contextCtx, f, {
+          drawLine(lineCtx, f, {
             stroke: "rgba(52, 94, 132, 0.52)",
             lineWidth: 1.4
           });
@@ -2255,7 +2278,7 @@
 
     if (window.__gwState?.showOsmRoads ?? true) {
       for (const f of active.roads) {
-        drawLine(contextCtx, f, {
+        drawLine(lineCtx, f, {
           stroke: "rgba(82, 74, 68, 0.34)",
           lineWidth: 2.0
         });
@@ -2265,14 +2288,14 @@
     // Trails / paths
     if (showTrails) {
       for (const f of active.trails) {
-        drawLine(contextCtx, f, {
+        drawLine(lineCtx, f, {
           //stroke: "rgba(255, 248, 214, 0.88)",
           // lineWidth: 2.8
           stroke: "rgba(170, 154, 122, 0.58)", // warm dust base
           lineWidth: 2.4
         });
 
-        drawLine(contextCtx, f, {
+        drawLine(lineCtx, f, {
           //stroke: "rgba(108, 78, 36, 0.82)",
           //lineWidth: 1.2
           stroke: "rgba(110, 92, 66, 0.46)", // subtle center line
@@ -2324,11 +2347,19 @@
       resizeCanvas();
       clearCanvases();
 
-      if ((window.__gwState?.showOsmFeatures ?? true) === false) return;
+      if (!hasVisibleHudFeatures()) return;
       if (map.getZoom() < MIN_ZOOM) return;
 
-      renderContextLayer();
-      renderBuildingLayer();
+      // Reuse the upper canvas before roofs are drawn. Keep rounded trail
+      // caps and joins from changing the subsequent building outlines.
+      const lineCtx = window.__gwState?.osmLinesOnTop !== false ? buildingCtx : contextCtx;
+      lineCtx.save();
+      try {
+        renderContextLayer(lineCtx);
+      } finally {
+        lineCtx.restore();
+      }
+      if (window.__gwState?.showOsmFeatures !== false) renderBuildingLayer();
     });
   }
 

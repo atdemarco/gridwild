@@ -1,16 +1,8 @@
 // Mobile bottom-sheet content + lightweight wiring for GridWild
 
-window.__gwUser = window.__gwUser || {
-  username: localStorage.getItem("gw_inat_username") || "andrew2285"
-};
-
 (function () {
   const RECENT_OBS_LIST_LIMIT = 10;
-
-  window.__gwUser = window.__gwUser || {
-    username: localStorage.getItem("gw_inat_username") || "andrew2285",
-    profile: null
-  };
+  let explorerRequest = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -80,7 +72,7 @@ window.__gwUser = window.__gwUser || {
       <div class="gw-card">
         <div class="gw-card-title">Recent Observations</div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div id="gwRecentINatActions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <button class="gw-mini-btn" id="gwRefreshRecentINatBtn" type="button">
             Refresh Recent Observations
           </button>
@@ -836,7 +828,10 @@ window.__gwUser = window.__gwUser || {
     window.addEventListener("gwObservationOutboxChanged", renderDraftObservationsList);
     window.addEventListener("gwINatAuthChanged", () => {
       bindINatOAuthButton();
+      loadINatUserProfileIntoPanel();
+      renderRecentINatList();
     });
+    window.addEventListener("gwRecentINatUpdated", renderRecentINatList);
   }
 
   if (!window.__gwQuestEvidenceListenerBound) {
@@ -1289,9 +1284,7 @@ window.__gwUser = window.__gwUser || {
         setBusy(true, btn, "Downloading...");
 
         try {
-          await window.GridWildRecentINat.refreshRecentObservations(
-            window.__gwUser?.username || "andrew2285"
-          );
+          await window.GridWildRecentINat.refreshRecentObservations();
 
           renderFogProgress();
           renderRecentINatList();
@@ -1313,9 +1306,7 @@ window.__gwUser = window.__gwUser || {
         setBusy(true, moreBtn, "Downloading more...");
 
         try {
-          const result = await window.GridWildRecentINat.getMoreObservations(
-            window.__gwUser?.username || "andrew2285"
-          );
+          const result = await window.GridWildRecentINat.getMoreObservations();
 
           renderFogProgress();
           renderRecentINatList();
@@ -1689,6 +1680,7 @@ window.__gwUser = window.__gwUser || {
           ${layerToggle("togglePoints", "Show points", "Draws a dot for each loaded iNaturalist observation. Tap a dot for its name and date. Turn on Live iNat to fetch observations as you move the map.")}
           ${layerToggle("toggleHeat", "Show heat", "Colors the grid using your selected lens. Turn it off to see the base map more clearly without changing lenses.", true)}
           ${layerToggle("toggleSuperchunkHeat", "Coarse median heat", "Groups nearby squares into larger blocks so broader patterns stand out. GridWild does this automatically when you zoom out. Zoom in to choose for yourself.")}
+          ${layerToggle("toggleLinesOnTop", "Lines on top", "Draws roads, trails, streams, shorelines, and park and habitat outlines above the heat on the main map. Area colors stay underneath. Zoom in to see more detail.", true)}
           ${layerToggle("toggleOsmBuildings", "Buildings / Roofs", "Shows building footprints and other mapped features over the grid. Zoom in to see individual roofs.", true)}
           ${layerToggle("toggleSurveyView", "Survey view", "Shows the boundaries, paths and markers of visible surveys. Hiding them keeps you enrolled in any surveys you’ve joined.", true)}
           ${layerToggle("toggleSmartQuestRoute", "Smart quest route", "Sends your position and quest target to a routing service to find a walking route. When this is off or a route is unavailable, a straight line points toward the target.", true)}
@@ -1791,9 +1783,9 @@ window.__gwUser = window.__gwUser || {
     );
   }
 
-  async function fetchINatUserProfile(username) {
+  async function fetchINatUserProfile(userId) {
     const resp = await fetch(
-      `https://api.inaturalist.org/v1/users/${encodeURIComponent(username)}`
+      `https://api.inaturalist.org/v1/users/${encodeURIComponent(userId)}`
     );
     if (!resp.ok) {
       throw new Error(`iNat user lookup failed: HTTP ${resp.status}`);
@@ -1801,16 +1793,16 @@ window.__gwUser = window.__gwUser || {
 
     const data = await resp.json();
     const user = data?.results?.[0];
-    if (!user) {
+    if (!user || String(user.id) !== String(userId)) {
       throw new Error("iNat username not found");
     }
 
     return user;
   }
 
-  async function fetchINatRecentObservations(username, perPage = 30) {
+  async function fetchINatRecentObservations(userId, perPage = 30) {
     const url = new URL("https://api.inaturalist.org/v1/observations");
-    url.searchParams.set("user_login", username);
+    url.searchParams.set("user_id", userId);
     url.searchParams.set("per_page", String(perPage));
     url.searchParams.set("order_by", "created_at");
     url.searchParams.set("order", "desc");
@@ -1853,14 +1845,14 @@ window.__gwUser = window.__gwUser || {
     return `
       <div style="display:flex;gap:12px;align-items:center;">
         <img
-          src="${getIconUrl(user)}"
-          alt="${user.login}"
+          src="${escapeHtmlLocal(getIconUrl(user))}"
+          alt="${escapeHtmlLocal(user.login)}"
           style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.12);"
         />
 
         <div style="min-width:0;">
-          <div style="font-size:18px;font-weight:900;line-height:1.1;">${user.login}</div>
-          <div class="gw-muted" style="margin-top:2px;">${user.name || rank}</div>
+          <div style="font-size:18px;font-weight:900;line-height:1.1;">${escapeHtmlLocal(user.login)}</div>
+          <div class="gw-muted" style="margin-top:2px;">${escapeHtmlLocal(user.name || rank)}</div>
           <div style="margin-top:6px;font-size:11px;letter-spacing:0.5px;text-transform:uppercase;color:rgba(240,209,138,0.95);font-weight:800;">
             ${rank}
           </div>
@@ -1976,7 +1968,7 @@ window.__gwUser = window.__gwUser || {
 
         <div class="gw-rowline">
           <span>Active username</span>
-          <span class="gw-muted">@${user.login}</span>
+          <span class="gw-muted">@${escapeHtmlLocal(user.login)}</span>
         </div>
 
       </div>
@@ -1984,22 +1976,43 @@ window.__gwUser = window.__gwUser || {
   }
 
   async function loadINatUserProfileIntoPanel() {
-    const username = window.__gwUser?.username || "andrew2285";
-
+    const request = ++explorerRequest;
+    const linked = window.GridWildINatAuth?.getUser?.();
     const profileEl = document.getElementById("gwUserProfileBody");
     const progressEl = document.getElementById("gwUserProgressBody");
     const extraEl = document.getElementById("gwUserExtraStats");
+    if (!profileEl) return;
 
-    if (profileEl) profileEl.innerHTML = "Loading explorer profile...";
+    for (const stats of [progressEl, extraEl]) {
+      const card = stats?.closest?.(".gw-card");
+      if (card) card.hidden = !linked?.id;
+    }
+    const recentActions = document.getElementById("gwRecentINatActions");
+    if (recentActions) recentActions.style.display = linked?.id ? "grid" : "none";
+    if (!linked?.id) {
+      const account = window.GridWildAccount?.isSignedIn?.() && window.GridWildAccount.getAccount();
+      const name = account?.username ? "@" + account.username : "Guest Explorer";
+      profileEl.innerHTML = `
+        <div style="font-size:18px;font-weight:900;">${escapeHtmlLocal(name)}</div>
+        <div class="gw-muted" style="margin-top:4px;">Link iNaturalist to see your observations and species here.</div>`;
+      if (progressEl) progressEl.textContent = "";
+      if (extraEl) extraEl.textContent = "";
+      return;
+    }
+
+    const stillCurrent = () =>
+      request === explorerRequest && window.GridWildINatAuth.getUser()?.id === linked.id;
+
+    profileEl.textContent = "Loading explorer profile...";
     if (progressEl) progressEl.innerHTML = "Loading progression...";
     if (extraEl) extraEl.innerHTML = "Loading collection stats...";
 
     try {
       const [user, recentObs] = await Promise.all([
-        fetchINatUserProfile(username),
-        fetchINatRecentObservations(username, 30)
+        fetchINatUserProfile(linked.id),
+        fetchINatRecentObservations(linked.id, 30)
       ]);
-
+      if (!stillCurrent()) return;
       window.__gwUser.profile = user;
 
       const recentSummary = summarizeRecentObservations(recentObs);
@@ -2008,13 +2021,14 @@ window.__gwUser = window.__gwUser || {
       if (progressEl) progressEl.innerHTML = renderExplorerProgress(user, recentSummary);
       if (extraEl) extraEl.innerHTML = renderExplorerCollection(user, recentSummary);
     } catch (err) {
+      if (!stillCurrent()) return;
       console.warn("Failed to load iNat ME panel profile:", err);
 
       if (profileEl) {
         profileEl.innerHTML = `
           <div class="gw-muted" style="margin-bottom:10px;">
             Could not load iNaturalist profile for
-            <b>@${username}</b>.
+            <b>@${escapeHtmlLocal(linked.login)}</b>.
           </div>
 
           <button class="gw-mini-btn" id="gwRetryUserLoadBtn">
@@ -2060,65 +2074,6 @@ window.__gwUser = window.__gwUser || {
       status.textContent = window.GridWildINatAuth?.isConnected?.()
         ? "Your iNaturalist connection is saved with your GridWild account."
         : "Connect your account to submit observations.";
-  }
-
-  async function loadINatUserProfile() {
-    const username = window.__gwUser.username;
-
-    try {
-      const resp = await fetch(`https://api.inaturalist.org/v1/users/${username}`);
-
-      const data = await resp.json();
-
-      const user = data.results?.[0];
-      if (!user) throw new Error("User not found");
-
-      document.getElementById("gwUserProfileBody").innerHTML = `
-      <div style="display:flex;gap:12px;align-items:center;">
-
-        <img src="${user.icon_url}"
-             style="width:56px;height:56px;border-radius:50%;object-fit:cover;">
-
-        <div>
-          <div style="font-weight:800;font-size:18px;">
-            ${user.login}
-          </div>
-
-          <div class="gw-muted">
-            ${user.name || ""}
-          </div>
-        </div>
-
-      </div>
-
-      <div class="gw-kpi-grid" style="margin-top:12px;">
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">Observations</div>
-          <div class="gw-kpi-v">${user.observations_count.toLocaleString()}</div>
-        </div>
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">Species</div>
-          <div class="gw-kpi-v">${user.species_count.toLocaleString()}</div>
-        </div>
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">IDs</div>
-          <div class="gw-kpi-v">${user.identifications_count.toLocaleString()}</div>
-        </div>
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">Posts</div>
-          <div class="gw-kpi-v">${user.journal_posts_count.toLocaleString()}</div>
-        </div>
-
-      </div>
-    `;
-    } catch (err) {
-      document.getElementById("gwUserProfileBody").innerHTML =
-        "Could not load iNaturalist profile.";
-    }
   }
 
   window.refreshGridWildMePanel = function refreshGridWildMePanel() {
@@ -2319,6 +2274,7 @@ window.__gwUser = window.__gwUser || {
   }
 
   function syncHudOptionCloneControls() {
+    const linesOnTop = $("toggleLinesOnTop_clone");
     const contrast = $("toggleHighContrast_clone");
     const niches = $("toggleLocalNiches_clone");
     const nicheMenu = $("gwNicheViewMenuToggle");
@@ -2330,6 +2286,7 @@ window.__gwUser = window.__gwUser || {
     const metric = $("toggleMetricUnits_clone");
     const gpsCircle = $("toggleGpsCircle_clone");
 
+    if (linesOnTop) linesOnTop.checked = window.__gwState?.osmLinesOnTop !== false;
     if (contrast) contrast.checked = window.__gwState?.highContrastLensEnabled === true;
     const nicheEnabled = localNichesEnabled();
     if (niches) niches.checked = nicheEnabled;
@@ -2356,6 +2313,7 @@ window.__gwUser = window.__gwUser || {
   }
 
   function bindHudOptionCloneControls() {
+    const linesOnTop = $("toggleLinesOnTop_clone");
     const contrast = $("toggleHighContrast_clone");
     const niches = $("toggleLocalNiches_clone");
     const nicheMenu = $("gwNicheViewMenuToggle");
@@ -2366,6 +2324,15 @@ window.__gwUser = window.__gwUser || {
     const haptics = $("toggleHaptics_clone");
     const metric = $("toggleMetricUnits_clone");
     const gpsCircle = $("toggleGpsCircle_clone");
+
+    if (linesOnTop && linesOnTop.dataset.bound !== "true") {
+      linesOnTop.dataset.bound = "true";
+      linesOnTop.addEventListener("change", () => {
+        window.__gwState.osmLinesOnTop = linesOnTop.checked;
+        window.saveUIState?.();
+        window.GridWildOsmFeaturesLayer?.scheduleRender();
+      });
+    }
 
     if (contrast && contrast.dataset.bound !== "true") {
       contrast.dataset.bound = "true";

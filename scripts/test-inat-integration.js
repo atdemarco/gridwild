@@ -326,6 +326,101 @@ const authResponse = () =>
     user: { id: 42, login: "naturalist" }
   });
 
+function explorerPanel(fetch) {
+  const b = browser("gw-inat-auth.js", fetch);
+  const panels = {
+    gwUserProfileBody: {},
+    gwUserProgressBody: {},
+    gwUserExtraStats: {},
+    gwRecentINatList: {}
+  };
+  b.context.document.getElementById = (id) => panels[id] || null;
+  b.window.dispatchEvent = (event) => b.listeners.get(event.type)?.(event);
+  b.window.GridWildAccount = {
+    isSignedIn: () => !!b.window.GridWildAPI.getSessionToken(),
+    getAccount: () => ({ username: "fieldmouse" })
+  };
+  b.storage.set("gw_inat_username", "previous_explorer");
+  b.run("gw-inat-recent.js");
+  b.run("mobilepanels.js");
+  return { ...b, panels };
+}
+
+test("guest and unlinked Explorer cards never look up a default or remembered naturalist", async () => {
+  const calls = [];
+  const b = explorerPanel(async (url) => {
+    calls.push(String(url));
+    return response({ connected: false });
+  });
+  b.setSession("");
+  b.window.refreshGridWildMePanel();
+  assert.deepEqual(calls, []);
+  assert.match(b.panels.gwUserProfileBody.innerHTML, /Guest Explorer/);
+  b.setSession("new-session");
+  await b.window.GridWildINatAuth.refresh();
+  assert.match(b.panels.gwUserProfileBody.innerHTML, /@fieldmouse/);
+  const recent = b.window.GridWildRecentINat;
+  await assert.rejects(recent.refreshRecentObservations(), /connect|link/i);
+  await assert.rejects(recent.getMoreObservations(), /connect|link/i);
+  assert.deepEqual(calls, ["/.netlify/functions/inat-token"]);
+});
+
+test("a verified profile populates the Explorer card and a late reply cannot undo sign-out", async () => {
+  let deliver;
+  const b = explorerPanel(async (url) => {
+    if (String(url).endsWith("/inat-token")) return authResponse();
+    if (String(url).includes("/users/")) {
+      return new Promise((resolve) => {
+        deliver = () => resolve(response({ results: [{ id: 42, login: "naturalist" }] }));
+      });
+    }
+    return response({ results: [] });
+  });
+  b.window.refreshGridWildMePanel();
+  await b.window.GridWildINatAuth.refresh();
+  deliver();
+  await new Promise(setImmediate);
+  assert.match(b.panels.gwUserProfileBody.innerHTML, /naturalist/);
+  assert.equal(b.window.__gwUser.profile.login, "naturalist");
+  b.window.refreshGridWildMePanel();
+  b.setSession("");
+  b.listeners.get("gwAccountChanged")();
+  deliver();
+  await new Promise(setImmediate);
+  assert.match(b.panels.gwUserProfileBody.innerHTML, /Guest Explorer/);
+  assert.doesNotMatch(b.panels.gwUserExtraStats.innerHTML, /@naturalist/);
+  assert.equal(b.window.__gwUser.profile, null);
+  assert.equal(b.window.__gwUser.username, "");
+});
+
+test("recent observations stay available offline only for the verified player's saved session", async () => {
+  const b = browser(null, async () => authResponse());
+  b.window.dispatchEvent = (event) => b.listeners.get(event.type)?.(event);
+  b.storage.set("gw_recent_inat_obs_v2", JSON.stringify({ username: "naturalist" }));
+  b.window.GridWildObservationStore = {
+    getAll: async () => [{ id: "7", t: "animal", acc: 1, d: "2026-01-01", lat: 1, lng: 2 }]
+  };
+  async function openApp() {
+    b.run("gw-inat-recent.js");
+    b.run("gw-inat-auth.js");
+    await b.window.GridWildRecentINat.ready();
+  }
+  const count = () => b.window.GridWildRecentINat.getRecentObservations().length;
+  await openApp();
+  assert.equal(count(), 0);
+  await b.window.GridWildINatAuth.refresh();
+  assert.equal(count(), 1);
+
+  b.window.navigator = { onLine: false };
+  await openApp();
+  assert.equal(count(), 1);
+  b.setSession("");
+  assert.equal(count(), 0);
+  b.window.GridWildAPI.getPlayerId = () => "another-player";
+  b.setSession("another-session");
+  assert.equal(count(), 0);
+});
+
 test("client restores login without storing JWTs and clears it on sign-out", async () => {
   const b = browser("gw-inat-auth.js", async () => authResponse());
   const auth = b.window.GridWildINatAuth;

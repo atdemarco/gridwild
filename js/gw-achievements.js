@@ -628,7 +628,7 @@
   }
 
   async function importHistoricalINat(username, options = {}) {
-    username = (username || window.__gwUser?.username || "andrew2285").trim().replace(/^@+/, "");
+    username = window.GridWildINatAuth.requireUsername(username);
 
     const perPage = 100;
     const maxPages = options.maxPages || 50;
@@ -684,6 +684,7 @@
       if (results.length < perPage) break;
     }
 
+    window.GridWildINatAuth.requireUsername(username);
     const result = evaluate(accepted, {
       retroactive: true,
       source: "inat_historical_import"
@@ -906,7 +907,7 @@
       btn.disabled = true;
       btn.textContent = "Importing...";
       try {
-        await importHistoricalINat(window.__gwUser?.username || "andrew2285");
+        await importHistoricalINat();
         root.remove();
         openCodex();
       } catch (err) {

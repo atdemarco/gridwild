@@ -424,10 +424,15 @@ window.GridWildAPI = {
     });
   },
 
-  async joinParty(partyId) {
+  async partySocial(action, params = {}) {
+    return postFunction("party-social", { ...params, action }, { timeoutMs: 25000 });
+  },
+
+  async joinParty(partyId, inviteToken = "") {
     return postFunction("join-party", {
       player_id: this.getPlayerId(),
-      party_id: partyId
+      party_id: partyId,
+      ...(inviteToken ? { invite_token: inviteToken } : {})
     });
   },
 

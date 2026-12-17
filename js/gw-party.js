@@ -2348,9 +2348,17 @@
     return `${base}?party=${encodeURIComponent(id)}`;
   }
 
-  function qrSrc(id) {
-    const data = encodeURIComponent(partyUrl(id));
-    return `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=12&data=${data}`;
+  function qrSrc(url) {
+    // The link still works when a stale cache or partial load misses the encoder.
+    if (typeof window.qrcode !== "function") return "";
+    try {
+      const code = window.qrcode(0, "M");
+      code.addData(url);
+      code.make();
+      return code.createDataURL(6);
+    } catch {
+      return "";
+    }
   }
 
   function getPartyIdFromQrText(text = "") {
@@ -2382,6 +2390,7 @@
       bitmap = await createImageBitmap(file);
       const codes = await detector.detect(bitmap);
       const rawValue = codes?.[0]?.rawValue || "";
+      if (window.GridWildPartyInvites?.openLink(rawValue)) return;
       const partyId = getPartyIdFromQrText(rawValue);
 
       if (!partyId) {
@@ -2598,6 +2607,7 @@
     const joinById = () => {
       const id = joinInput?.value?.trim();
       if (!id) return;
+      if (window.GridWildPartyInvites?.openLink(id)) return;
       joinParty(id);
     };
 
@@ -3563,6 +3573,8 @@
         (member) => String(member.playerId || "") === String(myPlayerId || "")
       );
     const chatCanSend = isParticipant && p.mode !== "ended" && p.status !== "ended";
+    const canInvite = chatCanSend && !p.pending && !!window.GridWildPartyInvites;
+    const legacyQr = canInvite ? "" : qrSrc(url);
 
     const canEndParty =
       p.created_by === myPlayerId ||
@@ -3619,16 +3631,23 @@
 
         <div id="gwPartyCoverChat"></div>
 
-        <div class="gw-party-qr-wrap">
-          <img class="gw-party-qr" src="${qrSrc(id)}" alt="Party QR code">
+        <div class="gw-party-qr-wrap" data-party-qr>
+          ${
+            canInvite
+              ? "Preparing invitation…"
+              : `${legacyQr ? `<img class="gw-party-qr" src="${legacyQr}" alt="Party QR code">` : ""}
           <div class="gw-muted" style="font-size:11px;line-height:1.35;margin-top:8px;">
-            Scan to join this party. Fallback link:
+            ${legacyQr ? "Scan to join or use this link" : "Use this link to join"}
             <div style="word-break:break-all;margin-top:4px;">${esc(url)}</div>
-          </div>
+          </div>`
+          }
         </div>
 
         <div class="gw-party-qr-wrap">
-        <div class="gw-party-stat-k" style="margin-bottom:8px;">Participants</div>
+        <div class="gw-party-participant-head">
+          <div class="gw-party-stat-k">Participants</div>
+          ${canInvite ? '<button class="gw-mini-btn gw-party-primary" id="gwPartyInviteBtn">+ Invite</button>' : ""}
+        </div>
         <div id="gwPartyCoverMembersLive">
             ${renderPartyMembersHtml(id)}
         </div>
@@ -3654,6 +3673,7 @@
     `;
 
     document.body.appendChild(root);
+    if (canInvite) window.GridWildPartyInvites.mount(root, p, qrSrc);
     window.GridWildPartyLive?.startCoverPolling?.(id);
     bindPartyMemberInspection(root);
     startPartyCoverMeterTimer(id);
@@ -3828,6 +3848,7 @@
   }
 
   function handleJoinFromUrl() {
+    if (window.GridWildPartyInvites?.hasLanding()) return;
     const params = new URLSearchParams(window.location.search);
     const id = params.get("party");
 
