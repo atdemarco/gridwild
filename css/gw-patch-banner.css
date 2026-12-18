@@ -1,0 +1,231 @@
+#gwPatchBanner {
+  position: fixed;
+  z-index: 1419;
+  left: 50%;
+  transform: translateX(-50%);
+  width: fit-content;
+  min-width: min(214px, 90vw);
+  max-width: min(302px, calc(100vw - 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: #efe6d3;
+  background:
+    radial-gradient(ellipse at top left, #73603c45, transparent 55%),
+    linear-gradient(160deg, #2c261ff7, #14110ffa);
+  border: 1px solid #d7b77491;
+  border-radius: 24px;
+  box-shadow:
+    0 6px 20px #0004,
+    inset 0 1px #ffffff12;
+  font-size: 13px;
+  line-height: 1.3;
+}
+#gwPatchBanner,
+#gwPatchBanner * {
+  box-sizing: border-box;
+}
+#gwPatchBanner[hidden],
+#gwPatchBanner [hidden],
+#gwPatchBanner .gw-pb-kicker,
+#gwPatchBanner .gw-pb-count {
+  display: none;
+}
+#gwPatchBanner.is-entering,
+#gwPatchBanner.is-open {
+  width: min(336px, calc(100vw - 24px));
+  max-width: none;
+  border-radius: 19px;
+}
+#gwPatchBanner.is-entering .gw-pb-kicker,
+#gwPatchBanner:is(.is-entering, .is-open) .gw-pb-count:not(:empty) {
+  display: block;
+}
+#gwPatchBanner button {
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#gwPatchBanner button:focus-visible {
+  outline: 2px solid #ffe082;
+  outline-offset: -3px;
+}
+#gwPatchBanner .gw-pb-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-weight: 800;
+}
+#gwPatchBanner:is(.is-entering, .is-open) .gw-pb-toggle {
+  padding: 12px 14px;
+}
+.gw-pb-toggle svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gw-pb-icon {
+  width: 21px;
+  color: #b5df94;
+}
+.gw-pb-chevron {
+  width: 14px;
+  color: #ffe082;
+}
+.is-open .gw-pb-chevron {
+  transform: rotate(180deg);
+}
+.gw-pb-title {
+  min-width: 0;
+  flex: 1;
+}
+.gw-pb-kicker,
+.gw-pb-heading {
+  text-transform: uppercase;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+  color: #ffe082;
+}
+.gw-pb-name {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#gwPatchBanner:is(.is-entering, .is-open) .gw-pb-name {
+  font-size: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gw-pb-count {
+  margin-top: 5px;
+  color: #e8dac5;
+  font-weight: 600;
+  font-size: 11px;
+}
+.gw-pb-rail {
+  display: block;
+  margin-top: 4px;
+  height: 4px;
+  background: #fff3;
+  border-radius: 6px;
+}
+.gw-pb-rail span {
+  display: block;
+  width: var(--pb-progress);
+  height: 100%;
+  background: var(--pb-color);
+  border-radius: inherit;
+}
+.gw-pb-percent,
+.gw-pb-mine {
+  color: var(--pb-color);
+}
+.gw-pb-more {
+  padding: 3px 6px;
+  background: #ffe08220;
+  color: #ffe082;
+  border-radius: 10px;
+  font-size: 11px;
+}
+#gwPatchBannerPanel {
+  padding: 0 14px 14px;
+}
+.gw-pb-source {
+  font-weight: 700;
+  color: #ffe082;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.gw-pb-stats {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.gw-pb-stats span {
+  flex: 1;
+  font-size: 12px;
+  background: #ffffff0c;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+.gw-pb-stats strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+}
+.gw-pb-note {
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: #d8cbb9;
+}
+.gw-pb-actions {
+  display: flex;
+  gap: 10px;
+}
+#gwPatchBanner .gw-pb-actions button {
+  flex: 1;
+  min-height: 42px;
+  padding: 6px;
+  border-radius: 22px;
+  background: #ffffff12;
+  border: 1px solid #ffffff30;
+  font-weight: 850;
+}
+#gwPatchBanner .gw-pb-actions button:first-child {
+  color: #211b12;
+  background: #ffe082;
+}
+.gw-pb-heading {
+  margin: 16px 0 6px;
+}
+#gwPatchBanner .gw-pb-options button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  padding: 8px 10px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+}
+#gwPatchBanner .gw-pb-options button.is-child {
+  padding-left: 26px;
+}
+#gwPatchBanner .gw-pb-options button[aria-pressed="true"] {
+  color: #ffe082;
+  background: #ffe08216;
+  box-shadow: inset 3px 0 #ffe082;
+}
+.gw-pb-options small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #d8cbb9;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #gwPatchBanner.is-entering {
+    animation: gw-pb-enter 320ms ease-out;
+  }
+  .gw-pb-rail span {
+    transition: width 200ms ease-out;
+  }
+  @keyframes gw-pb-enter {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -7px);
+    }
+  }
+}

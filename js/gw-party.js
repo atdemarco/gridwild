@@ -217,7 +217,7 @@
         p.member_count || p.memberCount || (isActiveParty ? activeMembers.length : 1) || 1
       ),
       distanceLabel: "online",
-      startsAt: p.starts_at || p.created_at || new Date().toISOString(),
+      startsAt: p.starts_at || p.created_at || null,
       endedAt: p.ended_at || p.endedAt || null,
       completedAt: p.ended_at || p.completedAt || null,
       durationMinutes: Number(p.duration_minutes || 60),
@@ -1698,33 +1698,68 @@
     return result;
   }
 
-  function attachDraftToActiveParty(draft) {
+  const pendingEvidence = new Set();
+  let lastWalkRetryNotice = null;
+
+  function draftFitsPartyStart(party, draft, walk) {
+    const start = Date.parse(party.startsAt);
+    // A scheduled party can cross its start before the next party refresh.
+    if (party.pending || party.mode === "ended" || !Number.isFinite(start) || start > Date.now())
+      return false;
+    if (walk?.partyId === party.id && walk.draftId === draft?.id) return true;
+    // Neither a later edit nor an upload moves an old draft into this party.
+    return Date.parse(draft?.createdAt) >= start && Date.parse(draft?.observedAt) >= start;
+  }
+
+  function attachDraftToActiveParty(
+    draft,
+    walk = window.GridWildWalkPrompt?.activeWalk(getActivePartyId())
+  ) {
     const partyId = getActivePartyId();
     if (!partyId || !draftHasUsableEvidence(draft)) return false;
+    // Wait for the reviewed observation time, which can change in the editor.
+    if (draft.editorSavedAt === null) return false;
 
     const party = getParty(partyId);
-    if (!party) return false;
+    if (!party || !draftFitsPartyStart(party, draft, walk)) return false;
     if (!partyGoalMatchesDraft(party, draft)) return false;
 
-    const alreadyCounted = (window.__gwState?.partyEvidence || []).some(
-      (e) => e.party_id === partyId && e.draft_id === draft.id && e.status === "counted"
+    // Capture, outbox and backup events can overlap. Respect manually excluded evidence too.
+    const key = `${partyId}::${draft.id}`;
+    const alreadyRecorded = (window.__gwState?.partyEvidence || []).some(
+      (e) => e.party_id === partyId && e.draft_id === draft.id
     );
 
-    if (alreadyCounted) return false;
+    if (alreadyRecorded || pendingEvidence.has(key) || !window.GridWildAPI?.addPartyEvidence)
+      return false;
 
     const taxon =
       draft?.suggestedId?.taxonName || draft?.suggestedId?.iconicTaxon || "Draft observation";
 
-    window.GridWildAPI?.addPartyEvidence?.({
+    const isFirst = walk?.draftId === draft.id;
+    const questClaim = autoClaimDraftForLinkedQuest(party, draft);
+    pendingEvidence.add(key);
+    window.GridWildAPI.addPartyEvidence({
       party_id: partyId,
       draft_id: draft.id,
+      draft_created_at: draft.createdAt,
+      observed_at: draft.observedAt,
       taxon,
       iconic_taxon: draft?.suggestedId?.iconicTaxon || null,
       cell_key: draft?.location?.cellKey || null,
-      lat: draft?.location?.lat || null,
-      lng: draft?.location?.lng || null
+      lat: draft?.location?.lat ?? undefined,
+      lng: draft?.location?.lng ?? undefined
     })
       .then(async () => {
+        if (getActivePartyId() !== partyId) return;
+        if (isFirst) {
+          window.showGridWildToast?.("Walk started. First observation included.");
+        } else {
+          toast(questClaim.ok ? "🎉 Counted for party + quest" : `🎉 Counted for ${party.title}`);
+        }
+        window.dispatchEvent(
+          new CustomEvent("gwPartyEvidenceCounted", { detail: { party, draft, questClaim } })
+        );
         await window.GridWildPartyLive?.loadParty?.();
         window.GridWildPartyLive?.refreshPartySheet?.();
         refreshMapBeacon();
@@ -1732,24 +1767,14 @@
       })
       .catch((err) => {
         console.warn("Could not sync party evidence:", err);
-      });
+        if (isFirst && getActivePartyId() === partyId && lastWalkRetryNotice !== key) {
+          lastWalkRetryNotice = key;
+          window.showGridWildToast?.("Walk started. GridWild will retry adding your observation.");
+        }
+      })
+      .finally(() => pendingEvidence.delete(key));
 
     refreshMapBeacon();
-
-    const questClaim = autoClaimDraftForLinkedQuest(party, draft);
-
-    if (questClaim.ok) {
-      toast(`🎉 Counted for party + quest`);
-    } else {
-      toast(`🎉 Counted for ${party.title}`);
-    }
-
-    window.dispatchEvent(
-      new CustomEvent("gwPartyEvidenceCounted", {
-        detail: { party, draft, questClaim }
-      })
-    );
-
     return true;
   }
 
@@ -1758,10 +1783,11 @@
     if (!partyId) return;
 
     const drafts = window.GridWildDraftObservations?.loadDrafts?.() || [];
+    const walk = window.GridWildWalkPrompt?.activeWalk(partyId);
     let changed = false;
 
     for (const d of drafts) {
-      if (attachDraftToActiveParty(d)) changed = true;
+      if (attachDraftToActiveParty(d, walk)) changed = true;
     }
 
     if (changed) {
@@ -5562,6 +5588,16 @@
         status: "counted",
         label: `Counted for ${party.title}`,
         reason: "This draft has already been counted for the active party."
+      };
+    }
+
+    if (!draftFitsPartyStart(party, draft, window.GridWildWalkPrompt?.activeWalk(party.id))) {
+      return {
+        hasActiveParty: true,
+        party,
+        status: "blocked",
+        label: "Outside this party",
+        reason: "Both the observation and the draft must be from this party’s start time or later."
       };
     }
 

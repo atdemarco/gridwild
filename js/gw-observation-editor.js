@@ -837,6 +837,15 @@
         : {})
     };
     const saved = await store().upsertDraft(next);
+    // Camera capture also writes a draft. Only a deliberate first save counts.
+    if (
+      saved.photos.length &&
+      (latest.editorSavedAt === null || !latest.photos?.length) &&
+      !latest.handoff?.inatObservationId &&
+      !asCopy
+    ) {
+      s.newPhotoObservation = saved.id;
+    }
     try {
       await clearRecovery(s);
     } catch {
@@ -860,14 +869,24 @@
     window.initGridWildMobilePanels?.();
   }
 
+  function announceNewObservation(s) {
+    if (!s.newPhotoObservation || !s.working.photos.length) return;
+    window.dispatchEvent(
+      new CustomEvent("gwPhotoObservationSaved", { detail: { draftId: s.newPhotoObservation } })
+    );
+    s.newPhotoObservation = null;
+  }
+
   async function save() {
     const s = session;
     if (!s || s.busy || s.confirming) return false;
     setBusy(s, true);
     try {
       await persist(s);
+      if (session !== s) return false;
       close(s);
       notify("Observation draft saved.");
+      announceNewObservation(s);
       return true;
     } catch (error) {
       notify(error.message || "Could not save the draft.");
@@ -928,6 +947,7 @@
           notify(
             "Submission saved in the outbox. It will upload when GridWild is open and connected."
           );
+          announceNewObservation(s);
         }
         return;
       }
@@ -958,6 +978,7 @@
       s.working = clone(store().getDraft(s.working.id));
       s.baseline = clone(s.working);
       notify("Observation submitted to iNaturalist.");
+      announceNewObservation(s);
     } catch (error) {
       if (session !== s) return;
       const latest = store().getDraft(s.working.id);

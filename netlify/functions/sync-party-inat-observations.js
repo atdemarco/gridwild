@@ -1,6 +1,7 @@
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest, httpError } = require("./_gridwild-player-session");
 const { requirePartyAccess } = require("./_party-access");
+const { partyStartMs } = require("./_party-duration");
 const {
   observationCoordinates,
   observationDate,
@@ -18,7 +19,7 @@ const INAT_MAX_PAGES_PER_MEMBER = 2;
 const INAT_MAX_REQUESTS_PER_SYNC = 10;
 const INAT_REQUEST_DELAY_MS = 450;
 const INAT_REQUEST_TIMEOUT_MS = 8000;
-const PARTY_TIME_PAD_MS = 5 * 60 * 1000;
+const PARTY_END_PAD_MS = 5 * 60 * 1000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,7 +39,8 @@ function safeDateMs(value) {
 }
 
 function partyTimeWindow(party = {}) {
-  const startMs = safeDateMs(party.starts_at) || safeDateMs(party.created_at) || Date.now();
+  const startMs = partyStartMs(party);
+  if (!Number.isFinite(startMs)) throw httpError(409, "Party start time unavailable.");
   const endedMs = safeDateMs(party.ended_at);
   const durationMs = Number(party.duration_minutes || 0) * 60 * 1000;
   const plannedEndMs = Number.isFinite(durationMs) && durationMs > 0 ? startMs + durationMs : null;
@@ -66,10 +68,7 @@ function exactObservedMs(observation) {
 function observationInPartyWindow(observation, timeWindow) {
   const observedMs = exactObservedMs(observation);
   if (!Number.isFinite(observedMs)) return false;
-  return (
-    observedMs >= timeWindow.startMs - PARTY_TIME_PAD_MS &&
-    observedMs <= timeWindow.endMs + PARTY_TIME_PAD_MS
-  );
+  return observedMs >= timeWindow.startMs && observedMs <= timeWindow.endMs + PARTY_END_PAD_MS;
 }
 
 function observationDisplayTaxon(observation) {
@@ -221,10 +220,7 @@ exports.handler = async function (event) {
     });
     const timeWindow = partyTimeWindow(party);
 
-    if (
-      timeWindow.endMs < timeWindow.startMs ||
-      timeWindow.startMs > Date.now() + PARTY_TIME_PAD_MS
-    ) {
+    if (timeWindow.startMs > Date.now()) {
       const snapshot = await loadPartySnapshot(party_id);
       return {
         statusCode: 200,

@@ -1,0 +1,297 @@
+/* global navigator, location, history, URL, document, localStorage, window, Request, performance */
+(function () {
+  if (
+    !["localhost", "127.0.0.1"].includes(location.hostname) ||
+    new URL(document.currentScript.src).pathname !== "/walk.js"
+  )
+    return;
+
+  // This script runs before GridWild starts. Only this page gets a synthetic
+  // geolocation provider. Normal GPS handling, follow lock and geofences run as-is.
+  const start = { latitude: 38.9263, longitude: -77.03704 };
+  const point = { ...start, accuracy: 5 };
+  let speed = 2,
+    serial = 0;
+  const watches = new Map();
+  // Never let an offline worker cache the simulated shell or its API fixtures.
+  Object.defineProperty(navigator, "serviceWorker", { value: undefined });
+  const fix = () => ({
+    coords: { ...point, heading: null, speed: null, altitude: null, altitudeAccuracy: null },
+    timestamp: Date.now()
+  });
+  Object.defineProperty(navigator, "geolocation", {
+    value: {
+      getCurrentPosition(callback) {
+        window.setTimeout(() => callback(fix()), 0);
+      },
+      watchPosition(callback) {
+        const id = ++serial;
+        watches.set(id, callback);
+        window.setTimeout(() => watches.get(id)?.(fix()), 0);
+        return id;
+      },
+      clearWatch(id) {
+        watches.delete(id);
+      }
+    }
+  });
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (input, options) => {
+    const url = new URL(input.url || input, location.href);
+    if (url.origin !== "https://assets.gridwild.com") return originalFetch(input, options);
+    const target = "/map-data" + url.pathname + url.search;
+    return originalFetch(input instanceof Request ? new Request(target, input) : target, options);
+  };
+  localStorage.setItem("gw_onboarded_v1", "1");
+  const originalUrl = location.href;
+  const initial = new URL(originalUrl);
+  initial.searchParams.set("gwLat", point.latitude);
+  initial.searchParams.set("gwLng", point.longitude);
+  initial.searchParams.set("gwZoom", "19");
+  history.replaceState(null, "", initial);
+  window.addEventListener("DOMContentLoaded", mount, { once: true });
+
+  function mount() {
+    history.replaceState(null, "", originalUrl);
+    const map = window.map;
+    const dock = document.createElement("aside");
+    dock.id = "walkSim";
+    dock.setAttribute("aria-label", "Walking simulator");
+    dock.innerHTML = `
+      <button id="walkToggle" aria-expanded="false" aria-controls="walkPanel">
+        <span class="walk-dot"></span>Simulated GPS<span class="walk-caret" aria-hidden="true">⌃</span>
+      </button>
+      <div id="walkPanel" hidden>
+        <output id="walkCoords" aria-live="off"></output>
+        <div class="walk-fields">
+          <label>Speed<select id="walkSpeed">
+            <option value="1">1 m/s</option><option value="2" selected>2 m/s</option>
+            <option value="5">5 m/s</option><option value="12">12 m/s</option>
+            <option value="30">30 m/s</option>
+          </select></label>
+          <label>Accuracy<select id="walkAccuracy">
+            <option value="2">2 m</option><option value="5" selected>5 m</option>
+            <option value="15">15 m</option><option value="30">30 m</option>
+            <option value="50">50 m</option><option value="100">100 m</option>
+          </select></label>
+        </div>
+        <div class="walk-pad" aria-label="Walk by holding a direction">
+          <button data-go="a" aria-label="Walk west">←</button>
+          <button data-go="w" aria-label="Walk north">↑</button>
+          <button data-go="s" aria-label="Walk south">↓</button>
+          <button data-go="d" aria-label="Walk east">→</button>
+        </div>
+        <p>Uploads, rewards and multiplayer off</p>
+      </div>
+      <div class="walk-row">
+        <span id="walkHint">WASD · Arrows</span>
+        <button id="walkReset" hidden>Rabaut start</button>
+        <button id="walkPlace" aria-pressed="false" title="Place avatar on map">Place</button>
+      </div>`;
+    document.body.append(dock);
+    const byId = (id) => dock.querySelector("#" + id);
+    const toggle = byId("walkToggle"),
+      panel = byId("walkPanel"),
+      place = byId("walkPlace");
+    const coords = byId("walkCoords");
+    const surface = map.getContainer();
+    function renderPoint() {
+      coords.textContent = point.latitude.toFixed(5) + ", " + point.longitude.toFixed(5);
+    }
+    function emit() {
+      renderPoint();
+      for (const callback of watches.values()) callback(fix());
+    }
+    function expand(open) {
+      panel.hidden = !open;
+      byId("walkReset").hidden = !open;
+      byId("walkHint").hidden = open;
+      toggle.setAttribute("aria-expanded", String(open));
+    }
+    let placing = false;
+    function setPlacement(on) {
+      placing = on;
+      surface.classList.toggle("walk-target", on);
+      place.setAttribute("aria-pressed", String(on));
+      place.textContent = on ? "Cancel" : "Place";
+      byId("walkHint").textContent = on ? "Tap the map" : "WASD · Arrows";
+      if (on) expand(false);
+    }
+    toggle.onclick = () => {
+      setPlacement(false);
+      expand(panel.hidden);
+    };
+    byId("walkSpeed").onchange = (event) => {
+      speed = Number(event.target.value);
+      event.target.blur();
+    };
+    byId("walkAccuracy").onchange = (event) => {
+      point.accuracy = Number(event.target.value);
+      event.target.blur();
+      emit();
+    };
+
+    // Use elapsed time, normalized diagonals and a bounded GPS update rate.
+    // A tap gives a short step. Sleeping tabs never accumulate distance.
+    const directions = { w: [0, 1], a: [-1, 0], s: [0, -1], d: [1, 0] };
+    const arrows = { arrowup: "w", arrowleft: "a", arrowdown: "s", arrowright: "d" };
+    const held = new Map();
+    let timer, previous;
+    function step(seconds) {
+      let x = 0,
+        y = 0;
+      for (const key of new Set(held.values())) {
+        x += directions[key][0];
+        y += directions[key][1];
+      }
+      if (!x && !y) return;
+      const degrees = (speed * seconds) / Math.hypot(x, y) / 111320;
+      point.longitude =
+        ((point.longitude + (x * degrees) / Math.cos((point.latitude * Math.PI) / 180) + 540) %
+          360) -
+        180;
+      point.latitude = Math.max(-85, Math.min(85, point.latitude + y * degrees));
+      emit();
+    }
+    function tick() {
+      const now = performance.now();
+      step(Math.min((now - previous) / 1000, 0.35));
+      previous = now;
+    }
+    function release(id) {
+      if (id === undefined) held.clear();
+      else held.delete(id);
+      if (!held.size) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    }
+    function press(id, direction) {
+      if (held.has(id)) return;
+      setPlacement(false);
+      held.set(id, direction);
+      if (!timer) {
+        previous = performance.now();
+        step(0.2);
+        timer = window.setInterval(tick, 180);
+      }
+    }
+
+    function assumesKeyboardFocus(target) {
+      return (
+        target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox]") ||
+        document.querySelector(
+          ".gw-sheet.is-open,.gw-quest-modal-backdrop,[aria-modal=true]:not([hidden])"
+        )
+      );
+    }
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Escape") {
+          release();
+          setPlacement(false);
+          expand(false);
+          return;
+        }
+        if (
+          event.ctrlKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.isComposing ||
+          assumesKeyboardFocus(event.target)
+        )
+          return;
+        const key = event.key.toLowerCase();
+        const dir = arrows[key] || key;
+        if (!Object.hasOwn(directions, dir)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) press(event.code || key, dir);
+      },
+      true
+    );
+    window.addEventListener(
+      "keyup",
+      (event) => release(event.code || event.key.toLowerCase()),
+      true
+    );
+    window.addEventListener("blur", () => release());
+    document.addEventListener("visibilitychange", () => release());
+    document.addEventListener("focusin", (event) => {
+      if (assumesKeyboardFocus(event.target)) release();
+    });
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (!dock.contains(event.target)) {
+          release();
+          expand(false);
+          if (!surface.contains(event.target)) setPlacement(false);
+        }
+      },
+      true
+    );
+    for (const button of dock.querySelectorAll("[data-go]")) {
+      button.onpointerdown = (event) => {
+        if (event.button !== 0) return;
+        button.setPointerCapture(event.pointerId);
+        press(event.pointerId, button.dataset.go);
+      };
+      button.onpointerup =
+        button.onpointercancel =
+        button.onlostpointercapture =
+          (event) => release(event.pointerId);
+      button.onclick = (event) => {
+        if (event.detail === 0) {
+          press("key", button.dataset.go);
+          release("key");
+        }
+      };
+      button.oncontextmenu = (event) => event.preventDefault();
+    }
+
+    place.onclick = () => {
+      release();
+      setPlacement(!placing);
+    };
+    surface.addEventListener(
+      "click",
+      (event) => {
+        if (!placing || event.target.closest(".leaflet-control")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const target = map.mouseEventToLatLng(event).wrap();
+        point.latitude = target.lat;
+        point.longitude = target.lng;
+        setPlacement(false);
+        emit();
+      },
+      true
+    );
+
+    const reset = () => {
+      release();
+      setPlacement(false);
+      expand(false);
+      Object.assign(point, start);
+      point.accuracy = 5;
+      byId("walkAccuracy").value = "5";
+      map.stop();
+      map.setView([point.latitude, point.longitude], 19, { animate: false });
+      window.enableLocationLock?.({ zoom: 19, recenterNow: false });
+      emit();
+      renderPoint();
+    };
+    byId("walkReset").onclick = reset;
+    for (const id of ["btnCamera", "btnCommunity", "cameraInput"]) {
+      const control = document.getElementById(id);
+      if (control) {
+        control.disabled = true;
+        control.title = "Disabled while simulating GPS";
+      }
+    }
+    reset();
+  }
+})();

@@ -1691,6 +1691,28 @@
       width: min(430px, 94vw);
     }
 
+    .gw-quest-confirm-modal:has(.gw-quest-confirm-choice) .gw-quest-modal-subtitle {
+      font-size: 14px;
+      line-height: 1.45;
+      color: #e3d9c7;
+    }
+
+    .gw-quest-confirm-choice {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .gw-quest-confirm-choice input {
+      width: 20px;
+      height: 20px;
+      margin: 0;
+      accent-color: #ffe082;
+    }
+
     .gw-quest-confirm-name {
       margin-top: 10px;
       padding: 10px 12px;
@@ -1717,6 +1739,8 @@
     subject = "",
     confirmLabel = "Confirm",
     cancelLabel = "Cancel",
+    checkboxLabel = "",
+    signal,
     danger = false
   } = {}) {
     injectStyles();
@@ -1731,8 +1755,9 @@
       root.innerHTML = `
         <div class="gw-quest-modal gw-quest-confirm-modal">
           <div class="gw-quest-modal-title" id="gwQuestConfirmTitle">${esc(title)}</div>
-          <div class="gw-quest-modal-subtitle">${esc(message)}</div>
+          <div class="gw-quest-modal-subtitle" id="gwQuestConfirmMessage">${esc(message)}</div>
           ${subject ? `<div class="gw-quest-confirm-name">${esc(subject)}</div>` : ""}
+          ${checkboxLabel ? `<label class="gw-quest-confirm-choice"><input type="checkbox">${esc(checkboxLabel)}</label>` : ""}
           <div class="gw-quest-actions">
             <button class="gw-quest-btn secondary" id="gwQuestConfirmCancelBtn" type="button">${esc(cancelLabel)}</button>
             <button class="gw-quest-btn ${danger ? "danger" : "primary"}" id="gwQuestConfirmOkBtn" type="button">${esc(confirmLabel)}</button>
@@ -1740,11 +1765,19 @@
         </div>
       `;
 
+      root.setAttribute("aria-describedby", "gwQuestConfirmMessage");
+      const checkbox = root.querySelector("input");
+      const previousFocus = document.activeElement;
+      const abort = () => finish(false);
       const finish = (value) => {
+        signal?.removeEventListener("abort", abort);
         root.remove();
-        resolve(value);
+        if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+        resolve(checkbox ? { confirmed: value, checked: checkbox.checked } : value);
       };
 
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
       document.body.appendChild(root);
 
       root.querySelector("#gwQuestConfirmCancelBtn").onclick = () => finish(false);
@@ -1754,6 +1787,15 @@
       });
       root.addEventListener("keydown", (evt) => {
         if (evt.key === "Escape") finish(false);
+        if (evt.key === "Tab") {
+          const controls = root.querySelectorAll("input, button");
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (evt.shiftKey ? evt.target === first : evt.target === last) {
+            evt.preventDefault();
+            (evt.shiftKey ? last : first).focus();
+          }
+        }
       });
 
       root.querySelector("#gwQuestConfirmCancelBtn")?.focus();

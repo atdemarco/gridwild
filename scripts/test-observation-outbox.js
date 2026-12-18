@@ -174,6 +174,28 @@ function fixture(
     shared,
     window,
     document,
+    enableWalks() {
+      const prefs = new Map();
+      context.localStorage = {
+        getItem: (name) => prefs.get(name),
+        setItem: (name, value) => prefs.set(name, value)
+      };
+      const offers = [],
+        starts = [];
+      window.GridWildPartyLive = {
+        getActivePartyId: () => window.activeId,
+        loadParty: async () => ({ party: null }),
+        createDbPartyFromLegacyForm: (form) => starts.push(form)
+      };
+      window.ensureGridWildPartyLoaded = async () => ({});
+      window.GridWildOnline = { isReady: () => true };
+      window.GridWildQuests = {
+        openQuestConfirmDialog: ({ signal }) =>
+          new Promise((resolve) => offers.push({ signal, resolve }))
+      };
+      vm.runInContext(read("js/gw-walk-prompt.js"), context);
+      return { offers, starts };
+    },
     storage,
     api,
     add,
@@ -192,6 +214,66 @@ function fixture(
     failMeta: (value) => (failMeta = value)
   };
 }
+test("a first batch submission offline offers a walk on reconnect, once per player if disabled", async () => {
+  const app = fixture();
+  const { offers, starts } = app.enableWalks();
+  const draft = await app.add();
+  await app.window.GridWildDraftObservations.upsertDraft({ ...draft, editorSavedAt: null });
+  await app.api.submissionIdentity();
+  app.window.navigator.onLine = false;
+  await app.api.enqueue(draft.id, { id: 42 });
+  assert.equal(offers.length, 0);
+  app.window.navigator.onLine = true;
+  app.window.dispatchEvent(new CustomEvent("gwConnectionRestored"));
+  await settle();
+  assert.equal(offers.length, 1);
+  offers[0].resolve({ confirmed: false, checked: true });
+  await settle();
+  app.advance(86400000);
+  const save = async () => {
+    await app.add("new");
+    app.window.dispatchEvent(
+      new CustomEvent("gwPhotoObservationSaved", { detail: { draftId: "new" } })
+    );
+    await settle();
+  };
+  await save();
+  assert.equal(offers.length, 1);
+  app.setPlayer("player-b");
+  await save();
+  assert.equal(offers.length, 2);
+  app.setPlayer("player-a");
+  assert.equal(offers[1].signal.aborted, true);
+  offers[1].resolve({ confirmed: true });
+  await settle();
+  assert.equal(starts.length, 0);
+});
+
+test("starting or joining a party prevents and cancels pending walk offers", async () => {
+  const app = fixture();
+  const { offers, starts } = app.enableWalks();
+  const { id } = await app.add();
+  const saved = () =>
+    app.window.dispatchEvent(
+      new CustomEvent("gwPhotoObservationSaved", { detail: { draftId: id } })
+    );
+  app.window.activeId = "in-progress";
+  saved();
+  await settle();
+  assert.equal(offers.length, 0);
+  app.window.activeId = null;
+  saved();
+  saved();
+  await settle();
+  assert.equal(offers.length, 1);
+  app.window.activeId = "pending_party_1";
+  app.window.dispatchEvent(new CustomEvent("gwActivePartyChanged"));
+  assert.equal(offers[0].signal.aborted, true);
+  offers[0].resolve({ confirmed: true });
+  await settle();
+  assert.equal(starts.length, 0);
+});
+
 test("saving a draft never creates submission intent or sends a provider write", async () => {
   const app = fixture();
   await app.add();

@@ -19,7 +19,7 @@ const origin = "http://localhost:8888";
 const url = origin + "/?party=" + party + "#invite=" + token;
 const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 
-test("guest invite, signup return, QR, search, in-app and reviewed iNat invitations", async () => {
+async function withPhone(run) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || (fs.existsSync(edge) ? edge : undefined),
     headless: true,
@@ -138,6 +138,24 @@ test("guest invite, signup return, QR, search, in-app and reviewed iNat invitati
   }
   await page.route("**/*", respond);
   try {
+    await run({ page, calls, lookup, click, shot });
+    assert.deepEqual(errors, []);
+  } catch (err) {
+    await shot("error");
+    console.log({
+      errors,
+      calls: calls.slice(-10).map((c) => [c.name, c.action]),
+      ui: await page.locator(".gw-social, .gw-account-modal, [role=dialog]").allTextContents()
+    });
+    throw err;
+  } finally {
+    await page.close();
+    await browser.close();
+  }
+}
+
+test("guest invite, signup return, QR, search, in-app and reviewed iNat invitations", async () => {
+  await withPhone(async ({ page, calls, lookup, click, shot }) => {
     await page.goto(url);
     await page.getByText("Marsh walk", { exact: true }).first().waitFor();
     await shot("guest");
@@ -232,17 +250,191 @@ test("guest invite, signup return, QR, search, in-app and reviewed iNat invitati
     await page.locator(".gw-social-privacy input").uncheck();
     await page.getByText("Saved", { exact: true }).last().waitFor();
     assert.equal(lookup("preferences").at(-1).discoverable, false);
-    assert.deepEqual(errors, []);
-  } catch (err) {
-    await shot("error");
-    console.log({
-      errors,
-      calls: calls.slice(-10).map((c) => [c.name, c.action]),
-      ui: await page.locator(".gw-social, .gw-account-modal").allTextContents()
+  });
+});
+
+test("first saved photo starts a private walk without collecting old drafts", async () => {
+  await withPhone(async ({ page, click, shot }) => {
+    const starts = [],
+      evidence = [];
+    let walk = null,
+      attempts = 0;
+    await page.route("**/.netlify/functions/create-party", async (route) => {
+      const body = route.request().postDataJSON();
+      starts.push(body);
+      walk = {
+        id: party,
+        status: "active",
+        created_by: player,
+        created_at: await page.evaluate(() => new Date().toISOString()),
+        name: body.name,
+        visibility: body.visibility,
+        duration_minutes: body.duration_minutes
+      };
+      await route.fulfill({ json: { party: walk } });
     });
-    throw err;
-  } finally {
-    await page.close();
-    await browser.close();
-  }
+    await page.route("**/.netlify/functions/get-party", (route) =>
+      route.fulfill({ json: { party: walk, evidence, members: [], events: [] } })
+    );
+    await page.route("**/.netlify/functions/add-party-evidence", (route) => {
+      const row = { ...route.request().postDataJSON(), status: "counted" };
+      if (++attempts === 1)
+        return route.fulfill({ status: 503, json: { error: "Temporary outage" } });
+      evidence.push(row);
+      return route.fulfill({ json: { evidence: row } });
+    });
+    await page.goto(origin);
+    await page.waitForFunction(() => window.__gwState?.bootstrapReady);
+    await page.locator("#gwOnboardSkip").click();
+    async function save(id) {
+      await page.evaluate(async (id) => {
+        const time = new Date().toISOString();
+        const dataUrl = document.createElement("canvas").toDataURL();
+        await window.GridWildDraftObservations.upsertDraft({
+          id,
+          status: "draft",
+          editorSavedAt: null,
+          createdAt: time,
+          observedAt: time,
+          location: { lat: 38.9, lng: -77, accuracyMeters: 8, source: "gps" },
+          suggestedId: { kingdom: "Plantae", iconicTaxon: "Plantae" },
+          primaryPhotoId: id,
+          photos: [{ id, name: "leaf.png", dataUrl }],
+          handoff: {}
+        });
+        await window.GridWildObservationEditor.open(id);
+      }, id);
+      assert.equal(await page.locator(".gw-quest-confirm-backdrop").count(), 0);
+      await page.locator("#gwObsSaveBtn").click();
+      await page.locator("#gwObsEditorCard").waitFor({ state: "detached" });
+    }
+    const prompt = page.getByRole("dialog", { name: "Remember this walk?" });
+    await save("old");
+    await prompt.waitFor();
+    await shot("walk");
+    await click("Not now");
+    await save("same-day");
+    assert.equal(await prompt.count(), 0);
+    assert.equal(starts.length, 0);
+    await page.clock.setFixedTime(new Date(Date.now() + 86400000));
+    await save("starter");
+    await prompt.waitFor();
+    await prompt.getByRole("checkbox").check();
+    await page.clock.setFixedTime(new Date(Date.now() + 86405000));
+    await click("Start walk");
+    await page.getByText(/will retry adding your observation/).waitFor();
+    // A 503 pauses all online gameplay until connectivity and player state are restored.
+    await page.evaluate(() => window.GridWildConnectivity.check("reconnect"));
+    await page
+      .locator("#gwActivePartyHud")
+      .getByText(/1\/10 counted/)
+      .waitFor();
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].visibility, "private");
+    assert.equal(starts[0].walk_starter_draft_id, "starter");
+    assert.equal(starts[0].duration_minutes, 60);
+    assert.equal(evidence[0].party_id, party);
+    assert.equal(attempts, 2);
+    assert.equal(evidence[0].iconic_taxon, "Plantae");
+    await page.clock.setFixedTime(new Date(Date.now() + 86410000));
+    await save("next");
+    await page
+      .locator("#gwActivePartyHud")
+      .getByText(/2\/10 counted/)
+      .waitFor();
+    assert.deepEqual(
+      evidence.map((row) => row.draft_id),
+      ["starter", "next"]
+    );
+    assert.equal(await prompt.count(), 0);
+    walk = null;
+    await page.evaluate(() => window.GridWildPartyLive.setActivePartyId(null));
+    await page.clock.setFixedTime(new Date(Date.now() + 172800000));
+    await save("later");
+    assert.equal(await prompt.count(), 0);
+    assert.equal(starts.length, 1);
+  });
+});
+
+test("Start Now leaves older drafts and uploads out of a normal party", async () => {
+  await withPhone(async ({ page }) => {
+    const evidence = [];
+    let active = null;
+    await page.route("**/.netlify/functions/create-party", async (route) => {
+      const body = route.request().postDataJSON();
+      assert.equal(body.walk_starter_draft_id, undefined);
+      active = {
+        id: party,
+        created_by: player,
+        name: body.name,
+        status: "active",
+        created_at: new Date().toISOString(),
+        visibility: body.visibility,
+        target: 10
+      };
+      await route.fulfill({ json: { party: active } });
+    });
+    await page.route("**/.netlify/functions/get-party", (route) =>
+      route.fulfill({ json: { party: active, evidence, members: [], events: [] } })
+    );
+    await page.route("**/.netlify/functions/add-party-evidence", (route) => {
+      const row = { ...route.request().postDataJSON(), status: "counted" };
+      evidence.push(row);
+      return route.fulfill({ json: { evidence: row } });
+    });
+    await page.goto(origin);
+    await page.waitForFunction(() => window.__gwState?.bootstrapReady);
+    await page.locator("#gwOnboardSkip").click();
+    await page.evaluate(async () => {
+      const time = new Date(Date.now() - 60000).toISOString();
+      const dataUrl = document.createElement("canvas").toDataURL();
+      await window.GridWildDraftObservations.upsertDraft({
+        id: "old",
+        status: "draft",
+        createdAt: time,
+        observedAt: time,
+        editorSavedAt: time,
+        photos: [{ id: "old", name: "old.png", dataUrl }]
+      });
+      const module = await window.ensureGridWildPartyLoaded();
+      module.openPartyCreateModal("live");
+    });
+    await page.locator("#gwPartyTitleInput").fill("Park survey");
+    await page.locator("#gwPartyCreateBtn").click();
+    const hud = page.locator("#gwActivePartyHud");
+    await hud.getByText(/0\/10 counted/).waitFor();
+    const statuses = await page.evaluate(async (start) => {
+      const store = window.GridWildDraftObservations;
+      const old = store.getDraft("old");
+      const before = new Date(Date.parse(start) - 1).toISOString();
+      const current = {
+        ...old,
+        id: "current",
+        createdAt: start,
+        observedAt: start,
+        editorSavedAt: start,
+        _storageRevision: 0
+      };
+      const uploaded = {
+        ...old,
+        status: "uploaded",
+        handoff: { inatObservationId: 99 },
+        editorSavedAt: start
+      };
+      const edited = { ...current, id: "edited", createdAt: before };
+      const backdated = { ...current, id: "backdated", observedAt: before };
+      const rows = [uploaded, edited, backdated, current];
+      const statuses = rows.map((row) => window.GridWildParty.getDraftPartyMatchStatus(row).status);
+      for (const row of rows) await store.upsertDraft(row);
+      return statuses;
+    }, active.created_at);
+    assert.deepEqual(statuses, ["blocked", "blocked", "blocked", "will_count"]);
+    await hud.getByText(/1\/10 counted/).waitFor();
+    assert.deepEqual(
+      evidence.map((row) => row.draft_id),
+      ["current"]
+    );
+    assert.equal(evidence[0].draft_created_at, active.created_at);
+    assert.equal(evidence[0].observed_at, active.created_at);
+  });
 });

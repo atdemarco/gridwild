@@ -16,15 +16,19 @@
   const sameOwner = (who) => key(who) === key(owner());
   const emit = () => window.dispatchEvent(new CustomEvent("gwQuestObservationsUpdated"));
 
-  function uploadedDrafts(who) {
+  function uploadedDrafts(who, coverage = false) {
     if (!who.playerId || !who.inatId) return [];
-    return (window.GridWildDraftObservations?.loadDrafts?.() || [])
-      .filter(
-        (d) =>
-          /^[1-9][0-9]*$/.test(String(d.handoff?.inatObservationId || "")) &&
-          d.handoff.gridwildPlayerId === who.playerId &&
-          Number(d.handoff.inatUserId) === who.inatId
-      )
+    const drafts = coverage
+      ? window.GridWildDraftStorage?.uploadedLocations?.()
+      : window.GridWildDraftObservations?.loadDrafts?.();
+    const owned = (drafts || []).filter(
+      (d) =>
+        /^[1-9][0-9]*$/.test(String(d.handoff?.inatObservationId || "")) &&
+        d.handoff.gridwildPlayerId === who.playerId &&
+        Number(d.handoff.inatUserId) === who.inatId
+    );
+    if (coverage) return owned;
+    return owned
       .sort((a, b) =>
         String(b.handoff.uploadedAt || b.updatedAt || "").localeCompare(
           String(a.handoff.uploadedAt || a.updatedAt || "")
@@ -33,11 +37,14 @@
       .slice(0, 100);
   }
 
-  function getObservations() {
+  function getObservations({ coverage = false } = {}) {
     const who = owner(),
       merged = new Map();
-    if (!who.playerId || !who.inatId) return [];
-    for (const draft of uploadedDrafts(who)) {
+    const recent = window.GridWildRecentINat;
+    // The recent store also validates the player for offline use without a live token.
+    if (!who.playerId || !who.inatId)
+      return coverage ? recent?.getRecentObservations?.() || [] : [];
+    for (const draft of uploadedDrafts(who, coverage)) {
       const id = String(draft.handoff.inatObservationId);
       merged.set(id, {
         id,
@@ -53,7 +60,6 @@
         hasPhoto: null
       });
     }
-    const recent = window.GridWildRecentINat;
     if (
       who.login &&
       String(recent?.getCache?.()?.username || "").toLowerCase() === who.login.toLowerCase()

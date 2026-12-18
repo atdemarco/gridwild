@@ -31,6 +31,9 @@ function fixture() {
     player_interactions: [],
     player_blocks: [],
     party_events: [],
+    party_evidence: [],
+    gridwild_player_inat_accounts: [],
+    gridwild_verified_observations: [],
     gridwild_party_links: [],
     gridwild_party_messages: []
   };
@@ -45,10 +48,19 @@ function fixture() {
       function run(one = false) {
         const matches = rows.filter((row) => tests.every((f) => f(row)));
         if (op === "insert" || op === "upsert") {
+          if (Array.isArray(value)) {
+            rows.push(...value);
+            return { data: value };
+          }
           const row =
             name === "gridwild_party_links" && rows[0]
               ? rows[0]
-              : { id: randomUUID(), status: "pending", token: randomUUID() };
+              : {
+                  id: randomUUID(),
+                  status: "pending",
+                  token: randomUUID(),
+                  created_at: new Date().toISOString()
+                };
           Object.assign(row, value);
           if (!rows.includes(row)) rows.push(row);
           return { data: row };
@@ -158,6 +170,9 @@ function fixture() {
         process: { env: {} },
         URL,
         AbortSignal: globalThis.AbortSignal,
+        AbortController: globalThis.AbortController,
+        setTimeout,
+        clearTimeout,
         require(id) {
           if (id === "@supabase/supabase-js") return { createClient: () => db };
           if (id === "./_inat-connection") return connection;
@@ -169,7 +184,11 @@ function fixture() {
         async fetch(url, options) {
           calls.push({ url, options });
           if (!remote.delivery) throw new Error("timeout");
-          return { ok: remote.delivery === 200, status: remote.delivery };
+          return {
+            ok: remote.delivery === 200,
+            status: remote.delivery,
+            json: async () => ({ results: remote.observations || [] })
+          };
         }
       }
     );
@@ -193,6 +212,90 @@ function fixture() {
     run("party-social", { ...params, action }, player);
   return { run, social, viewer, member, guest, party, tables, calls, remote };
 }
+
+test("regular party evidence requires both creation and observation at or after the start", async () => {
+  const { run, party, tables, member } = fixture();
+  const start = Date.now() - 60000;
+  const at = new Date(start).toISOString();
+  const old = new Date(start - 1).toISOString();
+  party.created_at = at;
+  const valid = { draft_id: "current", draft_created_at: at, observed_at: at };
+  const add = (overrides = {}, actor) =>
+    run("add-party-evidence", { ...valid, ...overrides }, actor);
+  assert.equal(
+    (await add({ draft_created_at: old, walk_starter_draft_id: valid.draft_id })).status,
+    409
+  );
+  assert.equal((await add({ observed_at: old })).status, 409);
+  assert.equal((await add({ observed_at: null })).status, 400);
+  assert.equal((await add({ draft_created_at: "invalid" })).status, 400);
+  assert.equal(tables.party_evidence.length, 0);
+  assert.equal((await add()).status, 200);
+  party.starts_at = new Date(start + 10000).toISOString();
+  assert.equal((await add({ draft_id: "before-scheduled-start" }, member)).status, 409);
+  party.status = "scheduled";
+  party.starts_at = new Date(Date.now() + 60000).toISOString();
+  assert.equal((await add({ draft_id: "future" })).status, 409);
+  assert.deepEqual(
+    tables.party_evidence.map((row) => row.draft_id),
+    ["current"]
+  );
+});
+
+test("the walk exception is tied to the original party, creator and designated draft", async () => {
+  const { run, member, tables } = fixture();
+  const old = new Date(Date.now() - 60000).toISOString();
+  const { party } = await run("create-party", {
+    visibility: "private",
+    walk_starter_draft_id: "first"
+  });
+  const starter = {
+    party_id: party.id,
+    draft_id: "first",
+    draft_created_at: old,
+    observed_at: old
+  };
+  tables.party_members.push({ party_id: party.id, player_id: member, role: "member" });
+  assert.equal((await run("add-party-evidence", starter, member)).status, 409);
+  assert.equal((await run("add-party-evidence", { ...starter, draft_id: "other" })).status, 409);
+  const regular = await run("create-party", { visibility: "private" });
+  assert.equal(
+    (await run("add-party-evidence", { ...starter, party_id: regular.party.id })).status,
+    409
+  );
+  assert.equal((await run("add-party-evidence", starter)).status, 200);
+  assert.equal(tables.party_evidence.length, 1);
+});
+
+test("iNaturalist recap skips pre-start observations, even within five minutes", async () => {
+  const { run, party, tables, viewer, remote, calls } = fixture();
+  const start = Date.now() - 60000;
+  party.created_at = new Date(start - 3600000).toISOString();
+  party.starts_at = new Date(start).toISOString();
+  tables.gridwild_player_inat_accounts.push({
+    player_id: viewer,
+    inat_user_id: 42,
+    inat_login: "robin"
+  });
+  remote.observations = [-1, 0, 1000, null].map((offset, index) => ({
+    id: index + 1,
+    geojson: { coordinates: [-77, 38] },
+    time_observed_at: offset === null ? null : new Date(start + offset).toISOString(),
+    created_at: new Date().toISOString()
+  }));
+  const result = await run("sync-party-inat-observations", {});
+  assert.equal(result.status, 200, result.error);
+  assert.equal(result.skipped.outside_window, 1);
+  assert.equal(result.skipped.missing_exact_time, 1);
+  assert.deepEqual(
+    result.evidence.map((row) => row.draft_id),
+    ["inat:2", "inat:3"]
+  );
+  party.starts_at = new Date(Date.now() + 60000).toISOString();
+  party.status = "scheduled";
+  assert.equal((await run("sync-party-inat-observations", {})).skipped.future_party, true);
+  assert.equal(calls.length, 1);
+});
 
 test("only members obtain links, only hosts rotate, guest membership requires an unexpired token", async () => {
   const { social, run, member, guest, party, tables } = fixture();

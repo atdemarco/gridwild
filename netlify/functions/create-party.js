@@ -11,6 +11,7 @@ exports.handler = async function (event) {
       player_id,
       name,
       quest_id,
+      walk_starter_draft_id,
       mode = "live",
       visibility = "public",
       starts_at = null,
@@ -26,6 +27,20 @@ exports.handler = async function (event) {
     } = body;
 
     if (!player_id) throw new Error("player_id is required");
+
+    // Only "Remember this walk?" designates a single draft at creation time.
+    const creation = { quest_id: quest_id || null };
+    if (
+      mode === "live" &&
+      visibility === "private" &&
+      !starts_at &&
+      !quest_id &&
+      typeof walk_starter_draft_id === "string" &&
+      walk_starter_draft_id.trim() &&
+      walk_starter_draft_id.length <= 180
+    ) {
+      creation.walk_starter_draft_id = walk_starter_draft_id;
+    }
 
     const safeLocationMode = ["anywhere", "user", "location"].includes(location_mode)
       ? location_mode
@@ -76,7 +91,7 @@ exports.handler = async function (event) {
       party_id: party.id,
       player_id,
       event_type: "party_created",
-      payload: { quest_id: quest_id || null }
+      payload: creation
     });
 
     return {

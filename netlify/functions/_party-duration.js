@@ -131,6 +131,7 @@ async function applyPartyTimingToRows(supabase, parties, options = {}) {
 module.exports = {
   applyPartyTiming,
   applyPartyTimingToRows,
+  partyStartMs,
   partyEndMs,
   shouldAutoEndParty
 };

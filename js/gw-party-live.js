@@ -534,12 +534,14 @@
 
   async function createDbPartyFromLegacyForm(form = {}, options = {}) {
     const name = form.title || form.name || "Field Party";
+    if (options.canActivate && !options.canActivate()) return null;
     const optimisticParty =
       options.optimistic === true ? applyOptimisticParty({ ...form, title: name }) : null;
     let dbParty = null;
 
     try {
       const result = await window.GridWildAPI.createParty(name, form.linkedQuestId || null, {
+        ...(options.walkStarterDraftId ? { walk_starter_draft_id: options.walkStarterDraftId } : {}),
         mode: form.mode || "live",
         visibility: form.visibility || "public",
         starts_at:
@@ -558,6 +560,9 @@
       dbParty = result.party;
 
       if (dbParty?.id) {
+        // A walk offer must never switch accounts or replace a party joined mid-request.
+        if (options.canActivate && !options.canActivate()) return null;
+        options.onCreated?.(dbParty);
         promoteOptimisticParty(optimisticParty?.id, dbParty);
         setActivePartyId(dbParty.id);
         lowerGuildSheetForPartyHud();

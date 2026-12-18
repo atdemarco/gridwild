@@ -54,13 +54,6 @@
   const PATCH_LABEL_VIEWPORT_PADDING_PX = 14;
   const PATCH_LABEL_SELECTED_LIFT_PX = 16;
   const PATCH_LABEL_DEFAULT_LIFT_PX = 3;
-  const PATCH_GEOFENCE_ENTER_RADIUS_M = 28;
-  const PATCH_GEOFENCE_EXIT_BUFFER_M = 18;
-  const PATCH_GEOFENCE_ACCURACY_FACTOR = 0.45;
-  const PATCH_GEOFENCE_MAX_ACCURACY_PADDING_M = 22;
-  const PATCH_GEOFENCE_CHECK_MIN_INTERVAL_MS = 1400;
-  const PATCH_GEOFENCE_MIN_MOVE_M = 5;
-  const PATCH_GEOFENCE_SWITCH_COOLDOWN_MS = 2600;
   const PATCH_GROUP_DICE_THRESHOLD = 0.82;
   const PATCH_GROUP_SAMPLE_STEPS = 22;
   const PATCH_GROUP_YEAR_DICE_THRESHOLD = 0.04;
@@ -173,9 +166,6 @@
     patchCompletenessPending: new Map(),
     patchCompletenessRetryTimer: null,
     patchCompletenessVersion: 0,
-    patchGeofenceActivePatchId: null,
-    patchGeofenceLastCheck: { at: 0, point: null },
-    patchGeofenceLastRaiseAt: 0,
     suppressPatchInfoUntil: 0,
     suppressHudActionMenuUntil: 0,
     subscriptionPollTimer: null,
@@ -2926,130 +2916,63 @@
     updatePatchLabelPositions();
   }
 
-  function patchGeofenceLatLngFromEvent(event) {
-    const detail = event?.detail || {};
-    const lat = Number(detail.latitude ?? detail.lat);
-    const lng = Number(detail.longitude ?? detail.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    return {
-      lat,
-      lng,
-      accuracy: Number(detail.accuracy ?? detail.accuracyMeters)
-    };
-  }
-
-  function patchGeofenceEnterRadiusM(accuracyMeters) {
-    const accuracy = Number(accuracyMeters);
-    const accuracyPadding = Number.isFinite(accuracy)
-      ? Math.min(
-          PATCH_GEOFENCE_MAX_ACCURACY_PADDING_M,
-          Math.max(0, accuracy * PATCH_GEOFENCE_ACCURACY_FACTOR)
-        )
-      : 0;
-    return PATCH_GEOFENCE_ENTER_RADIUS_M + accuracyPadding;
-  }
-
-  function patchGeofenceKnownRows() {
-    const rows = [];
-    if (state.layerVisible) rows.push(...patchesWithDistance());
-    if (Array.isArray(state.peekRows) && state.peekRows.length) rows.push(...state.peekRows);
-
-    const out = [];
-    const seen = new Set();
-    rows.forEach((patch) => {
-      [patch, ...(Array.isArray(patch?.child_patches) ? patch.child_patches : [])].forEach(
-        (row) => {
-          if (!row?.id || seen.has(String(row.id))) return;
-          const rings = patchRings(row).filter((ring) => Array.isArray(ring) && ring.length >= 3);
-          if (!rings.length) return;
-          seen.add(String(row.id));
-          out.push({ ...row, __gwGeofenceRings: rings });
-        }
-      );
+  // The location banner reads only already available boundaries. No map recenter,
+  // project searches or metadata hydration until the user chooses an action.
+  function namedPatchesAt(point) {
+    return nearbyOsmPatchCandidates({
+      origin: point,
+      bounds: boundsAroundLatLng(point, 100),
+      radiusM: 100,
+      limit: Infinity,
+      ownNamesOnly: true,
+      includeClippedBasemap: true
     });
-    return out;
   }
 
-  function patchGeofenceCandidateAt(point, accuracyMeters) {
-    const enterRadiusM = patchGeofenceEnterRadiusM(accuracyMeters);
-    const activeId = String(state.patchGeofenceActivePatchId || "");
-    const rows = patchGeofenceKnownRows();
-    const candidates = rows
-      .map((patch) => {
-        const rings = patch.__gwGeofenceRings || patchRings(patch);
-        const inside = pointInRings(point, rings);
-        const distance = inside ? 0 : distanceToRingsM(point, rings);
-        const active = activeId && String(patch.id) === activeId;
-        const threshold = enterRadiusM + (active ? PATCH_GEOFENCE_EXIT_BUFFER_M : 0);
-        if (!Number.isFinite(distance) || distance > threshold) return null;
-        return {
-          patch,
-          inside,
-          distance,
-          areaM2: ringsAreaM2(rings) || rawBoundsAreaM2(rawBoundsFromRings(rings)) || Infinity
-        };
-      })
-      .filter(Boolean);
-
-    return candidates.sort((a, b) => {
-      if (a.inside !== b.inside) return a.inside ? -1 : 1;
-      if (a.distance !== b.distance) return a.distance - b.distance;
-      if (a.areaM2 !== b.areaM2) return a.areaM2 - b.areaM2;
-      return patchTitle(a.patch).localeCompare(patchTitle(b.patch));
-    })[0];
+  function orderedPatchChoices(rows) {
+    return groupPatchRows(rows)
+      .map((patch) => ({ patch, area: ringsAreaM2(patchRings(patch)) || Infinity }))
+      .sort((a, b) => a.area - b.area || patchTitle(a.patch).localeCompare(patchTitle(b.patch)))
+      .flatMap(({ patch }) => [patch, ...patch.child_patches]);
   }
 
-  function raisePatchFromGeofence(candidate) {
-    const patch = candidate?.patch;
-    if (!patch?.id) return;
-    const target = patchSelectionTarget(patch) || patch;
-    const targetId = String(target.id || patch.id);
-    const now = Date.now();
-    const selectedId = String(state.selectedPatchId || "");
-    const activeId = String(state.patchGeofenceActivePatchId || "");
-
-    if (
-      targetId !== selectedId &&
-      targetId !== activeId &&
-      now - state.patchGeofenceLastRaiseAt < PATCH_GEOFENCE_SWITCH_COOLDOWN_MS &&
-      !candidate.inside
-    ) {
-      return;
+  function raiseFromBanner(row) {
+    const patch = withoutPatchGroupingFields(row);
+    const saved = getPatch(patch.id);
+    if (saved) {
+      if (!state.layerVisible) setVisible(true);
+      clearLocalPatchHighlights();
     }
-
-    state.patchGeofenceActivePatchId = targetId;
-    if (targetId === selectedId) return;
-
-    state.patchGeofenceLastRaiseAt = now;
     selectPatch(patch);
-    if (!getPatch(patch.id)) highlightPatchRows(state.peekRows);
+    if (!saved) highlightPatchRows([patch]);
+    focusPatchObject(patch);
   }
 
-  function handlePatchGeofenceLocationUpdate(event) {
-    if (!state.layerVisible && !(Array.isArray(state.peekRows) && state.peekRows.length)) return;
-
-    const point = patchGeofenceLatLngFromEvent(event);
-    if (!point) return;
-
-    const now = Date.now();
-    const last = state.patchGeofenceLastCheck;
-    const movedM = last?.point ? distanceM(point, last.point) : Infinity;
-    if (
-      now - Number(last?.at || 0) < PATCH_GEOFENCE_CHECK_MIN_INTERVAL_MS &&
-      movedM < PATCH_GEOFENCE_MIN_MOVE_M
-    ) {
-      return;
-    }
-
-    state.patchGeofenceLastCheck = { at: now, point };
-    const candidate = patchGeofenceCandidateAt(point, point.accuracy);
-    if (!candidate) {
-      state.patchGeofenceActivePatchId = null;
-      return;
-    }
-
-    raisePatchFromGeofence(candidate);
+  async function bannerCommunityCoverage(patch) {
+    const result = patchCompleteness(patch);
+    if (!result.pending) return result;
+    await state.patchCompletenessPending.get(result.signature);
+    return state.patchCompletenessCache.get(result.signature) || null;
   }
+
+  const locationPatches = {
+    saved: () => state.patches,
+    previewed: () => state.peekRows.flatMap((row) => [row, ...(row.child_patches || [])]),
+    namedPatchesAt,
+    orderedPatchChoices,
+    patchTitle,
+    patchRings,
+    bboxForRings,
+    pointInRings,
+    distanceToRingsM,
+    distanceM,
+    cellCenterPoint,
+    patchEcologySample,
+    completenessColor,
+    communityCoverage: bannerCommunityCoverage,
+    raise: raiseFromBanner,
+    details: (patch) => openPatchPeekInfo(withoutPatchGroupingFields(patch))
+  };
 
   function closePatchActionMenu() {
     state.actionMenuRoot?.remove();
@@ -3464,7 +3387,11 @@
 
   function clearLocalPatchHighlights(options = {}) {
     if (options.invalidate !== false) state.peekRunId++;
+    const hadPreview = state.peekRows.length > 0;
     state.peekRows = [];
+    if (hadPreview && options.invalidate !== false) {
+      window.dispatchEvent(new CustomEvent("gwPatchPreviewsChanged"));
+    }
     state.peekLayer?.clearLayers();
     if (state.peekMapClickHandler && window.map?.off) {
       window.map.off("click", state.peekMapClickHandler);
@@ -3998,6 +3925,7 @@
 
     clearLocalPatchHighlights({ invalidate: false });
     state.peekRows = Array.isArray(rows) ? rows : [];
+    window.dispatchEvent(new CustomEvent("gwPatchPreviewsChanged"));
     let count = 0;
 
     function addPeekPatchPolygon(patch, options = {}) {
@@ -4756,7 +4684,13 @@
       .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
   }
 
-  function buildOsmLabelContext(features = [], places = []) {
+  function buildOsmLabelContext(features = [], places = [], ownNamesOnly = false) {
+    const namesById = new Map();
+    for (const place of places) {
+      const name = osmHumanName(place.tags);
+      if (place.basemap_id && name) namesById.set(place.basemap_id, name);
+    }
+    if (ownNamesOnly) return { namesById };
     // A name can come from outside the search box. Keep those references
     // without copying the geometry of every unnamed feature in the viewport.
     const namedBoundaries = [];
@@ -4782,11 +4716,6 @@
         (row) => row.name && Number.isFinite(row.point?.lat) && Number.isFinite(row.point?.lng)
       );
 
-    const namesById = new Map();
-    for (const place of places) {
-      const name = osmHumanName(place.tags);
-      if (place.basemap_id && name) namesById.set(place.basemap_id, name);
-    }
     return { namedBoundaries, namedPlaces, namesById };
   }
 
@@ -4966,8 +4895,13 @@
     const nearbyGroups = bounds
       ? groups.filter((group) => groupMayReachSearch(group, bounds, origin, radiusM))
       : groups;
-    const labelContext = buildOsmLabelContext(features, osmFeatures.places || []);
+    const labelContext = buildOsmLabelContext(features, osmFeatures.places || [], options.ownNamesOnly);
     const patchRows = nearbyGroups
+      .filter((group) => {
+        if (!options.ownNamesOnly) return true;
+        const feature = group.features[0];
+        return osmHumanName(feature.tags) || labelContext.namesById.has(feature.basemap_id);
+      })
       .map((group) => patchFromTileGroup(group, labelContext))
       .filter(Boolean)
       .filter((patch) => !savedIds.has(patch.id));
@@ -6177,7 +6111,6 @@
       }, 100);
     });
     window.addEventListener("gwUserLocationUpdated", render);
-    window.addEventListener("gwUserLocationUpdated", handlePatchGeofenceLocationUpdate);
     window.addEventListener("gwRecentINatUpdated", render);
     window.addEventListener("gridwild:staticheatloaded", render);
     window.addEventListener("gridwild:filterschange", render);
@@ -6213,6 +6146,7 @@
   }
 
   window.GridWildPatches = {
+    locationPatches,
     checkPatchSubscriptionNow,
     focusPatch,
     formatDistance,

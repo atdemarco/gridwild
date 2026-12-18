@@ -42,7 +42,10 @@ function harness(draft = original()) {
   };
   const window = {
     addEventListener() {},
-    dispatchEvent() {},
+    newPhotos: [],
+    dispatchEvent(event) {
+      if (event.type === "gwPhotoObservationSaved") window.newPhotos.push(event.detail.draftId);
+    },
     clearTimeout() {},
     setTimeout() {
       return 1;
@@ -82,7 +85,12 @@ function harness(draft = original()) {
         rows.set(key, value);
       }
     },
-    CustomEvent: class {},
+    CustomEvent: class {
+      constructor(type, options) {
+        this.type = type;
+        this.detail = options?.detail;
+      }
+    },
     Image: class {
       width = 800;
       height = 600;
@@ -313,6 +321,40 @@ test("confirming Cancel deletes the entire never-saved observation and resets th
   assert.equal(app.api.getDraft("draft-1"), null);
   assert.equal(app.api.getActiveDraftId(), null);
   assert.equal(app.dialogs[0].confirmLabel, "Discard observation");
+  assert.deepEqual(app.window.newPhotos, []);
+});
+test("walk offers follow first successful photo saves, never edits, failed saves or empty drafts", async () => {
+  const fresh = { ...original(), editorSavedAt: null };
+  const app = harness(fresh);
+  app.storageFailure(true);
+  assert.equal(await app.ui.save(), false);
+  assert.deepEqual(app.window.newPhotos, []);
+  app.storageFailure(false);
+  assert.equal(await app.ui.save(), true);
+  assert.deepEqual(app.window.newPhotos, [fresh.id]);
+  for (const draft of [original(), { ...fresh, photos: [] }]) {
+    const other = harness(draft);
+    assert.equal(await other.ui.save(), true);
+    assert.deepEqual(other.window.newPhotos, []);
+  }
+});
+test("the outbox path announces the first photo only after confirmation and enqueue", async () => {
+  const app = harness({ ...original(), editorSavedAt: null });
+  app.window.GridWildObservationOutbox = {
+    isPending: () => false,
+    submissionIdentity: async () => ({ id: 42, login: "naturalist" }),
+    enqueue: async () => {
+      assert.deepEqual(app.window.newPhotos, []);
+      assert.ok(app.api.getDraft("draft-1").editorSavedAt);
+    }
+  };
+  app.decision(false);
+  await app.core.submit();
+  assert.deepEqual(app.window.newPhotos, []);
+  app.decision(true);
+  await app.core.submit();
+  assert.deepEqual(app.window.newPhotos, ["draft-1"]);
+  assert.equal(app.uploads(), 0);
 });
 test("unchanged legacy saved drafts close without a destructive prompt", async () => {
   const draft = original();
@@ -386,6 +428,7 @@ test("confirmed submission saves the reviewed draft first and retains the upload
   assert.equal(app.api.getDraft("draft-1").handoff.inatObservationId, 9001);
   assert(app.s.baseline.editorSavedAt);
   assert(app.messages.includes("Observation submitted to iNaturalist."));
+  assert.deepEqual(app.window.newPhotos, ["draft-1"]);
   await app.ui.requestCancel();
   assert.equal(app.api.getDraft("draft-1").status, "uploaded");
 });

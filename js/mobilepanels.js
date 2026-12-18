@@ -1716,6 +1716,7 @@
           ${layerToggle("toggleHaptics", "Haptic enabled", "Gives a short vibration for certain map actions on phones that support it. Turn it off to stop the vibrations.", true)}
           ${layerToggle("toggleMetricUnits", "Metric", "Displays distances in meters and kilometers instead of feet and miles. Grid squares and quest targets stay the same size.")}
           ${layerToggle("toggleGpsCircle", "Show GPS circle", "Draws a circle around your position to show estimated GPS accuracy. A larger circle means your location is less certain.")}
+          ${layerToggle("togglePatchBanner", "Patch banner", "Announces patches you enter by GPS. Tap the banner for your grid coverage, other patches here, and the option to raise an outline. Panning the map won't change your location.", true)}
         </div>
 
         <div class="gw-card-title" style="margin-top:14px;">Iconic taxa</div>
@@ -2287,6 +2288,8 @@
     const gpsCircle = $("toggleGpsCircle_clone");
 
     if (linesOnTop) linesOnTop.checked = window.__gwState?.osmLinesOnTop !== false;
+    const banner = $("togglePatchBanner_clone");
+    if (banner) banner.checked = window.GridWildPatchBanner?.isEnabled() !== false;
     if (contrast) contrast.checked = window.__gwState?.highContrastLensEnabled === true;
     const nicheEnabled = localNichesEnabled();
     if (niches) niches.checked = nicheEnabled;
@@ -2313,6 +2316,11 @@
   }
 
   function bindHudOptionCloneControls() {
+    const banner = $("togglePatchBanner_clone");
+    if (banner && banner.dataset.bound !== "true") {
+      banner.dataset.bound = "true";
+      banner.addEventListener("change", () => window.GridWildPatchBanner?.setEnabled(banner.checked));
+    }
     const linesOnTop = $("toggleLinesOnTop_clone");
     const contrast = $("toggleHighContrast_clone");
     const niches = $("toggleLocalNiches_clone");

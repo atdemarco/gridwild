@@ -150,6 +150,7 @@
     )
       throw attention("Restore the full draft photos before submitting.");
     // Retry identities commit before the job authorizes any provider write.
+    const firstSave = draft.editorSavedAt === null && !draft.handoff?.inatObservationId;
     draft.editorSavedAt ||= new Date().toISOString();
     draft.handoff = {
       ...draft.handoff,
@@ -192,6 +193,10 @@
       } catch (error) {
         if (!error.draftStorageConflict || attempt === 2) throw error;
       }
+    }
+    // Batch submission can be a draft's first save without opening the editor.
+    if (firstSave && who === actor()) {
+      window.dispatchEvent(new CustomEvent("gwPhotoObservationSaved", { detail: { draftId: id } }));
     }
     schedule();
     return { ok: true, queued: true };

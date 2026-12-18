@@ -298,6 +298,21 @@
       .map(clone)
       .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
   }
+  // Read completed receipts without cloning any photo data for the location HUD.
+  function uploadedLocations() {
+    if (loadedOwner !== owner()) return [];
+    return [...cache.values()]
+      .filter((draft) => draft.handoff?.status === "uploaded" && draft.handoff.inatObservationId)
+      .map(({ handoff, location, observedAt }) => ({
+        handoff: {
+          inatObservationId: handoff.inatObservationId,
+          gridwildPlayerId: handoff.gridwildPlayerId,
+          inatUserId: handoff.inatUserId
+        },
+        location: { lat: location?.lat, lng: location?.lng },
+        observedAt
+      }));
+  }
   function get(id) {
     return loadedOwner === owner() && cache.has(id) ? clone(cache.get(id)) : null;
   }
@@ -683,6 +698,7 @@
     stableJson,
     ready,
     list,
+    uploadedLocations,
     get,
     put,
     remove,
