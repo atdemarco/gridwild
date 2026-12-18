@@ -1,0 +1,157 @@
+#gwPaths {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(336px, calc(100vw - 20px));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 9px 12px;
+  border: 1px solid #e1c48199;
+  border-radius: 19px;
+  color: #fff2da;
+  background:
+    radial-gradient(120% 120% at top left, #39524766, transparent 70%),
+    linear-gradient(#292820fa, #161310fa);
+  box-shadow: 0 8px 26px #0005;
+  z-index: 1418;
+  font-size: 12px;
+  line-height: 1.4;
+  scrollbar-width: thin;
+  accent-color: #6ee7b7;
+}
+#gwPaths [hidden],
+#gwPaths[hidden] {
+  display: none !important;
+}
+#gwPaths button,
+#gwPaths select {
+  font: inherit;
+  font-weight: 750;
+  color: #ffe098;
+  background: #39362c;
+  border: 1px solid #ffe08242;
+  border-radius: 13px;
+  min-height: 36px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+#gwPaths .gp-head,
+#gwPaths .gp-bars,
+#gwPaths .gp-actions,
+#gwPaths .gp-row,
+#gwPaths .gp-inspect > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#gwPaths .gp-head {
+  position: sticky;
+  top: -9px;
+  background: #282b22;
+  border-radius: 12px;
+}
+#gwPaths [data-fold] {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  text-align: left;
+  padding: 0 4px;
+  border: 0;
+  color: inherit;
+}
+#gwPaths [data-close] {
+  font-size: 20px;
+  padding: 0;
+  width: 36px;
+}
+#gwPaths strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 15px;
+}
+#gwPaths small {
+  color: #a7edce;
+  font-weight: 860;
+  letter-spacing: 1.3px;
+}
+#gwPaths .gp-status {
+  margin: 7px 2px;
+  color: #dfd3c2;
+}
+#gwPaths .gp-bars {
+  margin-bottom: 6px;
+  gap: 14px;
+}
+#gwPaths .gp-stat {
+  flex: 1;
+  font-weight: 650;
+  color: #fff1d6;
+}
+#gwPaths .gp-stat b {
+  float: right;
+}
+#gwPaths .gp-stat div {
+  height: 5px;
+  border-radius: 5px;
+  margin-top: 4px;
+  background: #ffffff2b;
+}
+#gwPaths .gp-stat i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+}
+#gwPaths select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+}
+#gwPaths .gp-key {
+  color: #aedfce;
+  margin: 6px 2px 0;
+  font-size: 11px;
+}
+#gwPaths section {
+  border-top: 1px solid #fff2;
+  margin-top: 8px;
+  padding-top: 6px;
+}
+#gwPaths summary {
+  color: #ffe082;
+  cursor: pointer;
+  font-weight: 800;
+  padding: 8px 0;
+}
+#gwPaths a {
+  color: #9df1c6;
+}
+#gwPaths .gp-row {
+  padding: 6px 0;
+  border-top: 1px solid #fff1;
+}
+#gwPaths .gp-inspect label {
+  flex: 1;
+  padding: 4px 0;
+}
+#gwPaths .gp-inspect select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+#gwPaths p {
+  margin: 5px 0;
+  color: #e4d7bf;
+}
+#gwPaths .gp-choice {
+  width: 100%;
+  text-align: left;
+  margin-top: 6px;
+  min-height: 43px;
+}
+#gwPaths .gp-choice:hover {
+  background: #445849;
+}

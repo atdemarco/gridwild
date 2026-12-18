@@ -686,8 +686,7 @@ window.GWLenses = (function () {
     }
   };
 
-  function compose(metrics) {
-    const lens = window.__gwState?.activeLens || "classic";
+  function compose(metrics, lens = window.__gwState?.activeLens || "classic") {
     const isOsmPriorLens = window.GridWildOsmPriorsLayer?.isOsmPriorLens?.(lens) === true;
 
     if (!metrics) return null;

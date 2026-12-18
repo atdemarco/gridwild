@@ -3255,6 +3255,7 @@
   }
 
   function selectPatchFromMap(patch, evt) {
+    if (window.GridWildPaths?.tryPatchTap(evt)) return;
     if (evt?.originalEvent && window.L?.DomEvent?.stop) L.DomEvent.stop(evt.originalEvent);
     if (Date.now() < state.suppressPatchInfoUntil) return;
     closePatchActionMenu();
@@ -3983,11 +3984,13 @@
         polygon._gwPatchSelectedStyle = selectedStyle;
 
         polygon.on("click", (evt) => {
+          if (window.GridWildPaths?.tryPatchTap(evt)) return;
           if (evt?.originalEvent && window.L?.DomEvent?.stop) L.DomEvent.stop(evt.originalEvent);
           selectPatch(patch);
           if (!getPatch(patch.id)) highlightPatchRows(state.peekRows);
         });
         polygon.on("dblclick", (evt) => {
+          window.GridWildPaths?.tryPatchTap(evt);
           if (evt?.originalEvent && window.L?.DomEvent?.stop) L.DomEvent.stop(evt.originalEvent);
           selectPatch(patch);
           if (!getPatch(patch.id)) highlightPatchRows(state.peekRows);

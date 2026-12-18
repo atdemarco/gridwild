@@ -1246,6 +1246,7 @@ window.GridWildGrid =
       cellsForBounds,
       mergedGeneraRecordForBounds,
       mergedGeneraRecordForCells,
+      metadataRecordsForCells,
       activeFilterSignature,
       currentUserCell,
       centerCell,
@@ -2501,6 +2502,35 @@ function hasMetadataShardForGenera(ix, iy) {
 
 function shouldRequestSquareGeneraRecord(ix, iy) {
   return hasStaticGoldCellForGenera(ix, iy) || hasMetadataShardForGenera(ix, iy);
+}
+
+// Keep each cell's identity for longitudinal analysis. A missing square in a
+// loaded sparse bundle is empty. A failed bundle must never appear empty.
+async function metadataRecordsForCells(cells) {
+  const manifest = await ensureMetadataShardManifest();
+  if (!manifest) throw new Error("Map metadata unavailable");
+  const groups = new Map();
+  for (const cell of cells) {
+    const key = getGeneraSuperchunkKey(cell.ix, cell.iy);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(cell);
+  }
+  const records = new Map();
+  await Promise.all([...groups.values()].map(async (group) => {
+    const { ix, iy } = group[0];
+    if (manifest.__regions && !manifest.__regions.regionForCell(ix, iy))
+      throw new Error("Outside map metadata coverage");
+    const chunk = await loadMetadataGeneraChunk(ix, iy);
+    if (manifest !== window.__gwMetadataShardManifest ||
+      (!chunk && manifest.__shardIndex.has(getGeneraSuperchunkKey(ix, iy)))) {
+      throw new Error("Incomplete map metadata");
+    }
+    for (const cell of group) {
+      const record = chunk?.squares[encodeGeneraSquareId(cell.ix, cell.iy)];
+      if (record) records.set(cell.key, record);
+    }
+  }));
+  return records;
 }
 
 async function getSquareGeneraRecord(ix, iy) {

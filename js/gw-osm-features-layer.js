@@ -584,6 +584,7 @@
         ? { basemap_id: options.featureId }
         : {}),
       ...(options.patchTile ? { patch_tile: options.patchTile } : {}),
+      ...(options.lineBounds ? { lineBounds: options.lineBounds } : {}),
       ...(kind === "buildings" ? { source_tile: { z: tile.z, x: tile.x, y: tile.y } } : {}),
       source: "basemap_pmtiles"
     });
@@ -713,6 +714,7 @@
     }
 
     const roads = vectorTile.layers?.roads;
+    const lineBounds = tileBounds(tile);
     if (roads?.length) {
       for (let featureIndex = 0; featureIndex < roads.length; featureIndex++) {
         const feature = roads.feature(featureIndex);
@@ -733,13 +735,17 @@
               highway,
               kind: props.kind || null,
               kind_detail: props.kind_detail || null,
+              bridge: props.is_bridge,
+              tunnel: props.is_tunnel,
+              layer: props.layer,
+              foot: props.foot,
               access: props.access || null,
               service: props.service || null,
               ...basemapNameTagsFromProps(props)
             },
             part.points,
             false,
-            { clippedToTile: part.clippedToTile }
+            { clippedToTile: part.clippedToTile, featureId: feature.id, lineBounds }
           );
         });
       }

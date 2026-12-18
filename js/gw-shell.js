@@ -2128,6 +2128,7 @@ function bindLensCards() {
 
       window.__gwState.activeLens = lens;
       localStorage.setItem("gwActiveLens", lens);
+      window.dispatchEvent(new CustomEvent("gridwild:lenschange", { detail: { lens } }));
       updateLegendText();
       window.GridWildHudLegend?.refresh?.();
       window.GridWildHudCompactLegend?.refresh?.();
