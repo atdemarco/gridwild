@@ -10,6 +10,7 @@
 
   let stylesInjected = false;
   let hudRoot = null;
+  const inboxButton = document.querySelector("[data-gw-inbox-toggle]");
   let inboxOpen = false;
   let refreshTimer = null;
   let refreshInFlight = false;
@@ -63,7 +64,6 @@
     if (!accountSignedIn) {
       return {
         key: "signed-out",
-        badge: "!",
         label: "Sign in for Inbox"
       };
     }
@@ -72,21 +72,18 @@
       if (bootState.onlineBootstrapDeferred || bootState.onlineGameplayReady !== false) {
         return {
           key: "checking",
-          badge: "...",
           label: "Checking Inbox"
         };
       }
 
       return {
         key: "offline",
-        badge: "off",
         label: "Inbox offline"
       };
     }
 
     return {
       key: "ready",
-      badge: null,
       label: "HUD Inbox"
     };
   }
@@ -248,7 +245,6 @@
       }
 
       .gw-player-action-btn,
-      .gw-player-inbox-pill,
       .gw-player-inbox-action,
       .gw-direct-chat-close,
       .gw-direct-chat-open {
@@ -294,61 +290,6 @@
         display: grid;
         justify-items: end;
         pointer-events: none;
-      }
-
-      .gw-player-inbox-root.is-hidden {
-        display: none;
-      }
-
-      .gw-player-inbox-pill {
-        pointer-events: auto;
-        min-height: 38px;
-        border-radius: 999px;
-        padding: 8px 12px;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        background:
-          linear-gradient(180deg, rgba(48,41,35,0.94), rgba(28,24,21,0.96));
-        box-shadow: 0 10px 24px rgba(0,0,0,0.28);
-      }
-
-      .gw-player-inbox-count {
-        min-width: 22px;
-        height: 22px;
-        border-radius: 999px;
-        display: grid;
-        place-items: center;
-        padding: 0 6px;
-        background: #f0d18a;
-        color: #231a12;
-        font-size: 12px;
-        line-height: 1;
-      }
-
-      .gw-player-inbox-root.is-checking .gw-player-inbox-count {
-        min-width: 28px;
-        background: rgba(151,181,190,0.92);
-        color: #152025;
-        animation: gwInboxPulse 1.25s ease-in-out infinite;
-      }
-
-      .gw-player-inbox-root.is-signed-out .gw-player-inbox-count {
-        background: #e0a84f;
-        color: #24180b;
-      }
-
-      .gw-player-inbox-root.is-offline .gw-player-inbox-count {
-        min-width: 30px;
-        background: rgba(155,163,175,0.88);
-        color: #151719;
-        font-size: 10px;
-        text-transform: uppercase;
-      }
-
-      @keyframes gwInboxPulse {
-        0%, 100% { opacity: 0.62; }
-        50% { opacity: 1; }
       }
 
       .gw-player-inbox-panel {
@@ -900,17 +841,19 @@
     const rows = inboxNotifications();
     const count = rows.length;
     const status = inboxAccountStatus();
-    const badge = status.badge || String(count);
-    root.classList.remove("is-hidden");
-    root.classList.remove("is-ready", "is-checking", "is-signed-out", "is-offline");
-    root.classList.add(`is-${status.key}`);
+    if (inboxButton) {
+      const label = status.label + " · " + count + (count === 1 ? " item" : " items");
+      inboxButton.title = label;
+      inboxButton.setAttribute("aria-label", label);
+      inboxButton.setAttribute("aria-expanded", String(inboxOpen));
+      inboxButton.classList.toggle("has-items", count > 0);
+      inboxButton.classList.toggle("has-many", count > 99);
+      inboxButton.querySelector(".gw-player-inbox-count").textContent =
+        count > 99 ? "99+" : String(count);
+    }
     root.classList.toggle("is-open", inboxOpen);
 
     root.innerHTML = `
-      <button class="gw-player-inbox-pill" type="button" data-gw-inbox-toggle aria-expanded="${inboxOpen ? "true" : "false"}" aria-label="${esc(status.label)}" title="${esc(status.label)}">
-        <span>Inbox</span>
-        <span class="gw-player-inbox-count">${esc(badge)}</span>
-      </button>
       <div class="gw-player-inbox-panel" role="dialog" aria-label="HUD inbox">
         <div class="gw-player-inbox-head">
           <div class="gw-player-inbox-title">HUD Inbox</div>
@@ -1048,11 +991,6 @@
 
   function bindHud(root = hudRoot) {
     if (!root) return;
-
-    root.querySelector("[data-gw-inbox-toggle]")?.addEventListener("click", () => {
-      inboxOpen = !inboxOpen;
-      renderHud();
-    });
 
     root.querySelector("[data-gw-inbox-close]")?.addEventListener("click", () => {
       inboxOpen = false;
@@ -1298,6 +1236,10 @@
     }
   }
 
+  inboxButton?.addEventListener("click", () => {
+    inboxOpen = !inboxOpen;
+    renderHud();
+  });
   window.addEventListener("gwBootstrapReady", startPolling);
   window.addEventListener("gwBootstrapUnavailable", () => {
     renderHud();

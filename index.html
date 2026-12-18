@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="css/gw-party-invites.css" />
     <link rel="stylesheet" href="css/gw-patch-banner.css" />
     <link rel="stylesheet" href="css/gw-paths.css" />
+    <link rel="stylesheet" href="css/gw-tool-wheel.css" />
   </head>
   <body>
     <div id="map"></div>
@@ -544,9 +545,29 @@
           <span class="gw-connection-dot" aria-hidden="true"></span
           ><span id="gwConnectionLabel" role="status">Checking connection</span>
         </button>
-        <button class="gw-pill" id="gwWildPointsPill" type="button">
-          🍃 <span id="gwWildPointsValue">0</span>
-        </button>
+        <div class="gw-pill gw-inbox-wallet" role="group" aria-label="Inbox and WildPoints">
+          <button
+            type="button"
+            class="gw-player-inbox-pill"
+            data-gw-inbox-toggle
+            aria-label="Inbox"
+            aria-controls="gwPlayerInteractionHud"
+            aria-expanded="false"
+          >
+            <svg width="30" height="22" viewBox="0 0 30 22" aria-hidden="true">
+              <rect x="1" y="1" width="28" height="20" rx="4" fill="currentColor" />
+              <path
+                d="M1 3l7 5m14 0 7-5M1 19l6-6m16 0 6 6"
+                stroke="#3b2c18" stroke-width="1.6" fill="none"
+              />
+            </svg>
+            <span class="gw-player-inbox-count" aria-hidden="true">0</span>
+          </button>
+          <button id="gwWildPointsPill" type="button" title="WildPoints store" aria-labelledby="gwWildPointsValue gwStoreLabel">
+            <span aria-hidden="true">🍃</span><span id="gwWildPointsValue">0</span>
+            <span id="gwStoreLabel" hidden>WildPoints, open store</span>
+          </button>
+        </div>
 
         <button class="gw-topbtn" id="recenterFab" aria-label="Recenter">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -1057,5 +1078,6 @@
     <script src="js/gw-hud-action-menu.js"></script>
     <script src="js/mobilepanels.js"></script>
     <script src="js/gw-shell.js"></script>
+    <script src="js/gw-tool-wheel.js"></script>
   </body>
 </html>

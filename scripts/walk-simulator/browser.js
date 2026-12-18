@@ -6,6 +6,77 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { createServer } = require("./server");
 
+async function checkToolWheel(page) {
+  const drum = page.locator(".gw-tool-wheel");
+  const centered = () => drum.locator(".is-centered").getAttribute("id");
+  const camera = () => page.evaluate(() => [window.map.getCenter(), window.map.getZoom()]);
+  const before = await camera();
+  const box = await drum.boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  assert.equal(y, 422);
+  assert.equal(await drum.locator("button").count(), 6);
+  assert.equal(await centered(), "legendPill");
+  assert((await page.locator("#gwHudCompactLegend").boundingBox()).y < 24);
+  await page.waitForFunction(() => document.querySelector(".gw-tool-wheel.is-idle"));
+  await page.waitForTimeout(600);
+  const visible = () =>
+    drum
+      .locator("button")
+      .evaluateAll(
+        (buttons) => buttons.filter((b) => window.getComputedStyle(b).opacity > 0).length
+      );
+  assert.equal(await visible(), 3);
+  await page.locator("#gwLocationPickerBtn").tap();
+  await page.waitForTimeout(350);
+  assert.equal(await visible(), 5);
+  assert.equal(await centered(), "gwLocationPickerBtn");
+  assert.equal(await page.locator("#gwLocationPickerCloseBtn:visible").count(), 0);
+  await page.locator("#gwHudGeometryToggle").tap();
+  await page.waitForTimeout(350);
+  const layers = page.locator("#gwHudTaxaFilter");
+  assert(!(await layers.isVisible()));
+  await page.touchscreen.tap(x, y);
+  assert(await layers.isVisible());
+  await page.touchscreen.tap(x, y);
+  assert(!(await layers.isVisible()));
+
+  // Leave the wheel's hit area mid-drag. Capture must keep the map still.
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, dy) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x, y: y + dy }]
+    });
+  for (const direction of [1, -1]) {
+    await touch("touchStart", 0);
+    await touch("touchMove", direction * 190);
+    await touch("touchMove", direction * 392);
+    await page.waitForTimeout(300);
+    await touch("touchEnd");
+    await page.waitForTimeout(360);
+    assert.equal(await centered(), direction === 1 ? "gwLocationPickerBtn" : "gwHudGeometryToggle");
+  }
+  await touch("touchStart", 0);
+  await touch("touchMove", -32);
+  await touch("touchMove", -64);
+  await touch("touchEnd");
+  await page.waitForTimeout(720);
+  assert.notEqual(await centered(), "gwFieldGuideBookBtn", "a flick should coast past one item");
+  const snapped = await drum.locator(".is-centered").boundingBox();
+  assert.equal(snapped.y + snapped.height / 2, y);
+  assert.deepEqual(await camera(), before);
+  await drum.locator(".is-centered").focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await centered(), "gwHudSelectTool");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await centered(), "legendPill");
+  await page.touchscreen.tap(x, y);
+  await page.locator("#sheetLegend.is-open").waitFor();
+  console.log("Tool Wheel fade, taps, rotation, inertia, snap, keyboard and map isolation passed");
+}
+
 async function main() {
   const liveMap = process.env.GW_WALK_MAP === "1";
   const chrome = [
@@ -150,6 +221,7 @@ async function main() {
     await page.keyboard.press("ArrowLeft");
     assert((await position()).lng < placed.lng);
     console.log("Exit, reset, touch, placement, text entry and GPS resume passed");
+    await checkToolWheel(page);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     assert(

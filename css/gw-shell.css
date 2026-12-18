@@ -185,6 +185,82 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   flex-direction: column;
   align-items: flex-start;
 }
+.gw-pill.gw-inbox-wallet {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.gw-pill.gw-inbox-wallet:active {
+  transform: none;
+}
+.gw-inbox-wallet button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline-offset: -4px;
+}
+.gw-inbox-wallet button:is(:hover, :active, [aria-expanded="true"]) {
+  background: rgba(240, 209, 138, 0.14);
+}
+.gw-inbox-wallet #gwWildPointsPill {
+  padding: 0 10px 0 8px;
+}
+.gw-player-inbox-pill {
+  position: relative;
+  flex-shrink: 0;
+}
+.gw-player-inbox-pill::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  height: 22px;
+  border-right: 1px solid rgba(240, 209, 138, 0.32);
+}
+.gw-player-inbox-count {
+  position: absolute;
+  color: #231a12;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+}
+.gw-player-inbox-pill.has-items svg {
+  color: #ffbd53;
+}
+.gw-player-inbox-pill.has-many .gw-player-inbox-count {
+  font-size: 9px;
+}
+@media (max-width: 374px) {
+  .gw-topbar-right {
+    gap: 4px;
+  }
+  .gw-inbox-wallet #gwWildPointsPill {
+    gap: 2px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 349px) {
+  .gw-topbar {
+    gap: 4px;
+  }
+  .gw-inbox-wallet #gwWildPointsPill {
+    flex-wrap: wrap;
+    align-content: center;
+    max-width: 58px;
+    padding: 0 2px;
+    font-size: 10px;
+  }
+}
 .gw-pill.gw-connection-button {
   position: absolute;
   right: 0;
@@ -232,6 +308,35 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 }
 .gw-connection-details[hidden] {
   display: none;
+}
+@media (max-width: 700px), (pointer: coarse) {
+  :root {
+    --gw-inset-right: 10px;
+    --gw-inset-bottom: calc(max(10px, env(safe-area-inset-bottom)) + 90px);
+    --gw-inset-height: 82px;
+    --gw-inset-width: 106px;
+    --gw-connection-bottom: calc(var(--gw-inset-bottom) + var(--gw-inset-height) + 6px);
+  }
+  .gw-pill.gw-connection-button {
+    position: fixed;
+    top: auto;
+    bottom: var(--gw-connection-bottom);
+    right: calc(var(--gw-inset-right) + 5px);
+    width: calc(var(--gw-inset-width) - 10px);
+    min-height: 26px;
+    padding: 4px 6px;
+    gap: 4px;
+    justify-content: center;
+    text-align: center;
+    font-size: 9px;
+    line-height: 1.2;
+    letter-spacing: 0.4px;
+  }
+  .gw-connection-details {
+    top: auto;
+    bottom: calc(var(--gw-connection-bottom) + 40px);
+    max-height: calc(100dvh - var(--gw-connection-bottom) - 40px - max(12px, env(safe-area-inset-top)));
+  }
 }
 .gw-offline-map-controls {
   margin: 12px 0;

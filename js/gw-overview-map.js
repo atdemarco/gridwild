@@ -184,11 +184,20 @@
       }
 
       @media (max-width: 700px), (pointer: coarse) {
-        .gw-overview-shell {
-          width: 144px;
-          height: 110px;
-          right: 10px;
-          bottom: calc(max(10px, env(safe-area-inset-bottom)) + 76px + 14px);
+        .gw-overview-shell:not(.is-expanded) {
+          box-sizing: border-box;
+          width: var(--gw-inset-width);
+          height: var(--gw-inset-height);
+          border-radius: 13px;
+          right: var(--gw-inset-right);
+          bottom: var(--gw-inset-bottom);
+        }
+
+        .gw-overview-shell:not(.is-expanded) .gw-overview-title {
+          left: 4px;
+          top: 4px;
+          padding: 1px 5px;
+          font-size: 9px;
         }
 
         .gw-sheet.is-open ~ .gw-overview-shell {

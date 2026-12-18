@@ -179,7 +179,7 @@
 
     function assumesKeyboardFocus(target) {
       return (
-        target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox]") ||
+        target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox],.gw-tool-wheel") ||
         document.querySelector(
           ".gw-sheet.is-open,.gw-quest-modal-backdrop,[aria-modal=true]:not([hidden])"
         )

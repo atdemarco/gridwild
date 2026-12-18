@@ -85,7 +85,9 @@
     for (const el of document.querySelectorAll(topItems + ", " + bottomItems)) {
       const r = el.getBoundingClientRect();
       if (!r.height || r.right < center - half || r.left > center + half) continue;
-      if (el.matches(bottomItems)) bottom = Math.min(bottom, r.top);
+      const aboveInset =
+        el.id === "gwConnectionButton" && window.getComputedStyle(el).position === "fixed";
+      if (aboveInset || el.matches(bottomItems)) bottom = Math.min(bottom, r.top);
       else top = Math.max(top, r.bottom + 8);
     }
     root.style.top = top + "px";

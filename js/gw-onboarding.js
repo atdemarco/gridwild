@@ -14,26 +14,26 @@
     },
     {
       selector: "#gwLocationPickerBtn",
-      title: "Choose a place",
-      body: "Use Location to jump to coordinates, pick a saved base, or explore somewhere away from your current GPS position.",
+      title: "GridWild Tool Wheel",
+      body: "Swipe up or down to spin the wheel. Tap a nearby icon to center it, then tap again to use it. The location pin takes you to coordinates or a saved place.",
       arrow: "top-left"
     },
     {
       selector: "#legendPill",
       title: "Map controls",
-      body: "Legend opens the full control sheet: layer toggles, heat metric, fog options, and the older iconic taxa checkboxes.",
+      body: "Center the sliders and tap to open Settings. Here you can change layers, heat, fog and life groups.",
       arrow: "top-left"
     },
     {
-      selector: "#gwHudLegend",
+      selector: "#gwHudCompactLegend",
       title: "Change lens",
       body: "This compact colormap shows the active ecological lens. Tap it to open the Lens picker and change how the overlay is colored.",
       arrow: "top-left"
     },
     {
-      selector: "#gwHudTaxaFilter",
+      selector: "#gwHudGeometryToggle",
       title: "Filter life groups",
-      body: "These quick toggles filter the overlay by major life group. They mirror the Iconic taxa controls in the Legend sheet.",
+      body: "Choose the cube on the wheel to open Layers. Tap a life group to filter the overlay.",
       arrow: "top-left"
     },
     {
@@ -564,6 +564,9 @@
     const el = document.querySelector(selector);
     if (!el) return null;
 
+    if (el.closest(".gw-tool-wheel")) {
+      el.dispatchEvent(new CustomEvent("gwTourHighlight", { bubbles: true }));
+    }
     const r = el.getBoundingClientRect();
 
     if (r.width < 2 || r.height < 2) return null;
@@ -667,6 +670,7 @@
 
     function finish() {
       localStorage.setItem(STORAGE_KEY, "1");
+      window.removeEventListener("resize", render);
       layer.remove();
       showBeginnerQuest();
     }
