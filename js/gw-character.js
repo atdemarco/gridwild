@@ -140,31 +140,20 @@
 
   function openEditor() {
     const c = load();
-
-    if (!document.getElementById("gwCharacterModalZFix")) {
-      const style = document.createElement("style");
-      style.id = "gwCharacterModalZFix";
-      style.textContent = `
-        .gw-character-modal-backdrop {
-        z-index: 100001 !important;
-        }
-    `;
-      document.head.appendChild(style);
-    }
-
     const root = document.createElement("div");
     root.className = "gw-quest-modal-backdrop gw-character-modal-backdrop";
     root.innerHTML = `
-      <div class="gw-quest-modal">
-        <div class="gw-quest-modal-title">Create Character</div>
+      <div class="gw-quest-modal gw-character-editor" role="dialog" aria-modal="true" aria-labelledby="gwCharacterTitle">
+        <div class="gw-quest-modal-title" id="gwCharacterTitle">Edit Character</div>
         <div class="gw-quest-modal-subtitle">
-          This is your GridWild identity, separate from iNaturalist.
+          Separate from your iNaturalist profile.
         </div>
 
+        <div id="gwCharacterPreview"></div>
         <div class="gw-quest-form">
           <div class="gw-quest-field">
-            <label>Display name</label>
-            <input id="gwCharNameInput" value="${esc(window.__gwState?.player?.display_name || c.displayName)}" style="
+            <label for="gwCharNameInput">Display name</label>
+            <input id="gwCharNameInput" value="${esc(c.displayName)}" style="
               width:100%;box-sizing:border-box;border-radius:12px;padding:10px;
               border:1px solid rgba(215,183,116,0.30);
               background:rgba(20,17,15,0.88);color:#efe6d3;font-weight:750;
@@ -172,7 +161,7 @@
           </div>
 
           <div class="gw-quest-field">
-            <label>Explorer type</label>
+            <label for="gwCharTypeInput">Explorer type</label>
             <select id="gwCharTypeInput">
               ${ARCHETYPES.map(
                 (a) => `
@@ -185,7 +174,7 @@
           </div>
 
           <div class="gw-quest-field">
-            <label>Icon</label>
+            <label for="gwCharIconInput">Satchel icon</label>
             <select id="gwCharIconInput">
               ${["🌿", "🪲", "🐦", "🍄", "🏙️", "🌙", "🦋", "🐝", "🦊", "🧭"]
                 .map(
@@ -198,7 +187,7 @@
           </div>
 
           <div class="gw-quest-field">
-            <label>Color theme</label>
+            <label for="gwCharColorInput">Color theme</label>
             <select id="gwCharColorInput">
               ${["fern", "moss", "amber", "lichen", "night", "river"]
                 .map(
@@ -226,25 +215,36 @@
 
     root.querySelector("#gwCharCancelBtn").onclick = () => root.remove();
 
-    root.querySelector("#gwCharSaveBtn").onclick = async () => {
+    function readCharacter() {
       const archetype = root.querySelector("#gwCharTypeInput").value;
       const fallback = ARCHETYPES.find((a) => a.id === archetype) || ARCHETYPES[0];
-
-      const displayName = root.querySelector("#gwCharNameInput").value.trim() || "New Wanderer";
-
-      const nextCharacter = save({
-        displayName,
+      return {
+        displayName: root.querySelector("#gwCharNameInput").value.trim() || "New Wanderer",
         archetype,
         icon: root.querySelector("#gwCharIconInput").value || fallback.icon,
         color: root.querySelector("#gwCharColorInput").value || "fern"
-      });
+      };
+    }
 
+    function previewCharacter() {
+      const renderer = window.GridWildAvatarRenderer;
+      renderer?.render(root.querySelector("#gwCharacterPreview"), {
+        size: "large",
+        state: renderer.getAvatarState(readCharacter())
+      });
+    }
+
+    root.querySelector(".gw-quest-form").addEventListener("change", previewCharacter);
+    previewCharacter();
+
+    root.querySelector("#gwCharSaveBtn").onclick = async () => {
+      const { displayName, archetype, icon, color } = save(readCharacter());
       try {
         const result = await window.GridWildAPI.updatePlayer({
           display_name: displayName,
           archetype,
-          icon: root.querySelector("#gwCharIconInput").value || fallback.icon,
-          color: root.querySelector("#gwCharColorInput").value || "fern"
+          icon,
+          color
         });
 
         window.__gwState = window.__gwState || {};
