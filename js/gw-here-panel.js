@@ -52,6 +52,7 @@
   const hereInsetPointers = new Map();
   const hereMap3dPointers = new Map();
   let hereMapOnlyRefreshTimer = null;
+  let hereCameraFrame = null;
   let hereListView = "common";
   let genusCodexScriptPromise = null;
   let hereCodexOpeningGenus = "";
@@ -68,6 +69,10 @@
   const hereElevationRequestedAt = new Map();
   const here3dOsmFallbackRequestedAt = new Map();
   let here3dStableOsmSnapshot = null;
+  // Tile geometry is immutable. A replacement tile supplies new point arrays,
+  // and WeakMap entries follow the lifetime of the tile, not the whole walk.
+  const hereFeatureExtents = new WeakMap();
+  const hereFeatureRings = new WeakMap();
   const hereObservationDownload = {
     busy: false,
     progressText: "",
@@ -2802,13 +2807,25 @@
         ? localElevations[Math.floor(localElevations.length / 2)]
         : null;
 
+    // Adjacent vertices share a 24-cell DEM sample. Keep this lookup local
+    // to the frame so newly downloaded elevations are used on the next draw.
+    const columns = new Map();
     function metersAt(ix, iy) {
-      return getHereElevationMeters(ix, iy);
+      const x = Math.round(ix / HERE_ELEVATION_SAMPLE_CELLS);
+      const y = Math.round(iy / HERE_ELEVATION_SAMPLE_CELLS);
+      let column = columns.get(x);
+      if (!column) {
+        column = new Map();
+        columns.set(x, column);
+      }
+      if (!column.has(y)) column.set(y, getHereElevationMeters(ix, iy));
+      return column.get(y);
     }
 
     function zAt(ix, iy) {
+      if (!Number.isFinite(baseM)) return 0;
       const elevationM = metersAt(ix, iy);
-      if (!Number.isFinite(baseM) || !Number.isFinite(elevationM)) return 0;
+      if (!Number.isFinite(elevationM)) return 0;
       return clamp(
         (elevationM - baseM) / HERE_ELEVATION_LOCAL_Z_SCALE_M,
         HERE_ELEVATION_LOCAL_Z_MIN,
@@ -2853,7 +2870,7 @@
     const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
     const lightweightMotion = options.lightweightMotion === true || here3dUsesLightweightMotion();
     const renderBounds = here3dRenderBoundsFor(bounds, selectedContext, hudFov);
-    const cells = api.cellsForBounds(renderBounds);
+    const cells = api.cellsForBounds(renderBounds, { includeBounds: false });
     const selectedBounds = selectionBounds(selectedContext);
     const selectedKeys = selectionKeySet(selectedContext);
     const { w, h } = here3dFrameSize(immersive);
@@ -2924,18 +2941,18 @@
       centerCell
     );
 
+    const sinHeading = Math.sin(headingRad);
+    const cosHeading = Math.cos(headingRad);
+    const sinPitch = Math.sin(pitchRad);
+    const cosPitch = Math.cos(pitchRad);
+
     function worldToCamera(ix, iy, z = 0) {
-      const origin = cameraCell || {
-        ix: (renderBounds.minIx + renderBounds.maxIx) / 2,
-        iy: (renderBounds.minIy + renderBounds.maxIy) / 2
-      };
-      const dx = ix - origin.ix;
-      const dy = iy - origin.iy;
-      const right = dx * Math.cos(headingRad) - dy * Math.sin(headingRad);
-      const forward = dx * Math.sin(headingRad) + dy * Math.cos(headingRad);
-      const depth =
-        cameraDepth + forward * Math.cos(pitchRad) * 0.62 - z * Math.sin(pitchRad) * 0.5;
-      const lift = forward * Math.sin(pitchRad) + z * Math.cos(pitchRad);
+      const dx = ix - cameraCell.ix;
+      const dy = iy - cameraCell.iy;
+      const right = dx * cosHeading - dy * sinHeading;
+      const forward = dx * sinHeading + dy * cosHeading;
+      const depth = cameraDepth + forward * cosPitch * 0.62 - z * sinPitch * 0.5;
+      const lift = forward * sinPitch + z * cosPitch;
       return {
         right,
         forward,
@@ -3324,13 +3341,12 @@
       return !hereUsesLarge3dFrame() && isSlimPoint(ix, iy);
     }
 
+    // Painter order depends on horizontal distance along the camera heading
+    // alone. Compute it once per cell, preserving row order for ties.
     const sorted = cells
-      .slice()
-      .sort(
-        (a, b) =>
-          worldToCamera(a.ix + 0.5, a.iy + 0.5, terrainZAt(a.ix + 0.5, a.iy + 0.5)).forward -
-          worldToCamera(b.ix + 0.5, b.iy + 0.5, terrainZAt(b.ix + 0.5, b.iy + 0.5)).forward
-      );
+      .map((item) => ({ item, forward: worldToCamera(item.ix + 0.5, item.iy + 0.5).forward }))
+      .sort((a, b) => a.forward - b.forward)
+      .map((row) => row.item);
 
     const heatStats = buildHereHeatZStats(cells);
     const maxCount = Math.max(...sorted.map((item) => Number(item.metrics?.count) || 0), 1);
@@ -3663,6 +3679,8 @@
 
     function featureGridRing(feature) {
       const raw = Array.isArray(feature?.points) ? feature.points : [];
+      const cached = hereFeatureRings.get(raw);
+      if (cached?.gridSizeM === gridSizeM) return cached;
       const ring = [];
       for (const point of raw) {
         const gridPoint = latLngToGridPoint(point, gridSizeM);
@@ -3679,7 +3697,9 @@
       if (first && last && Math.hypot(first.ix - last.ix, first.iy - last.iy) < 1e-5) {
         ring.pop();
       }
-      return ring;
+      const geometry = { gridSizeM, ring, bounds: gridBoundsForPoints(ring) };
+      hereFeatureRings.set(raw, geometry);
+      return geometry;
     }
 
     function signedGridPolygonArea(points = []) {
@@ -3733,10 +3753,13 @@
         : HERE_3D_BUILDING_MAX_POINTS;
       const rows = [];
 
+      // Conservative geographic rejection before projecting every vertex.
+      // Keep the exact padded grid test below for boundary-crossing footprints.
+      const nearby = api.boundsToLatLngBounds?.(expandCellBounds(featureRenderBounds, 2));
       for (const feature of Array.isArray(osmFeatures.buildings) ? osmFeatures.buildings : []) {
-        const rawRing = featureGridRing(feature);
+        if (nearby && !here3dFeatureOverlapsLatLngBounds(feature, nearby)) continue;
+        const { ring: rawRing, bounds: rawBounds } = featureGridRing(feature);
         if (rawRing.length < 3) continue;
-        const rawBounds = gridBoundsForPoints(rawRing);
         if (!boundsOverlap(rawBounds, featureRenderBounds, 1.1)) continue;
 
         const center = centerForGridPoints(rawRing);
@@ -4115,9 +4138,8 @@
         const cls = treeHabitatClass(feature.tags);
         if (!cls || !feature.closed) continue;
 
-        const rawRing = featureGridRing(feature);
+        const { ring: rawRing, bounds: rawBounds } = featureGridRing(feature);
         if (rawRing.length < 3) continue;
-        const rawBounds = gridBoundsForPoints(rawRing);
         if (!boundsOverlap(rawBounds, featureRenderBounds, 0.8)) continue;
 
         const areaCells = Math.abs(signedGridPolygonArea(rawRing));
@@ -4607,6 +4629,8 @@
 
     const terrain = sorted
       .map((item) => {
+        const poly = terrainCellPolygon(item.ix, item.iy);
+        if (!isVisiblePoly(poly)) return "";
         const slim = isSlimCell(item);
         const count = Number(item.metrics?.count) || 0;
         const style = hereHeatStyleForCell(item, heatStats);
@@ -4616,8 +4640,6 @@
           style.heatVisible ? 0.18 : 0.06,
           Math.min(0.92, Number(style.fillOpacity || 0.2))
         );
-        const poly = terrainCellPolygon(item.ix, item.iy);
-        if (!isVisiblePoly(poly)) return "";
         const selected = isCellSelected(item, selectedBounds, selectedKeys);
         const fog = fogInfoForCell(item.key);
         const fogAlpha =
@@ -4639,7 +4661,9 @@
               cultivated: "rgba(158,139,71,0.13)",
               cemetery: "rgba(125,139,114,0.14)"
             }[osm?.landuseClass] || "";
-        const elevationM = elevationModel.metersAt(item.ix + 0.5, item.iy + 0.5);
+        const elevationM = !slim && elevationModel.hasElevation
+          ? elevationModel.metersAt(item.ix + 0.5, item.iy + 0.5)
+          : null;
         const elevationDeltaM =
           Number.isFinite(elevationM) && Number.isFinite(elevationModel.baseM)
             ? elevationM - elevationModel.baseM
@@ -4826,6 +4850,16 @@
         ? renderHudMirror(bounds, selectedContext)
         : renderMiniMap(bounds, selectedContext);
     return `${view}${renderMapModeToggle()}${renderHere3dControls()}`;
+  }
+
+  function drawHereMaps(mapEl, bounds, selection) {
+    // The 3D puck hides the whole panel. Keep its last inset until it reopens,
+    // but still draw the mirror if immersion is used without a puck.
+    if (!hereMap3dImmersed || !mapEl.closest("[hidden]")) {
+      syncHereMapClasses(mapEl);
+      mapEl.innerHTML = renderHereMap(bounds, selection);
+    }
+    syncHereImmersiveViewport(bounds, selection);
   }
 
   function taxonDisplayName(name) {
@@ -5311,11 +5345,9 @@
     ].join(":");
   }
 
-  function here3dFeatureOverlapsLatLngBounds(feature, bounds) {
-    if (!feature || !bounds?.getSouth) return false;
-    const points = Array.isArray(feature.points) ? feature.points : [];
-    if (!points.length) return false;
-
+  function hereFeatureExtent(points) {
+    const cached = hereFeatureExtents.get(points);
+    if (cached) return cached;
     let minLat = Infinity;
     let maxLat = -Infinity;
     let minLng = Infinity;
@@ -5330,7 +5362,14 @@
       maxLng = Math.max(maxLng, lng);
     }
 
-    if (![minLat, maxLat, minLng, maxLng].every(Number.isFinite)) return false;
+    const extent = { minLat, maxLat, minLng, maxLng };
+    hereFeatureExtents.set(points, extent);
+    return extent;
+  }
+
+  function here3dFeatureOverlapsLatLngBounds(feature, bounds) {
+    if (!bounds?.getSouth || !Array.isArray(feature?.points) || !feature.points.length) return false;
+    const { minLat, maxLat, minLng, maxLng } = hereFeatureExtent(feature.points);
     return !(
       maxLat < bounds.getSouth() ||
       minLat > bounds.getNorth() ||
@@ -5400,23 +5439,12 @@
     return expandCellBounds(renderBounds, padCells);
   }
 
-  function here3dVisibleOsmFeatureCounts(features, featureTier, latLngBounds) {
+  function here3dVisibleOsmGroups(features, featureTier, latLngBounds) {
     const groups = here3dVisibleOsmFeatureGroups(features, featureTier);
-    return HERE_3D_OSM_STABLE_GROUPS.reduce(
-      (acc, key) => {
-        const rows = Array.isArray(groups[key]) ? groups[key] : [];
-        acc[key] = rows.reduce(
-          (count, feature) =>
-            latLngBounds && here3dFeatureOverlapsLatLngBounds(feature, latLngBounds)
-              ? count + 1
-              : count,
-          0
-        );
-        acc.total += acc[key];
-        return acc;
-      },
-      { total: 0 }
-    );
+    return new Set(HERE_3D_OSM_STABLE_GROUPS.filter((key) =>
+      Array.isArray(groups[key]) &&
+      groups[key].some((feature) => here3dFeatureOverlapsLatLngBounds(feature, latLngBounds))
+    ));
   }
 
   function here3dOsmSnapshotUsable(snapshot, featureTier, latLngBounds) {
@@ -5427,18 +5455,18 @@
   }
 
   function stabilizeHere3dOsmFeatures(features = {}, featureTier, latLngBounds, options = {}) {
-    const rawCounts = here3dVisibleOsmFeatureCounts(features, featureTier, latLngBounds);
+    const visible = here3dVisibleOsmGroups(features, featureTier, latLngBounds);
     const prior = here3dStableOsmSnapshot;
     let stabilized = features;
     let usedPrior = false;
     const stableHold = options.lightweightMotion === true || options.stableHold === true;
 
     if (stableHold && here3dOsmSnapshotUsable(prior, featureTier, latLngBounds)) {
-      const priorCounts = here3dVisibleOsmFeatureCounts(prior.features, featureTier, latLngBounds);
+      const previous = here3dVisibleOsmGroups(prior.features, featureTier, latLngBounds);
       const merged = { ...features };
 
       for (const key of HERE_3D_OSM_STABLE_GROUPS) {
-        if (rawCounts[key] > 0 || priorCounts[key] <= 0) continue;
+        if (visible.has(key) || !previous.has(key)) continue;
         merged[key] = prior.features[key] || [];
         usedPrior = true;
       }
@@ -5446,7 +5474,7 @@
       if (usedPrior) stabilized = merged;
     }
 
-    if (rawCounts.total > 0) {
+    if (visible.size) {
       if (!usedPrior) {
         here3dStableOsmSnapshot = {
           at: Date.now(),
@@ -5471,7 +5499,7 @@
         includeDetail: true,
         includeClippedBasemapPolygons: true
       }) || {};
-    return here3dVisibleOsmFeatureCounts(features, featureTier, latLngBounds).total > 0;
+    return here3dVisibleOsmGroups(features, featureTier, latLngBounds).size > 0;
   }
 
   function requestHere3dFallbackOsmCoverage(source, latLngBounds, featureTier) {
@@ -6193,7 +6221,7 @@
     return Boolean(hereMap3dDrag) || Date.now() < hereMap3dMotionUntil;
   }
 
-  function setHere3dView(next = {}, delay = 10) {
+  function setHere3dView(next = {}) {
     if (Object.prototype.hasOwnProperty.call(next, "yaw")) {
       hereMap3dYawOffsetDeg = normalizeHere3dYaw(next.yaw);
     }
@@ -6204,7 +6232,14 @@
       hereMap3dZoom = clamp(next.zoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
     }
     markHere3dMotion();
-    scheduleHereMapOnlyRefresh(delay);
+    // Draw the latest pose once per frame. A trailing debounce can starve
+    // continuous drags, and camera-only changes don't alter map coverage.
+    clearTimeout(hereMapOnlyRefreshTimer);
+    if (hereCameraFrame !== null) return;
+    hereCameraFrame = requestAnimationFrame(() => {
+      hereCameraFrame = null;
+      renderHereMapOnlyForCurrentView({ motion: true });
+    });
   }
 
   function setHere3dYawOffset(value) {
@@ -6747,9 +6782,7 @@
     if (!bounds) return;
 
     if (options.motion !== true) requestHere3dOsmCoverage(bounds, selection);
-    syncHereMapClasses(mapEl);
-    mapEl.innerHTML = renderHereMap(bounds, selection);
-    syncHereImmersiveViewport(bounds, selection);
+    drawHereMaps(mapEl, bounds, selection);
   }
 
   function scheduleHereMapOnlyRefresh(delay = 10) {
@@ -6834,9 +6867,7 @@
           : `${width} x ${height}`;
     }
     if (mapEl) {
-      syncHereMapClasses(mapEl);
-      mapEl.innerHTML = renderHereMap(bounds, selection || null);
-      syncHereImmersiveViewport(bounds, selection || null);
+      drawHereMaps(mapEl, bounds, selection || null);
     }
     if (statsEl) {
       statsEl.innerHTML = renderHereStats(summary);

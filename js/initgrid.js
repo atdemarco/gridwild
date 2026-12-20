@@ -1060,7 +1060,7 @@ window.GridWildGrid =
       };
     }
 
-    function cellsForBounds(bounds) {
+    function cellsForBounds(bounds, { includeBounds = true } = {}) {
       const out = [];
       if (!bounds) return out;
 
@@ -1075,7 +1075,7 @@ window.GridWildGrid =
             key,
             metrics: displayMetrics || null,
             style: displayMetrics ? metricsToFill(displayMetrics) : null,
-            bounds: fineCellBoundsLL(ix, iy)
+            bounds: includeBounds ? fineCellBoundsLL(ix, iy) : null
           });
         }
       }

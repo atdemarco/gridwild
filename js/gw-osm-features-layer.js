@@ -2558,7 +2558,7 @@
       return {
         trails: active.trails,
         parks: active.parks,
-        buildings: includeCloseDetail ? activeBuildingFeatures() : [],
+        buildings: includeCloseDetail ? active.buildings : [],
         water: active.water,
         roads: active.roads,
         places: active.places

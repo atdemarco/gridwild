@@ -1,0 +1,199 @@
+// Optional mobile Chrome benchmark. Run from the repo root with playwright-core on NODE_PATH.
+// node scripts/test-here-3d-browser.js [baseline-commit]
+// The local walk simulator reads public map tiles and uses a disposable account.
+/* global window, document, map, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
+const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+const { createServer } = require("./walk-simulator/server");
+
+const file = "js/gw-here-panel.js";
+const baseline = process.argv[2];
+const current = fs.readFileSync(file, "utf8");
+const reference =
+  baseline && execFileSync("git", ["show", baseline + ":" + file], { encoding: "utf8" });
+
+// Run both versions against the same Leaflet instance and data in a single browser task.
+// Expose the camera only in this test page. Freeze the sky so the output is comparable.
+function probe(source, name) {
+  const end = source.lastIndexOf('if (document.readyState === "loading")');
+  assert.ok(end > 0);
+  return (
+    source
+      .slice(0, end)
+      .replace(
+        "const state = hereCelestialState();",
+        'const state = hereCelestialState(new Date("2026-06-01T17:00:00Z"));'
+      ) +
+    `
+    window.${name} = (yaw, pitch, zoom, motion, mode="immersive", hills=false) => {
+      hereElevationCacheLoaded = true;
+      if (hills !== (hereElevationCache.size > 0)) {
+        hereElevationCache.clear();
+        if (hills) {
+          const center = gridApi().centerCell();
+          for (let i=-4; i<=4; i++) for (let j=-4; j<=4; j++) {
+            const sample = hereElevationSampleFor(center.ix+i*HERE_ELEVATION_SAMPLE_CELLS,center.iy+j*HERE_ELEVATION_SAMPLE_CELLS);
+            hereElevationCache.set(sample.key,{elevationM:150+18*i+14*j,fetchedAt:Date.now()});
+          }
+        }
+      }
+      herePanelOpen = hereMap3dEnabled = true;
+      hereMap3dImmersed = mode === "immersive";
+      hereMap3dExpanded = mode === "expanded";
+      hereMap3dYawOffsetDeg = yaw;
+      hereMap3dPitchDeg = pitch;
+      hereMap3dZoom = zoom;
+      hereMap3dMotionUntil = motion ? Date.now() + 5000 : 0;
+      const start = performance.now();
+      renderHereMapOnlyForCurrentView();
+      return performance.now() - start;
+    };
+  })();`
+  );
+}
+
+async function main() {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = "http://127.0.0.1:" + server.address().port;
+  let browser;
+  try {
+    browser = await chromium.launch({
+      executablePath:
+        process.env.CHROME_PATH || "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+      headless: true
+    });
+    const page = await browser.newPage({
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 390, height: 844 }
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("**/*", (r) =>
+      r
+        .request()
+        .url()
+        .startsWith(addr + "/")
+        ? r.continue()
+        : r.abort()
+    );
+    await page.route("**/" + file, (r) =>
+      r.fulfill({
+        contentType: "application/javascript",
+        body: [
+          current,
+          probe(current, "drawCurrent"),
+          reference && probe(reference, "drawReference")
+        ].join("\n")
+      })
+    );
+    await page.goto(addr, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.GridWildHerePanel);
+    await page.evaluate(() => GridWildHerePanel.open());
+    await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
+    await page.evaluate(() => document.getElementById("gwHereMap3dToggle").click());
+    await page.waitForSelector("[data-here-3d-immerse]", { state: "attached" });
+    await page.evaluate(() => document.querySelector("[data-here-3d-immerse]").click());
+    await page.waitForSelector("#gwHereImmersiveViewport svg");
+    await page.waitForFunction(
+      () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
+    );
+    // Exercise real pointer input and the normal puck restore path outside the timing loop.
+    const terrain = () =>
+      page
+        .locator('#gwHereImmersiveViewport [data-layer="terrain"] polygon')
+        .first()
+        .getAttribute("points");
+    const oldPoints = await terrain();
+    await page.mouse.move(155, 430);
+    await page.mouse.down();
+    await page.mouse.move(250, 410, { steps: 5 });
+    await page.waitForFunction((points) => {
+      const poly = document.querySelector(
+        '#gwHereImmersiveViewport [data-layer="terrain"] polygon'
+      );
+      return poly && poly.getAttribute("points") !== points;
+    }, oldPoints);
+    await page.mouse.up();
+    await page.evaluate(() => GridWildHerePanel.setImmersed(false));
+    await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMap.is-3d svg");
+    await page.evaluate(() => document.querySelector("[data-here-3d-reset]").click());
+    await page.evaluate(() => GridWildHerePanel.setImmersed(true));
+    await page.waitForSelector("#gwHereImmersiveViewport svg");
+    for (const z of [19, 18, 17]) {
+      await page.evaluate((z) => map.setZoom(z, { animate: false }), z);
+      await page.waitForTimeout(2200);
+      const report = await page.evaluate(async () => {
+        const scene = document.querySelector("#gwHereImmersiveViewport");
+        const inset = document.getElementById("gwHereMap");
+        const ref = window.drawReference,
+          now = window.drawCurrent;
+        const samples = { before: [], after: [] };
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        const median = (list) =>
+          list.length ? +list.sort((a, b) => a - b)[Math.floor(list.length / 2)].toFixed(1) : null;
+        const stats = {
+          zoom: map.getZoom(),
+          hidden: !!inset.closest("[hidden]"),
+          buildings: GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length
+        };
+        const compare = (...args) => {
+          const el = args[4] && args[4] !== "immersive" ? inset : scene;
+          if (ref) ref(...args);
+          const before = el.innerHTML;
+          const thumbnail = inset.firstElementChild;
+          now(...args);
+          if (el === scene && thumbnail !== inset.firstElementChild)
+            throw Error("Hidden thumbnail was rebuilt");
+          if (!el.querySelector("svg") || (ref && before !== el.innerHTML)) {
+            const after = el.innerHTML;
+            let i = 0;
+            while (i < before.length && before[i] === after[i]) i++;
+            throw Error(
+              "Scene mismatch at " +
+                JSON.stringify([stats.zoom, ...args]) +
+                " " +
+                JSON.stringify([before.slice(i - 40, i + 80), after.slice(i - 40, i + 80)])
+            );
+          }
+        };
+        compare(29, 39, 0.95, false, "inset");
+        compare(120, 57, 1.2, true, "expanded");
+        compare(0, 48, 1, false);
+        stats.terrain = scene.querySelectorAll('[data-layer="terrain"]').length;
+        stats.avatar = !!scene.querySelector('[aria-label="Avatar in viewport"]');
+        compare(83, 27, 0.84, true);
+        compare(233, 67, 1.45, false);
+        compare(137, 61, 1.25, false, "immersive", true);
+        if (!scene.textContent.includes("Copernicus DEM"))
+          throw Error("Expected simulated elevations");
+        for (let i = 0; i < 11; i++) {
+          await frame();
+          const args = [i * 3, 48, 1, true];
+          const passes = i % 2 ? ["before", "after"] : ["after", "before"];
+          for (const pass of passes) {
+            const draw = pass === "before" ? ref : now;
+            if (!draw) continue;
+            const ms = draw(...args);
+            if (i >= 2) samples[pass].push(ms);
+          }
+        }
+        return { ...stats, beforeMs: median(samples.before), currentMs: median(samples.after) };
+      });
+      console.log(report);
+      assert.ok(report.hidden && report.avatar && report.terrain > 0);
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    server.close();
+    server.closeAllConnections();
+  }
+}
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
