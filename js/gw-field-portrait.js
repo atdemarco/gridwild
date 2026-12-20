@@ -1,5 +1,6 @@
 // Original pixel sprites. The portrait and its 40px map crop share the same
 // coordinates. Each letter is one pixel, dots are transparent, # is the ink.
+/* global module */
 (function () {
   const cache = new Map();
   const coats = {
@@ -214,15 +215,12 @@
     "🧭": "..rrr.. .rWWRR. rWWRRWr rWrRWWr rrrWWWr .rrWWr. ..rrr.."
   };
 
-  function paint(state, animal, small) {
-    const gear = state.equipped || {};
-    const canvas = document.createElement("canvas");
-    canvas.width = small ? 40 : 96;
-    canvas.height = small ? 40 : 80;
-    const ctx = canvas.getContext("2d");
-    if (small) ctx.translate(-28, -6);
+  // The 3D model shares the portrait art without creating a canvas.
+  function characterArt(type, color, icon) {
+    const archetype = Object.hasOwn(animals, type) ? type : "naturalist";
+    const animal = animals[archetype];
     const [a, A, H] = animal.fur;
-    const [D, T, t, L] = Object.hasOwn(coats, state.color) ? coats[state.color] : coats.fern;
+    const [D, T, t, L] = Object.hasOwn(coats, color) ? coats[color] : coats.fern;
     const colors = {
       a,
       A,
@@ -252,6 +250,18 @@
       V: "e7a4fe",
       s: "8b91ae"
     };
+    const patch = Object.hasOwn(patches, icon) ? patches[icon] : patches["🧭"];
+    return { archetype, animal, colors, patch };
+  }
+
+  function paint(state, art, small) {
+    const { animal, colors, patch } = art;
+    const gear = state.equipped || {};
+    const canvas = document.createElement("canvas");
+    canvas.width = small ? 40 : 96;
+    canvas.height = small ? 40 : 80;
+    const ctx = canvas.getContext("2d");
+    if (small) ctx.translate(-28, -6);
     function box(x, y, width, height, color) {
       ctx.fillStyle = "#" + (colors[color] || color);
       ctx.fillRect(x, y, width, height);
@@ -465,8 +475,7 @@
         #bwwwwwwwwwb# #BBBBBBBBBBB# .###########.
       `
       );
-      const icon = state.baseIcon || state.character?.icon;
-      sprite(53, 49, Object.hasOwn(patches, icon) ? patches[icon] : patches["🧭"]);
+      sprite(53, 49, patch);
       const title = {
         trail_scout_title: "..b.. .bb.. .bbi. .bbbB",
         fly_lord_title: "W.#.W W###W ..d.. .#.#.",
@@ -783,11 +792,13 @@
           ]
     ]);
     if (!cache.has(key)) {
-      const src = paint(state, animal, small);
+      const art = characterArt(type, state.color, state.baseIcon || state.character?.icon);
+      const src = paint(state, art, small);
       if (cache.size >= 64) cache.delete(cache.keys().next().value);
       cache.set(key, src);
     }
     return { src: cache.get(key), name: animal.name };
   }
-  window.GridWildFieldPortrait = { render };
+  if (typeof module !== "undefined" && module.exports) module.exports = { characterArt };
+  else window.GridWildFieldPortrait = { render, characterArt };
 })();

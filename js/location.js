@@ -845,10 +845,13 @@ function applyCompassHeading(headingDeg, source = "unknown") {
   logCompassSourceDecision(source, normalizedHeading, "accepted", "heading-update");
   updateUserMarkerHeading(lastHeading);
   applyMapRotation(lastHeading, { source });
+  if (lastAcceptedHeading === null) window.dispatchEvent(new CustomEvent("gwCompassReady"));
 }
 
 function headingFromDeviceOrientation(event) {
-  const webkitHeading = Number(event.webkitCompassHeading);
+  // Some browsers emit an empty event with null readings. Only a real
+  // zero is north. Number(null) would turn an unavailable sensor into one.
+  const webkitHeading = event.webkitCompassHeading;
   if (Number.isFinite(webkitHeading)) {
     return {
       heading: normalizeHeading(webkitHeading),
@@ -856,7 +859,7 @@ function headingFromDeviceOrientation(event) {
     };
   }
 
-  const alpha = Number(event.alpha);
+  const alpha = event.alpha;
   if (!Number.isFinite(alpha)) return null;
 
   return {
@@ -874,12 +877,12 @@ function handleDeviceOrientation(event) {
 
 function updateHeadingFromGps(headingDeg, speed) {
   if (compassListenersAttached) return;
-  if (!Number.isFinite(Number(headingDeg))) return;
+  if (!Number.isFinite(headingDeg)) return;
 
   const metersPerSecond = Number(speed);
   if (Number.isFinite(metersPerSecond) && metersPerSecond < 0.5) return;
 
-  applyCompassHeading(Number(headingDeg), "gps");
+  applyCompassHeading(headingDeg, "gps");
 }
 
 function attachCompassListeners() {

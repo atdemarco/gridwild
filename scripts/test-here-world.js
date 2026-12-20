@@ -143,3 +143,70 @@ test("one model can be drawn repeatedly from different angles without reading th
   assert.equal(render(world, view), svg);
   assert.deepEqual([...world.trees[0].candidates()], candidates);
 });
+
+const character = require("../js/gw-here-character");
+const pose = (player, headingDeg = 0, large = true) =>
+  character.render(player, { headingDeg, pitchDeg: 48, zoom: 1 }, { x: 90, y: 100 }, large);
+
+test("the six explorers have distinct geometry and a safe fallback", () => {
+  const types = {
+    naturalist: "Fox",
+    bug_hunter: "Tree frog",
+    birder: "Chickadee",
+    fungus_friend: "Field mouse",
+    urban_ranger: "Raccoon",
+    night_moth_seeker: "Bat"
+  };
+  const silhouettes = new Set();
+  for (const [archetype, name] of Object.entries(types)) {
+    const svg = pose({ archetype });
+    assert.ok(svg.includes('data-character="' + name + '"'));
+    assert.doesNotMatch(svg, /NaN|undefined/);
+    silhouettes.add(svg.match(/<path stroke="#201923" d="([^"]+)/)[1]);
+  }
+  assert.equal(silhouettes.size, 6);
+  assert.equal(
+    pose({ archetype: "<script>", color: "__proto__", icon: "<svg>" }),
+    pose({ archetype: "naturalist", color: "fern", icon: "🧭" })
+  );
+});
+
+test("north, missing compass and camera orbit select distinct repeatable poses", () => {
+  const player = { archetype: "naturalist", heading: 0 };
+  const back = pose(player);
+  assert.match(back, /data-yaw="180"/);
+  assert.match(pose({ ...player, heading: null }), /data-yaw="330"/);
+  assert.match(pose(player, 180), /data-yaw="0"/);
+  assert.equal(pose(player, 360), back);
+  assert.equal(pose({ ...player, heading: 90 }, 90), back);
+  const scale = (svg) => Number(svg.match(/scale\(([\d.]+)\)/)[1]);
+  assert.ok(scale(back) > scale(pose(player, 0, false)));
+});
+
+test("outfit changes invalidate the pose cache and the satchel shows the selected badge", () => {
+  const player = { archetype: "bug_hunter", heading: 0, color: "fern", icon: "🌿" };
+  const plain = pose(player);
+  assert.notEqual(plain, pose({ ...player, icon: "🧭" }));
+  assert.notEqual(plain, pose({ ...player, color: "river" }));
+  const hats = [
+    "fern_crown",
+    "explorer_cap",
+    "rain_hat",
+    "professor_hat",
+    "moth_hood",
+    "spring_ephemeral_cape"
+  ];
+  const variants = hats.map((hat) => pose({ ...player, equipment: { hat } }));
+  assert.equal(new Set([plain, ...variants]).size, 7);
+  assert.equal(pose(player), plain);
+});
+
+test("the explorer only appears at a player cell in the view", () => {
+  const input = fixture();
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  assert.match(render(build(input), view), /data-character="Chickadee"/);
+  input.player.cell = point(6, 0);
+  assert.doesNotMatch(render(build(input), view), /Avatar in viewport/);
+  input.player = null;
+  assert.doesNotMatch(render(build(input), view), /Avatar in viewport/);
+});

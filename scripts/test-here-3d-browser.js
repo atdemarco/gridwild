@@ -1,7 +1,8 @@
 // Optional mobile Chrome benchmark. Run from the repo root with playwright-core on NODE_PATH.
 // node scripts/test-here-3d-browser.js [baseline-commit]
+// Append --compare-world to ignore only the replaced avatar when comparing to Phase 2.
 // The local walk simulator reads public map tiles and uses a disposable account.
-/* global window, document, map, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
+/* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const assert = require("node:assert/strict");
@@ -19,6 +20,10 @@ function referenceProbe() {
   if (!baseline) return "";
   const panel = atBaseline(file);
   if (!panel.includes("window.GridWildHereWorld")) return probe(panel, "drawReference");
+  const svg = atBaseline("js/gw-here-svg.js");
+  const figure = svg.includes("window.GridWildHereCharacter")
+    ? atBaseline("js/gw-field-portrait.js") + "\n" + atBaseline("js/gw-here-character.js")
+    : "";
   const source = panel
     .replaceAll("window.GridWildHereWorld", "modules.GridWildHereWorld")
     .replaceAll("window.GridWildHereSvg", "modules.GridWildHereSvg");
@@ -26,7 +31,8 @@ function referenceProbe() {
     const modules = {};
     ((window) => {
       ${atBaseline("js/gw-here-world.js")}
-      ${atBaseline("js/gw-here-svg.js")}
+      ${figure}
+      ${svg}
     })(modules);
     ${probe(source, "drawReference")}
   })();`;
@@ -140,7 +146,7 @@ async function main() {
     for (const z of [19, 18, 17]) {
       await page.evaluate((z) => map.setZoom(z, { animate: false }), z);
       await page.waitForTimeout(2200);
-      const report = await page.evaluate(async () => {
+      const report = await page.evaluate(async (compareWorld) => {
         const scene = document.querySelector("#gwHereImmersiveViewport");
         const inset = document.getElementById("gwHereMap");
         const ref = window.drawReference,
@@ -154,16 +160,24 @@ async function main() {
           hidden: !!inset.closest("[hidden]"),
           buildings: GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length
         };
+        const snapshot = (el) => {
+          const html = el.innerHTML;
+          if (!compareWorld) return html;
+          const avatar = el.querySelector('[aria-label="Avatar in viewport"]');
+          if (!avatar) throw Error("Missing avatar");
+          return html.replace(avatar.outerHTML, "[avatar]");
+        };
         const compare = (...args) => {
           const el = args[4] && args[4] !== "immersive" ? inset : scene;
           if (ref) ref(...args);
-          const before = el.innerHTML;
+          const before = ref && snapshot(el);
           const thumbnail = inset.firstElementChild;
           now(...args);
           if (el === scene && thumbnail !== inset.firstElementChild)
             throw Error("Hidden thumbnail was rebuilt");
-          if (!el.querySelector("svg") || (ref && before !== el.innerHTML)) {
-            const after = el.innerHTML;
+          if (!el.querySelector('[data-character] path')) throw Error("Missing explorer geometry");
+          const after = snapshot(el);
+          if (!el.querySelector("svg") || (ref && before !== after)) {
             let i = 0;
             while (i < before.length && before[i] === after[i]) i++;
             throw Error(
@@ -196,10 +210,30 @@ async function main() {
           }
         }
         return { ...stats, beforeMs: median(samples.before), currentMs: median(samples.after) };
-      });
+      }, process.argv.includes("--compare-world"));
       console.log(report);
       assert.ok(report.hidden && report.avatar && report.terrain > 0);
     }
+    // Exercise the actual open panel and event handlers after timing. These
+    // overrides live only in the disposable test page.
+    await page.evaluate(() => {
+      window.GridWildCompass.getState = () => ({ heading: null });
+      const renderer = window.GridWildAvatarRenderer;
+      const state = renderer.getAvatarState();
+      renderer.getAvatarState = () => ({
+        ...state,
+        character: { ...state.character, archetype: "night_moth_seeker" },
+        color: "night",
+        equipped: { hat: { id: "moth_hood" } }
+      });
+      window.dispatchEvent(new CustomEvent("gwCharacterChanged"));
+    });
+    await page.waitForSelector('#gwHereImmersiveViewport [data-character="Bat"][data-yaw="330"]');
+    await page.evaluate(() => {
+      window.GridWildCompass.getState = () => ({ heading: 0 });
+      window.dispatchEvent(new CustomEvent("gwCompassReady"));
+    });
+    await page.waitForSelector('#gwHereImmersiveViewport [data-character="Bat"][data-yaw="180"]');
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

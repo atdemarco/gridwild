@@ -2487,7 +2487,7 @@
     const cameraCell = window.GridWildHereWorld.anchor(
       renderBounds, selectedContext, centerCell, userCell
     );
-    const heading = Number(window.GridWildCompass?.getState?.()?.heading);
+    const heading = window.GridWildCompass?.getState?.()?.heading;
     const headingDeg = (Number.isFinite(heading) ? heading : 0) + hereMap3dYawOffsetDeg;
     const headingRad = (headingDeg * Math.PI) / 180;
     const state = hereCelestialState();
@@ -5191,6 +5191,18 @@
     window.addEventListener("gridwild:heatchange", () => scheduleRefresh(10));
     window.addEventListener("gridwild:patchviewchange", () => scheduleRefresh(10));
     window.addEventListener("gwPatchesChanged", () => scheduleRefresh(40));
+    for (const event of [
+      "gwBootstrapReady",
+      "gwBootstrapDetailsReady",
+      "gwCharacterChanged",
+      "gwEconomyChanged",
+      "gwCompassReady",
+      "gwUserLocationUpdated"
+    ]) {
+      window.addEventListener(event, () => {
+        if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
+      });
+    }
     window.addEventListener("gwOsmFeaturesUpdated", () => scheduleRefresh(40));
     window.addEventListener("gwRecentINatUpdated", () => scheduleRefresh(80));
     window.addEventListener("gwRecentINatProgress", (evt) =>

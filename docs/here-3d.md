@@ -1,6 +1,6 @@
 # Here 3D
 
-Here loads three classic scripts in order through `ensureGridWildHerePanelLoaded`.
+Here loads classic scripts in order through `ensureGridWildHerePanelLoaded`.
 The panel controls the view. The world builder and SVG renderer also run in Node
 without Leaflet, browser storage, a network or a DOM.
 
@@ -26,7 +26,7 @@ without Leaflet, browser storage, a network or a DOM.
 - The camera view contains `w`, `h`, `headingDeg`, `pitchDeg`, `zoom` and `fovDeg`.
   The world includes the anchor cell used to choose nearby detail. Camera yaw
   does not change the player's heading. Player appearance includes the archetype,
-  icon, color and equipped item IDs for future character rendering.
+  icon, color and equipped item IDs for character rendering.
 - Treat the model as read-only and frame-local. It contains functions, sets and
   references to loaded data. Rebuild when the requested area, detail level,
   directional ridge samples or source data changes. Replace a feature's points
@@ -35,13 +35,30 @@ without Leaflet, browser storage, a network or a DOM.
   renderer applies its visible tree limit after projection so offscreen trees
   do not displace visible ones.
 
+## Character prototype
+
+`js/gw-here-character.js` exposes `build(player)` for a 64³ indexed voxel model
+and `render(player, view, ground, large)` for a projected SVG figure. Its palette,
+face markings and satchel patch come from `GridWildFieldPortrait.characterArt`.
+The model includes the role's tool and the hat slot, including the seasonal cape.
+Companions and trailing effects are outside this prototype.
+
+The figure's feet follow the projected player cell and terrain height. Its apparent
+size is limited for readability. The camera uses relative yaw and a reduced pitch
+to preserve the silhouette. Five-degree steps and a cache of up to 48 angles
+limit redraw work. One outfit is retained at a time. North is a valid heading.
+With no reading the default angle shows the face. The old marker remains the
+fallback if the optional character script or portrait data is unavailable.
+
 ## Checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or
 `npm test` for the full suite. With Chrome and `playwright-core` available,
-run `node scripts/test-here-3d-browser.js f44bb1810` to compare with Phase 1.
-The benchmark compares SVG markup across 18 cases and times interactive redraws.
+run `node scripts/test-here-3d-browser.js 1e4ffdf8e --compare-world` to compare
+with Phase 2. This excludes only the replaced avatar in each of 18 scene checks.
+Omit the flag for exact comparisons against a baseline with the same characters.
+The benchmark also checks live appearance and compass changes and times redraws.
 Its timings include the DOM update and exclude the subsequent browser paint.
 
-On a clean working tree, `git switch codex/here-3d-performance` returns to
-Phase 1. Switch back with `git switch codex/here-3d-world-model` and reload.
+On a clean working tree, `git switch codex/here-3d-world-model` returns to
+Phase 2. Switch back with `git switch codex/here-3d-characters` and reload.

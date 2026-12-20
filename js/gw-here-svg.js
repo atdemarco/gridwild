@@ -6,6 +6,10 @@
     typeof module !== "undefined" && module.exports
       ? require("./gw-here-world")
       : window.GridWildHereWorld;
+  const character =
+    typeof module !== "undefined" && module.exports
+      ? require("./gw-here-character")
+      : window.GridWildHereCharacter;
   const HERE_3D_PATCH_MAX_LABELS = 5;
   const HERE_3D_ROAD_MAX_LABELS = 8;
   const HERE_3D_PLACE_MAX_LABELS = 10;
@@ -1632,6 +1636,8 @@
           const ux = userCell.ix + 0.5;
           const uy = userCell.iy + 0.5;
           const ground = project(ux, uy, terrainZAt(ux, uy, 0.02));
+          const figure = character?.render(world.player, view, ground, largeFeatureFrame);
+          if (figure) return `\n        ${figure}\n      `;
           const size = largeFeatureFrame ? 20 : 18;
           const x = ground.x;
           const ay = ground.y - size * 0.47;
