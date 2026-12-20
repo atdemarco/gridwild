@@ -104,7 +104,12 @@ function refreshGridWildLocalNichesAfterLoad() {
 
 async function ensureGridWildHerePanelLoaded() {
   if (window.GridWildHerePanel) return window.GridWildHerePanel;
-  await loadGridWildScript("js/gw-here-panel.js");
+  // The loader sets async=false, so downloads overlap and execution stays in order.
+  await Promise.all([
+    loadGridWildScript("js/gw-here-world.js"),
+    loadGridWildScript("js/gw-here-svg.js"),
+    loadGridWildScript("js/gw-here-panel.js")
+  ]);
   return window.GridWildHerePanel || null;
 }
 

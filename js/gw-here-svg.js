@@ -1,0 +1,1712 @@
+// Pure SVG backend. All positions, habitat and gameplay data come from the world.
+// Screen projection, painter order, visibility budgets, and styling belong here.
+/* global module, require */
+(function () {
+  const { clamp, stableHash, questCellKey } =
+    typeof module !== "undefined" && module.exports
+      ? require("./gw-here-world")
+      : window.GridWildHereWorld;
+  const HERE_3D_PATCH_MAX_LABELS = 5;
+  const HERE_3D_ROAD_MAX_LABELS = 8;
+  const HERE_3D_PLACE_MAX_LABELS = 10;
+  const HERE_3D_BUILDING_MAX_FEATURES = 96;
+  const HERE_3D_BARRIER_MAX_EDGES = 160;
+  const HERE_3D_GROUND_DETAIL_MAX_MARKS = 180;
+  const HERE_3D_GROUND_MAX_QUADS = 720;
+  const HERE_3D_TREE_MAX_SPRITES = 104;
+
+  function esc(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function colorWithAlpha(color, alpha = 1) {
+    const raw = String(color || "").trim();
+    const a = Math.max(0, Math.min(1, Number(alpha) || 0));
+    if (raw.startsWith("#") && (raw.length === 7 || raw.length === 4)) {
+      const hex =
+        raw.length === 4
+          ? raw
+              .slice(1)
+              .split("")
+              .map((ch) => ch + ch)
+              .join("")
+          : raw.slice(1);
+      const value = parseInt(hex, 16);
+      if (Number.isFinite(value)) {
+        const r = (value >> 16) & 255;
+        const g = (value >> 8) & 255;
+        const b = value & 255;
+        return `rgba(${r},${g},${b},${a})`;
+      }
+    }
+    if (raw.startsWith("hsl(")) {
+      return raw.replace("hsl(", "hsla(").replace(/\)$/, `,${a})`);
+    }
+    if (raw.startsWith("rgba(")) {
+      const parts = raw
+        .slice(5, -1)
+        .split(",")
+        .map((part) => part.trim());
+      if (parts.length >= 3) return `rgba(${parts[0]},${parts[1]},${parts[2]},${a})`;
+    }
+    return raw.startsWith("rgb(") ? raw.replace("rgb(", "rgba(").replace(")", `,${a})`) : raw;
+  }
+
+  function isINatPatch(patch) {
+    return (
+      patch?.source === "inat_project" ||
+      patch?.metadata?.imported_from === "inat_project" ||
+      /iNaturalist/i.test(String(patch?.source_label || ""))
+    );
+  }
+
+  function patch3dTheme(patch) {
+    if (isINatPatch(patch)) {
+      return {
+        line: "#7ddfff",
+        glow: "rgba(125,223,255,0.30)",
+        fill: "rgba(125,223,255,0.18)",
+        text: "#d8fbff"
+      };
+    }
+
+    return {
+      line: "#ffd85a",
+      glow: "rgba(255,216,90,0.28)",
+      fill: "rgba(255,216,90,0.17)",
+      text: "#fff0b8"
+    };
+  }
+
+  function clipSegmentToCellBounds(a, b, bounds, pad = 0.4) {
+    const minX = bounds.minIx - pad;
+    const maxX = bounds.maxIx + 1 + pad;
+    const minY = bounds.minIy - pad;
+    const maxY = bounds.maxIy + 1 + pad;
+    const dx = b.ix - a.ix;
+    const dy = b.iy - a.iy;
+    let t0 = 0;
+    let t1 = 1;
+
+    function clip(p, q) {
+      if (Math.abs(p) < 1e-9) return q >= 0;
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+      return true;
+    }
+
+    if (
+      clip(-dx, a.ix - minX) &&
+      clip(dx, maxX - a.ix) &&
+      clip(-dy, a.iy - minY) &&
+      clip(dy, maxY - a.iy)
+    ) {
+      return {
+        a: { ix: a.ix + dx * t0, iy: a.iy + dy * t0 },
+        b: { ix: a.ix + dx * t1, iy: a.iy + dy * t1 }
+      };
+    }
+
+    return null;
+  }
+
+  function osmHabitatTheme(cls) {
+    const themes = {
+      wood: {
+        fill: "rgba(42,115,70,0.20)",
+        stroke: "rgba(126,205,125,0.26)",
+        line: "rgba(140,217,132,0.34)"
+      },
+      park: {
+        fill: "rgba(84,139,78,0.17)",
+        stroke: "rgba(171,217,130,0.24)",
+        line: "rgba(179,220,139,0.30)"
+      },
+      grass: {
+        fill: "rgba(126,165,81,0.15)",
+        stroke: "rgba(204,223,135,0.20)",
+        line: "rgba(207,229,145,0.26)"
+      },
+      wetland: {
+        fill: "rgba(59,133,125,0.18)",
+        stroke: "rgba(123,222,199,0.26)",
+        line: "rgba(142,231,207,0.32)"
+      },
+      scrub: {
+        fill: "rgba(102,143,80,0.16)",
+        stroke: "rgba(178,205,120,0.20)",
+        line: "rgba(190,213,134,0.25)"
+      },
+      cultivated: {
+        fill: "rgba(146,132,70,0.14)",
+        stroke: "rgba(220,198,122,0.20)",
+        line: "rgba(226,203,131,0.25)"
+      },
+      cemetery: {
+        fill: "rgba(108,125,102,0.15)",
+        stroke: "rgba(202,212,187,0.22)",
+        line: "rgba(209,218,196,0.28)"
+      }
+    };
+    return (
+      themes[cls] || {
+        fill: "rgba(108,132,96,0.10)",
+        stroke: "rgba(198,216,174,0.14)",
+        line: "rgba(198,216,174,0.18)"
+      }
+    );
+  }
+
+  function normalizeDeg(value) {
+    return (((Number(value) || 0) % 360) + 360) % 360;
+  }
+
+  function signedAngleDeg(fromDeg, toDeg) {
+    return ((normalizeDeg(toDeg) - normalizeDeg(fromDeg) + 540) % 360) - 180;
+  }
+
+  function hereSkyTheme(phase, sunAltitudeDeg) {
+    const sunsetGlow = clamp((10 - Math.abs(sunAltitudeDeg)) / 12, 0, 1);
+    const nightFactor = clamp((-sunAltitudeDeg - 4) / 12, 0, 1);
+    const themes = {
+      day: {
+        top: "#5f9ec8",
+        mid: "#8fb8ce",
+        horizon: "#efd28a",
+        ground: "rgba(149,196,184,0.10)",
+        starOpacity: 0
+      },
+      dusk: {
+        top: "#263a5a",
+        mid: "#7c6b72",
+        horizon: "#df8656",
+        ground: "rgba(226,122,84,0.18)",
+        starOpacity: 0.08
+      },
+      "deep-dusk": {
+        top: "#111d34",
+        mid: "#303653",
+        horizon: "#9c5b5d",
+        ground: "rgba(184,92,105,0.13)",
+        starOpacity: 0.34
+      },
+      night: {
+        top: "#050a17",
+        mid: "#0d1630",
+        horizon: "#1b2437",
+        ground: "rgba(93,124,156,0.08)",
+        starOpacity: 0.72
+      }
+    };
+
+    return {
+      ...(themes[phase] || themes.day),
+      phase,
+      sunsetGlow,
+      nightFactor
+    };
+  }
+
+  function hereSkyPoint(body, width, height, headingDeg) {
+    const delta = signedAngleDeg(headingDeg, body.azimuthDeg);
+    const horizonY = height * 0.48;
+    const topY = Math.max(6, height * 0.045);
+    const altitudeT = clamp((body.altitudeDeg + 8) / 88, 0, 1);
+
+    return {
+      x: clamp(width / 2 + (delta / 155) * width * 0.55, 8, width - 8),
+      y: horizonY - Math.pow(altitudeT, 0.76) * (horizonY - topY),
+      azimuthDeltaDeg: delta,
+      domeOpacity: clamp((190 - Math.abs(delta)) / 75, 0.28, 1)
+    };
+  }
+
+  function renderHereSkyStars(width, height, opacity) {
+    const alpha = clamp(opacity, 0, 1);
+    if (alpha <= 0.02) return "";
+
+    const count = Math.round(18 + alpha * 30);
+    const stars = [];
+    for (let i = 0; i < count; i++) {
+      const hx = stableHash(`sky-star-x:${i}`);
+      const hy = stableHash(`sky-star-y:${i}`);
+      const hr = stableHash(`sky-star-r:${i}`);
+      const x = ((hx % 1000) / 1000) * width;
+      const y = 5 + ((hy % 1000) / 1000) * height * 0.36;
+      const r = 0.22 + ((hr % 100) / 100) * 0.55;
+      stars.push(
+        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="rgba(245,241,219,${(alpha * (0.38 + (hr % 40) / 120)).toFixed(3)})"></circle>`
+      );
+    }
+    return `<g data-layer="sky-stars">${stars.join("")}</g>`;
+  }
+
+  function renderHereSky(width, height, headingDeg, state) {
+    const theme = hereSkyTheme(state.phase, state.sun.altitudeDeg);
+    const sunPoint = hereSkyPoint(state.sun, width, height, headingDeg);
+    const moonPoint = hereSkyPoint(state.moon, width, height, headingDeg);
+    const sunVisible = state.sun.altitudeDeg > -12;
+    const moonVisible = state.moon.altitudeDeg > -8;
+    const sunOpacity = clamp((state.sun.altitudeDeg + 12) / 18, 0, 1) * sunPoint.domeOpacity;
+    const moonOpacity =
+      clamp((state.moon.altitudeDeg + 8) / 14, 0, 1) *
+      (0.26 + theme.nightFactor * 0.58) *
+      moonPoint.domeOpacity;
+    const sunR = clamp(4.2 + sunOpacity * 2.6 + theme.sunsetGlow * 2.4, 4.2, 9.2);
+    const moonR = clamp(3.2 + theme.nightFactor * 2.2, 3.2, 6.2);
+    const glowX = sunPoint.x.toFixed(1);
+    const glowY = clamp(sunPoint.y, height * 0.18, height * 0.5).toFixed(1);
+    const moonLit = clamp(0.26 + state.moonPhase * 0.58, 0.26, 0.88);
+
+    return {
+      title: `${theme.phase} sky; sun ${state.sun.altitudeDeg.toFixed(1)} deg; moon ${state.moon.altitudeDeg.toFixed(1)} deg`,
+      defs: `
+          <linearGradient id="gwHereSkyGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="${theme.top}"></stop>
+            <stop offset="0.55" stop-color="${theme.mid}"></stop>
+            <stop offset="1" stop-color="${theme.horizon}"></stop>
+          </linearGradient>
+          <radialGradient id="gwHereSunsetGlow" cx="${glowX}" cy="${glowY}" r="${(height * 0.46).toFixed(1)}" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="rgba(255,193,104,${(0.48 + theme.sunsetGlow * 0.34).toFixed(3)})"></stop>
+            <stop offset="0.42" stop-color="rgba(224,103,82,${(0.2 + theme.sunsetGlow * 0.24).toFixed(3)})"></stop>
+            <stop offset="1" stop-color="rgba(224,103,82,0)"></stop>
+          </radialGradient>
+        `,
+      markup: `
+        <rect x="0" y="0" width="${width}" height="${height}" fill="url(#gwHereSkyGradient)"></rect>
+        <rect x="0" y="0" width="${width}" height="${height}" fill="rgba(6,8,8,${(theme.nightFactor * 0.2).toFixed(3)})"></rect>
+        ${theme.sunsetGlow > 0.02 ? `<circle cx="${glowX}" cy="${glowY}" r="${(height * 0.46).toFixed(1)}" fill="url(#gwHereSunsetGlow)" opacity="${theme.sunsetGlow.toFixed(3)}"></circle>` : ""}
+        ${renderHereSkyStars(width, height, theme.starOpacity)}
+        ${sunVisible ? `<g data-layer="sun" aria-label="Sun"><circle cx="${sunPoint.x.toFixed(1)}" cy="${sunPoint.y.toFixed(1)}" r="${(sunR * 2.6).toFixed(1)}" fill="rgba(255,201,99,${(0.12 * sunOpacity).toFixed(3)})"></circle><circle cx="${sunPoint.x.toFixed(1)}" cy="${sunPoint.y.toFixed(1)}" r="${sunR.toFixed(1)}" fill="rgba(255,220,129,${(0.84 * sunOpacity).toFixed(3)})" stroke="rgba(255,248,220,${(0.46 * sunOpacity).toFixed(3)})" stroke-width="0.7"></circle></g>` : ""}
+        ${moonVisible ? `<g data-layer="moon" aria-label="Moon" opacity="${moonOpacity.toFixed(3)}"><circle cx="${moonPoint.x.toFixed(1)}" cy="${moonPoint.y.toFixed(1)}" r="${moonR.toFixed(1)}" fill="rgba(232,236,218,${moonLit.toFixed(3)})" stroke="rgba(255,255,235,0.54)" stroke-width="0.55"></circle><circle cx="${(moonPoint.x + (state.moonPhase - 0.5) * moonR * 1.7).toFixed(1)}" cy="${moonPoint.y.toFixed(1)}" r="${(moonR * 0.92).toFixed(1)}" fill="${theme.top}" opacity="${(0.22 + (1 - state.moonPhase) * 0.26).toFixed(3)}"></circle></g>` : ""}
+        <path d="M0 ${height * 0.34} C${(width * 0.25).toFixed(1)} ${height * 0.2} ${(width * 0.68).toFixed(1)} ${height * 0.2} ${width} ${height * 0.34} L${width} 0 L0 0 Z" fill="${theme.ground}"></path>
+      `
+    };
+  }
+
+  function render(world, view) {
+    const { w, h, headingDeg, pitchDeg, zoom, fovDeg } = view;
+    const {
+      renderBounds,
+      featureRenderBounds,
+      gridSizeM,
+      centerCell,
+      cameraCell,
+      cells,
+      maxCount,
+      patches: patchRows,
+      elevation: elevationModel
+    } = world;
+    const {
+      featureTier,
+      largeFrame: largeFeatureFrame,
+      expanded,
+      lightweightMotion,
+      distanceFromCamera,
+      isSlimCell,
+      cull3dDetailPoint,
+      cull3dDetailCell
+    } = world.detail;
+    const userCell = world.player?.cell;
+    const headingRad = (headingDeg * Math.PI) / 180;
+    const pitchRad = (pitchDeg * Math.PI) / 180;
+    const fovRad = (fovDeg * Math.PI) / 180;
+    const sky = renderHereSky(w, h, headingDeg, world.sky);
+    const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
+    const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
+    const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
+    const widthCells = renderBounds.maxIx - renderBounds.minIx + 1;
+    const heightCells = renderBounds.maxIy - renderBounds.minIy + 1;
+    const targetScreenY = h * (largeFeatureFrame ? 0.62 : 0.66);
+    const focal = ((w * 0.5) / Math.tan(fovRad / 2)) * zoom;
+    const cameraDepth =
+      5.8 + Math.max(widthCells, heightCells) * 0.04 + Math.max(0, 1 - zoom) * 1.35;
+
+    function inBounds(cellInfo) {
+      return (
+        cellInfo &&
+        cellInfo.ix >= renderBounds.minIx &&
+        cellInfo.ix <= renderBounds.maxIx &&
+        cellInfo.iy >= renderBounds.minIy &&
+        cellInfo.iy <= renderBounds.maxIy
+      );
+    }
+
+    const sinHeading = Math.sin(headingRad);
+    const cosHeading = Math.cos(headingRad);
+    const sinPitch = Math.sin(pitchRad);
+    const cosPitch = Math.cos(pitchRad);
+
+    function worldToCamera(ix, iy, z = 0) {
+      const dx = ix - cameraCell.ix;
+      const dy = iy - cameraCell.iy;
+      const right = dx * cosHeading - dy * sinHeading;
+      const forward = dx * sinHeading + dy * cosHeading;
+      const depth = cameraDepth + forward * cosPitch * 0.62 - z * sinPitch * 0.5;
+      const lift = forward * sinPitch + z * cosPitch;
+      return {
+        right,
+        forward,
+        lift,
+        depth: Math.max(1.15, depth)
+      };
+    }
+
+    function project(ix, iy, z = 0) {
+      const cam = worldToCamera(ix, iy, z);
+      const scale = focal / cam.depth;
+      return {
+        x: w / 2 + cam.right * scale * 0.72,
+        y: targetScreenY - cam.lift * scale * 0.34,
+        scale,
+        depth: cam.depth,
+        forward: cam.forward
+      };
+    }
+
+    function terrainZAt(ix, iy, lift = 0) {
+      return elevationModel.zAt(ix, iy) + lift;
+    }
+
+    function terrainCellPolygon(ix, iy, inset = 0.04, lift = 0) {
+      const a = inset;
+      const b = 1 - inset;
+      return [
+        project(ix + a, iy + a, terrainZAt(ix + a, iy + a, lift)),
+        project(ix + b, iy + a, terrainZAt(ix + b, iy + a, lift)),
+        project(ix + b, iy + b, terrainZAt(ix + b, iy + b, lift)),
+        project(ix + a, iy + b, terrainZAt(ix + a, iy + b, lift))
+      ];
+    }
+
+    function pointsAttr(points) {
+      return points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    }
+
+    function isVisiblePoly(points) {
+      return points.some((p) => p.x > -30 && p.x < w + 30 && p.y > -30 && p.y < h + 40);
+    }
+
+    function isVisibleLine(points) {
+      return points.some((p) => p.x > -35 && p.x < w + 35 && p.y > -35 && p.y < h + 45);
+    }
+
+    function renderQuestRegionBoundary(region) {
+      const segments = [];
+      const edges = [
+        {
+          neighbor: (cell) => questCellKey(cell.ix, cell.iy - 1),
+          a: (cell) => ({ ix: cell.ix, iy: cell.iy }),
+          b: (cell) => ({ ix: cell.ix + 1, iy: cell.iy })
+        },
+        {
+          neighbor: (cell) => questCellKey(cell.ix + 1, cell.iy),
+          a: (cell) => ({ ix: cell.ix + 1, iy: cell.iy }),
+          b: (cell) => ({ ix: cell.ix + 1, iy: cell.iy + 1 })
+        },
+        {
+          neighbor: (cell) => questCellKey(cell.ix, cell.iy + 1),
+          a: (cell) => ({ ix: cell.ix + 1, iy: cell.iy + 1 }),
+          b: (cell) => ({ ix: cell.ix, iy: cell.iy + 1 })
+        },
+        {
+          neighbor: (cell) => questCellKey(cell.ix - 1, cell.iy),
+          a: (cell) => ({ ix: cell.ix, iy: cell.iy + 1 }),
+          b: (cell) => ({ ix: cell.ix, iy: cell.iy })
+        }
+      ];
+
+      for (const cell of region.cells) {
+        for (const edge of edges) {
+          if (region.keySet.has(edge.neighbor(cell))) continue;
+          const a = edge.a(cell);
+          const b = edge.b(cell);
+          const pa = project(a.ix, a.iy, terrainZAt(a.ix, a.iy, 0.34));
+          const pb = project(b.ix, b.iy, terrainZAt(b.ix, b.iy, 0.34));
+          if (!isVisibleLine([pa, pb])) continue;
+          segments.push({
+            depth: (pa.forward + pb.forward) / 2,
+            d: `M${pa.x.toFixed(1)} ${pa.y.toFixed(1)} L${pb.x.toFixed(1)} ${pb.y.toFixed(1)}`
+          });
+        }
+      }
+
+      const paths = segments
+        .sort((a, b) => a.depth - b.depth)
+        .map((segment) => segment.d)
+        .join(" ");
+      if (!paths) return "";
+
+      return `
+        <path d="${paths}" fill="none" stroke="rgba(214,72,70,0.22)" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path d="${paths}" fill="none" stroke="rgba(236,106,94,0.42)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path d="${paths}" fill="none" stroke="rgba(255,188,174,0.78)" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"></path>
+      `;
+    }
+
+    function renderQuestTargetTether(region) {
+      if (!region || !userCell) return "";
+
+      const ux = Number(userCell.ix) + 0.5;
+      const uy = Number(userCell.iy) + 0.5;
+      const tx = Number(region.cx);
+      const ty = Number(region.cy);
+      if (![ux, uy, tx, ty].every(Number.isFinite)) return "";
+
+      const distance = Math.hypot(tx - ux, ty - uy);
+      if (distance < 0.65) return "";
+
+      const steps = Math.max(4, Math.min(34, Math.ceil(distance * 0.72)));
+      const points = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const ease = t * t * (3 - 2 * t);
+        const ix = tx + (ux - tx) * ease;
+        const iy = ty + (uy - ty) * ease;
+        const lift = 0.44 + Math.sin(Math.PI * t) * 0.18;
+        points.push(project(ix, iy, terrainZAt(ix, iy, lift)));
+      }
+
+      if (!isVisibleLine(points)) return "";
+      const d = points
+        .map(
+          (point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`
+        )
+        .join(" ");
+      const width = largeFeatureFrame ? 2.2 : 1.55;
+
+      return `
+        <g data-layer="quest-target-tether" aria-label="Quest line from target to avatar">
+          <path d="${d}" fill="none" stroke="rgba(118,28,34,0.34)" stroke-width="${(width + 5.6).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="${d}" fill="none" stroke="rgba(225,86,78,0.46)" stroke-width="${(width + 2.4).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="${d}" fill="none" stroke="rgba(255,196,184,0.82)" stroke-width="${width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3.2 5.4">
+            <animate attributeName="stroke-dashoffset" values="0;-17.2" dur="2.35s" repeatCount="indefinite"></animate>
+          </path>
+        </g>
+      `;
+    }
+
+    function renderQuestTarget3d(regions) {
+      if (!regions.length) return "";
+
+      const primary = regions[0];
+      const tether = renderQuestTargetTether(primary);
+      const groundMarkup = regions
+        .map((region, regionIndex) => {
+          const fillOpacity = regionIndex === 0 ? 0.18 : 0.12;
+          const cellPolys = region.cells
+            .map((cell) => {
+              const poly = terrainCellPolygon(cell.ix, cell.iy, 0.01, 0.2);
+              if (!isVisiblePoly(poly)) return "";
+              return `<polygon points="${pointsAttr(poly)}" fill="rgba(218,76,72,${fillOpacity})"></polygon>`;
+            })
+            .join("");
+          if (!cellPolys) return "";
+
+          const boundary = renderQuestRegionBoundary(region);
+          return `
+            <g data-layer="quest-target-region" aria-label="Quest target region">
+              <animate attributeName="opacity" values="0.70;1;0.76" dur="${(2.2 + regionIndex * 0.18).toFixed(2)}s" repeatCount="indefinite"></animate>
+              ${cellPolys}
+              ${boundary}
+            </g>
+          `;
+        })
+        .join("");
+
+      const baseZ = terrainZAt(primary.cx, primary.cy, 0.34);
+      const beamHeight = clamp(5.2 + Math.sqrt(primary.cells.length) * 0.55, 6.4, 14.5);
+      const base = project(primary.cx, primary.cy, baseZ);
+      const top = project(primary.cx, primary.cy, terrainZAt(primary.cx, primary.cy, beamHeight));
+      const haloR = clamp(
+        Math.sqrt(primary.cells.length) * 1.3 + 5,
+        7,
+        largeFeatureFrame ? 24 : 16
+      );
+      const label =
+        primary.cells.length === 1
+          ? "1 target cell"
+          : `${primary.cells.length} connected target cells`;
+
+      const beacon = isVisibleLine([base, top])
+        ? `
+          <g data-layer="quest-target-beacon" aria-label="${esc(label)}">
+            <path d="M${top.x.toFixed(1)} ${top.y.toFixed(1)} L${base.x.toFixed(1)} ${base.y.toFixed(1)}" stroke="url(#gwHereQuestBeam)" stroke-width="${(largeFeatureFrame ? 16 : 10).toFixed(1)}" stroke-linecap="round" opacity="0.86"></path>
+            <path d="M${top.x.toFixed(1)} ${top.y.toFixed(1)} L${base.x.toFixed(1)} ${base.y.toFixed(1)}" stroke="rgba(255,190,176,0.72)" stroke-width="${(largeFeatureFrame ? 2.4 : 1.6).toFixed(1)}" stroke-linecap="round">
+              <animate attributeName="opacity" values="0.36;1;0.48" dur="1.65s" repeatCount="indefinite"></animate>
+            </path>
+            <ellipse cx="${base.x.toFixed(1)}" cy="${base.y.toFixed(1)}" rx="${haloR.toFixed(1)}" ry="${Math.max(3.2, haloR * 0.34).toFixed(1)}" fill="rgba(214,72,70,0.13)" stroke="rgba(245,130,116,0.42)" stroke-width="1.1">
+              <animate attributeName="rx" values="${(haloR * 0.78).toFixed(1)};${(haloR * 1.24).toFixed(1)};${(haloR * 0.86).toFixed(1)}" dur="1.9s" repeatCount="indefinite"></animate>
+              <animate attributeName="opacity" values="0.55;1;0.62" dur="1.9s" repeatCount="indefinite"></animate>
+            </ellipse>
+            <circle cx="${base.x.toFixed(1)}" cy="${base.y.toFixed(1)}" r="${clamp(4 + Math.sqrt(primary.cells.length) * 0.42, 4.5, 9).toFixed(1)}" fill="rgba(224,86,78,0.72)" stroke="rgba(255,204,190,0.62)" stroke-width="1.15"></circle>
+          </g>
+        `
+        : "";
+
+      return `
+        <g data-layer="quest-target-3d">
+          ${groundMarkup}
+          ${tether}
+          ${beacon}
+        </g>
+      `;
+    }
+
+    // Painter order depends on horizontal distance along the camera heading
+    // alone. Compute it once per cell, preserving row order for ties.
+    const sorted = cells
+      .map((item) => ({ item, forward: worldToCamera(item.ix + 0.5, item.iy + 0.5).forward }))
+      .sort((a, b) => a.forward - b.forward)
+      .map((row) => row.item);
+
+    const roadLabelCandidates = [];
+
+    function renderRaisedOsmLines() {
+      if (!featureTier.showLinear) return "";
+
+      const groups = [
+        { kind: "road", features: world.roads },
+        { kind: "trail", features: world.trails }
+      ];
+      const segments = [];
+      const maxFeatures = featureTier.maxLinearFeatures;
+      const maxSegments = featureTier.maxLinearSegments;
+      let drawnSegments = 0;
+
+      function linePointToken(point) {
+        return `${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+      }
+
+      function lineDeflectionDegrees(a, b, c) {
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const bcx = c.x - b.x;
+        const bcy = c.y - b.y;
+        const abLen = Math.hypot(abx, aby);
+        const bcLen = Math.hypot(bcx, bcy);
+        if (abLen < 1e-6 || bcLen < 1e-6) return 0;
+        const dot = clamp((abx * bcx + aby * bcy) / (abLen * bcLen), -1, 1);
+        return (Math.acos(dot) * 180) / Math.PI;
+      }
+
+      function appendLinePart(parts, a, b) {
+        const previous = parts[parts.length - 1];
+        if (previous) {
+          const gap = Math.hypot(previous.end.x - a.x, previous.end.y - a.y);
+          const previousPoint = previous.points[previous.points.length - 2];
+          const deflection = previousPoint
+            ? lineDeflectionDegrees(previousPoint, previous.end, b)
+            : 180;
+          if (gap <= 1.25 || (gap <= 4 && deflection <= 15)) {
+            if (deflection <= 15 && previous.points.length > 1) {
+              previous.points[previous.points.length - 1] = b;
+            } else {
+              previous.points.push(b);
+            }
+            previous.end = b;
+            return;
+          }
+        }
+        parts.push({ points: [a, b], end: b });
+      }
+
+      function linePartPath(part) {
+        if (!part?.points?.length) return "";
+        return part.points
+          .map((point, index) => `${index === 0 ? "M" : "L"}${linePointToken(point)}`)
+          .join(" ");
+      }
+
+      for (const group of groups) {
+        let usedFeatures = 0;
+        for (const feature of group.features || []) {
+          if (usedFeatures >= maxFeatures) break;
+          if (drawnSegments >= maxSegments) break;
+          const { name: labelName, points, cls, isBridge, isTunnel } = feature;
+          const lift = cls === "trail" ? 0.33 : cls === "major" ? 0.52 : 0.43;
+          const width =
+            cls === "major" ? 2.7 : cls === "street" ? 2.1 : cls === "trail" ? 1.35 : 1.75;
+          const stroke = cls === "trail" ? "rgba(212,177,112,0.78)" : "rgba(108,96,86,0.86)";
+          const core = cls === "trail" ? "rgba(255,231,163,0.72)" : "rgba(239,222,194,0.50)";
+          const crossingGlow = isBridge || feature.crossing;
+          const lineCap = feature.clipped ? "butt" : "round";
+          const shadowCap = "butt";
+          const groundParts = [];
+          const raisedParts = [];
+          let depthSum = 0;
+          let depthCount = 0;
+          let drewFeature = false;
+          for (let i = 1; i < points.length; i++) {
+            if (drawnSegments >= maxSegments) break;
+            const clipped = clipSegmentToCellBounds(points[i - 1], points[i], featureRenderBounds);
+            if (!clipped) continue;
+            if (
+              cull3dDetailPoint(
+                (clipped.a.ix + clipped.b.ix) / 2,
+                (clipped.a.iy + clipped.b.iy) / 2
+              )
+            )
+              continue;
+
+            const groundA = project(
+              clipped.a.ix,
+              clipped.a.iy,
+              terrainZAt(clipped.a.ix, clipped.a.iy, 0.04)
+            );
+            const groundB = project(
+              clipped.b.ix,
+              clipped.b.iy,
+              terrainZAt(clipped.b.ix, clipped.b.iy, 0.04)
+            );
+            const raisedA = project(
+              clipped.a.ix,
+              clipped.a.iy,
+              terrainZAt(clipped.a.ix, clipped.a.iy, lift)
+            );
+            const raisedB = project(
+              clipped.b.ix,
+              clipped.b.iy,
+              terrainZAt(clipped.b.ix, clipped.b.iy, lift)
+            );
+            if (!isVisibleLine([groundA, groundB, raisedA, raisedB])) continue;
+
+            const screenLength = Math.hypot(raisedB.x - raisedA.x, raisedB.y - raisedA.y);
+
+            if (
+              featureTier.showRoadLabels &&
+              labelName &&
+              screenLength >= Math.max(24, Math.min(58, labelName.length * 2.4))
+            ) {
+              roadLabelCandidates.push({
+                key: feature.id || `${group.kind}:${labelName}`,
+                name: labelName,
+                cls,
+                a: raisedA,
+                b: raisedB,
+                screenLength,
+                distance: distanceFromCamera(
+                  (clipped.a.ix + clipped.b.ix) / 2,
+                  (clipped.a.iy + clipped.b.iy) / 2
+                )
+              });
+            }
+
+            appendLinePart(groundParts, groundA, groundB);
+            appendLinePart(raisedParts, raisedA, raisedB);
+            depthSum += (raisedA.forward + raisedB.forward) / 2;
+            depthCount += 1;
+            drawnSegments += 1;
+            drewFeature = true;
+          }
+
+          if (drewFeature && raisedParts.length) {
+            const dGround = groundParts.map(linePartPath).filter(Boolean).join(" ");
+            const dRaised = raisedParts.map(linePartPath).filter(Boolean).join(" ");
+            const shadowJoin = "bevel";
+            const lineJoin = "round";
+            segments.push({
+              depth: depthSum / Math.max(1, depthCount),
+              markup: `
+                <g data-layer="osm-${cls}">
+                  <path d="${dGround}" fill="none" stroke="rgba(0,0,0,0.26)" stroke-width="${(width + 2.2).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
+                  ${isTunnel ? `<path d="${dRaised}" fill="none" stroke="rgba(8,10,10,0.60)" stroke-width="${(width + 4.4).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}" stroke-dasharray="2.4 2.2"></path>` : ""}
+                  <path d="${dRaised}" fill="none" stroke="rgba(255,231,163,0.18)" stroke-width="${(width + 3.1).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
+                  ${isBridge ? `<path d="${dRaised}" fill="none" stroke="rgba(244,224,181,0.44)" stroke-width="${(width + 4).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>` : ""}
+                  <path d="${dRaised}" fill="none" stroke="${stroke}" stroke-width="${width.toFixed(1)}" stroke-linecap="${lineCap}" stroke-linejoin="${lineJoin}"></path>
+                  <path d="${dRaised}" fill="none" stroke="${core}" stroke-width="${Math.max(0.5, width * 0.34).toFixed(1)}" stroke-linecap="${lineCap}" stroke-linejoin="${lineJoin}"></path>
+                  ${crossingGlow ? `<path d="${dRaised}" fill="none" stroke="rgba(255,245,205,0.48)" stroke-width="0.8" stroke-linecap="${lineCap}" stroke-linejoin="${lineJoin}" stroke-dasharray="1.2 2"></path>` : ""}
+                </g>
+              `
+            });
+            usedFeatures++;
+          }
+          if (drawnSegments >= maxSegments) break;
+        }
+        if (drawnSegments >= maxSegments) break;
+      }
+
+      return segments
+        .sort((a, b) => a.depth - b.depth)
+        .map((segment) => segment.markup)
+        .join("");
+    }
+
+    function terrainPoint(point, lift = 0.05) {
+      return project(point.ix, point.iy, terrainZAt(point.ix, point.iy, lift));
+    }
+
+    function terrainPolylineSegments(points, options = {}) {
+      const lift = Number(options.lift ?? 0.08);
+      const pad = Number(options.pad ?? 0.8);
+      const closed = options.closed === true;
+      const clipBounds = options.bounds || renderBounds;
+      const segments = [];
+      const count = closed ? points.length : points.length - 1;
+
+      for (let i = 0; i < count; i++) {
+        const a = points[i];
+        const b = points[(i + 1) % points.length];
+        if (Math.hypot(a.ix - b.ix, a.iy - b.iy) < 1e-6) continue;
+        const clipped = clipSegmentToCellBounds(a, b, clipBounds, pad);
+        if (!clipped) continue;
+        if (cull3dDetailPoint((clipped.a.ix + clipped.b.ix) / 2, (clipped.a.iy + clipped.b.iy) / 2))
+          continue;
+
+        const pa = terrainPoint(clipped.a, lift);
+        const pb = terrainPoint(clipped.b, lift);
+        if (!isVisibleLine([pa, pb])) continue;
+        segments.push({
+          a: pa,
+          b: pb,
+          depth: (pa.forward + pb.forward) / 2,
+          d: `M${pa.x.toFixed(1)} ${pa.y.toFixed(1)} L${pb.x.toFixed(1)} ${pb.y.toFixed(1)}`
+        });
+      }
+
+      return segments;
+    }
+
+    function featurePolygonPoints(points, lift = 0.05) {
+      return points.map((point) => terrainPoint(point, lift));
+    }
+
+    function renderGroundSurface() {
+      const maxDim = Math.max(widthCells, heightCells);
+      const step = Math.max(2, Math.ceil(maxDim / 28));
+      const pad = step;
+      const startIx = Math.floor((renderBounds.minIx - pad) / step) * step;
+      const endIx = Math.ceil((renderBounds.maxIx + 1 + pad) / step) * step;
+      const startIy = Math.floor((renderBounds.minIy - pad) / step) * step;
+      const endIy = Math.ceil((renderBounds.maxIy + 1 + pad) / step) * step;
+      const rows = [];
+
+      for (let iy = startIy; iy < endIy; iy += step) {
+        for (let ix = startIx; ix < endIx; ix += step) {
+          if (rows.length >= HERE_3D_GROUND_MAX_QUADS) break;
+          const cx = ix + step / 2;
+          const cy = iy + step / 2;
+          const lift = -0.16;
+          const poly = [
+            project(ix, iy, terrainZAt(ix, iy, lift)),
+            project(ix + step, iy, terrainZAt(ix + step, iy, lift)),
+            project(ix + step, iy + step, terrainZAt(ix + step, iy + step, lift)),
+            project(ix, iy + step, terrainZAt(ix, iy + step, lift))
+          ];
+          if (!isVisiblePoly(poly)) continue;
+
+          const avgZ =
+            (terrainZAt(ix, iy) +
+              terrainZAt(ix + step, iy) +
+              terrainZAt(ix + step, iy + step) +
+              terrainZAt(ix, iy + step)) /
+            4;
+          const dist = distanceFromCamera(cx, cy);
+          const near = clamp(1 - dist / Math.max(12, maxDim * 0.62), 0, 1);
+          const alpha = 0.28 + near * 0.14;
+          const fill =
+            avgZ > 0.38
+              ? `rgba(92,106,70,${alpha.toFixed(3)})`
+              : avgZ < -0.26
+                ? `rgba(54,91,92,${(alpha * 0.92).toFixed(3)})`
+                : `rgba(61,91,67,${alpha.toFixed(3)})`;
+          const strokeAlpha = 0.08;
+
+          rows.push({
+            depth: worldToCamera(cx, cy, terrainZAt(cx, cy, lift)).forward,
+            markup: `<polygon points="${pointsAttr(poly)}" fill="${fill}" stroke="rgba(237,220,170,${strokeAlpha})" stroke-width="0.32" stroke-linejoin="round"></polygon>`
+          });
+        }
+        if (rows.length >= HERE_3D_GROUND_MAX_QUADS) break;
+      }
+
+      if (!rows.length) return "";
+      return `
+        <g data-layer="ground-surface">
+          ${rows
+            .sort((a, b) => a.depth - b.depth)
+            .map((row) => row.markup)
+            .join("")}
+        </g>
+      `;
+    }
+
+    function buildingWallFill(a, b, winding) {
+      const dx = b.ix - a.ix;
+      const dy = b.iy - a.iy;
+      const len = Math.max(1e-6, Math.hypot(dx, dy));
+      const nx = winding >= 0 ? dy / len : -dy / len;
+      const ny = winding >= 0 ? -dx / len : dx / len;
+      const lightX = Math.cos(headingRad - Math.PI * 0.62);
+      const lightY = Math.sin(headingRad - Math.PI * 0.62);
+      const light = clamp((nx * lightX + ny * lightY + 1) / 2, 0, 1);
+      const r = Math.round(82 + light * 38);
+      const g = Math.round(58 + light * 30);
+      const bChannel = Math.round(42 + light * 24);
+      return `rgba(${r},${g},${bChannel},${(0.58 + light * 0.14).toFixed(2)})`;
+    }
+
+    function renderBuildingExtrusions() {
+      const maxRendered = largeFeatureFrame
+        ? Math.round(HERE_3D_BUILDING_MAX_FEATURES * 1.35 * featureTier.buildingScale)
+        : Math.round(HERE_3D_BUILDING_MAX_FEATURES * featureTier.buildingScale);
+      const rows = [];
+      for (const { ring, center, lift, winding, name } of world.buildings) {
+        const base = ring.map((point) => terrainPoint(point, 0.025));
+        const top = ring.map((point) => terrainPoint(point, lift));
+        if (!isVisiblePoly(base.concat(top))) continue;
+
+        const walls = [];
+        for (let i = 0; i < ring.length; i++) {
+          const j = (i + 1) % ring.length;
+          if (Math.hypot(ring[i].ix - ring[j].ix, ring[i].iy - ring[j].iy) < 1e-4) continue;
+          const wall = [top[i], top[j], base[j], base[i]];
+          if (!isVisiblePoly(wall)) continue;
+          walls.push({
+            depth: (top[i].forward + top[j].forward + base[j].forward + base[i].forward) / 4,
+            markup: `<polygon points="${pointsAttr(wall)}" fill="${buildingWallFill(ring[i], ring[j], winding)}" stroke="rgba(45,35,27,0.18)" stroke-width="0.22" stroke-linejoin="round"></polygon>`
+          });
+        }
+
+        rows.push({
+          depth: worldToCamera(center.ix, center.iy, terrainZAt(center.ix, center.iy, lift))
+            .forward,
+          markup: `
+            <g data-layer="buildings" aria-label="${esc(name)}">
+              <polygon points="${pointsAttr(base)}" fill="rgba(0,0,0,0.14)"></polygon>
+              ${walls
+                .sort((a, b) => a.depth - b.depth)
+                .map((wall) => wall.markup)
+                .join("")}
+              <polygon points="${pointsAttr(top)}" fill="rgba(154,112,76,0.78)" stroke="rgba(255,226,181,0.42)" stroke-width="0.45" stroke-linejoin="round"></polygon>
+            </g>
+          `
+        });
+
+        if (rows.length >= maxRendered) break;
+      }
+
+      return rows
+        .sort((a, b) => a.depth - b.depth)
+        .map((row) => row.markup)
+        .join("");
+    }
+
+    function renderHabitatPolygons() {
+      return world.habitats
+        .map((feature) => {
+          const { points } = feature;
+          const theme = osmHabitatTheme(feature.landuse);
+          const isTreeRow = feature.tags?.natural === "tree_row";
+          if (feature.closed && points.length >= 3) {
+            const poly = featurePolygonPoints(points, 0.035);
+            if (!isVisiblePoly(poly)) return "";
+            return `
+              <g data-layer="osm-habitat">
+                <polygon points="${pointsAttr(poly)}" fill="${theme.fill}" stroke="${theme.stroke}" stroke-width="0.55" stroke-linejoin="round"></polygon>
+              </g>
+            `;
+          }
+
+          const lines = terrainPolylineSegments(points, {
+            lift: isTreeRow ? 0.18 : 0.1,
+            pad: 1.2,
+            bounds: featureRenderBounds
+          });
+          if (!lines.length) return "";
+          return `
+            <g data-layer="osm-habitat-line">
+              ${lines
+                .map(
+                  (segment) =>
+                    `<path d="${segment.d}" fill="none" stroke="${theme.line}" stroke-width="${isTreeRow ? "1.35" : "0.85"}" stroke-linecap="round" stroke-dasharray="${isTreeRow ? "1.2 2.1" : "2.5 2.2"}"></path>`
+                )
+                .join("")}
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    function waterStrokeWidth(tags = {}) {
+      if (tags.waterway === "river" || tags.waterway === "canal") return 2.25;
+      if (tags.waterway === "ditch" || tags.waterway === "drain") return 0.95;
+      if (tags.waterway === "stream") return 1.35;
+      return 1.65;
+    }
+
+    function renderWaterFeatures() {
+      return world.water
+        .map((feature) => {
+          const { points } = feature;
+          const width = waterStrokeWidth(feature.tags);
+          const closed = feature.closed && points.length >= 3;
+          const fill = closed
+            ? (() => {
+                const poly = featurePolygonPoints(points, 0.025);
+                if (!isVisiblePoly(poly)) return "";
+                return `<polygon points="${pointsAttr(poly)}" fill="rgba(43,108,143,0.24)" stroke="rgba(139,209,232,0.24)" stroke-width="0.6" stroke-linejoin="round"></polygon>`;
+              })()
+            : "";
+          const lines = terrainPolylineSegments(points, {
+            lift: 0.12,
+            pad: 1.4,
+            closed,
+            bounds: featureRenderBounds
+          });
+          if (!fill && !lines.length) return "";
+
+          return `
+            <g data-layer="osm-water">
+              ${fill}
+              ${lines
+                .map(
+                  (segment, index) => `
+                    <path d="${segment.d}" fill="none" stroke="rgba(20,52,69,0.52)" stroke-width="${(width + 1.6).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"></path>
+                    <path d="${segment.d}" fill="none" stroke="rgba(86,166,206,0.72)" stroke-width="${width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"></path>
+                    ${index % 3 === 0 ? `<path d="${segment.d}" fill="none" stroke="rgba(217,247,255,0.36)" stroke-width="0.45" stroke-linecap="round" stroke-dasharray="3 5"></path>` : ""}
+                  `
+                )
+                .join("")}
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    function renderBarrierEdges() {
+      if (!world.detail.barriers) return "";
+
+      const edges = [];
+      const seen = new Set();
+      const sides = [
+        ["north", [0, 0], [1, 0]],
+        ["east", [1, 0], [1, 1]],
+        ["south", [0, 1], [1, 1]],
+        ["west", [0, 0], [0, 1]]
+      ];
+
+      for (const item of sorted) {
+        if (edges.length >= HERE_3D_BARRIER_MAX_EDGES) break;
+        if (cull3dDetailCell(item)) continue;
+        const barrier = item.osm?.barrierBetweenNeighbors;
+        if (!barrier?.any) continue;
+
+        for (const [side, start, end] of sides) {
+          if (!barrier[side]) continue;
+          const a = { ix: item.ix + start[0], iy: item.iy + start[1] };
+          const b = { ix: item.ix + end[0], iy: item.iy + end[1] };
+          const edgeKey = [
+            Math.min(a.ix, b.ix).toFixed(2),
+            Math.min(a.iy, b.iy).toFixed(2),
+            Math.max(a.ix, b.ix).toFixed(2),
+            Math.max(a.iy, b.iy).toFixed(2)
+          ].join(":");
+          if (seen.has(edgeKey)) continue;
+          seen.add(edgeKey);
+
+          const pa = terrainPoint(a, 0.18);
+          const pb = terrainPoint(b, 0.18);
+          if (!isVisibleLine([pa, pb])) continue;
+          edges.push({
+            depth: (pa.forward + pb.forward) / 2,
+            d: `M${pa.x.toFixed(1)} ${pa.y.toFixed(1)} L${pb.x.toFixed(1)} ${pb.y.toFixed(1)}`
+          });
+          if (edges.length >= HERE_3D_BARRIER_MAX_EDGES) break;
+        }
+      }
+
+      if (!edges.length) return "";
+      return `
+        <g data-layer="osm-barriers">
+          ${edges
+            .sort((a, b) => a.depth - b.depth)
+            .map(
+              (edge) =>
+                `<path d="${edge.d}" fill="none" stroke="rgba(255,220,188,0.48)" stroke-width="0.75" stroke-linecap="round" stroke-dasharray="1.2 1.65"></path>`
+            )
+            .join("")}
+        </g>
+      `;
+    }
+
+    function renderGroundDetails() {
+      if (!featureTier.showGroundDetails) return "";
+
+      const marks = [];
+      for (const item of sorted) {
+        if (marks.length >= HERE_3D_GROUND_DETAIL_MAX_MARKS) break;
+        if (cull3dDetailCell(item)) continue;
+        const osm = item.osm;
+        const cls = osm?.landuseClass;
+        if (
+          ![
+            "park",
+            "grass",
+            "wetland",
+            "scrub",
+            "cultivated",
+            "cemetery",
+            "water",
+            "wood"
+          ].includes(cls)
+        )
+          continue;
+
+        const hash = stableHash(item.key);
+        if (hash % (expanded ? 5 : 4) !== 0) continue;
+        const ox = ((hash % 17) / 16 - 0.5) * 0.42;
+        const oy = (((hash >> 4) % 17) / 16 - 0.5) * 0.42;
+        const p = project(
+          item.ix + 0.5 + ox,
+          item.iy + 0.5 + oy,
+          terrainZAt(item.ix + 0.5 + ox, item.iy + 0.5 + oy, 0.2)
+        );
+        if (p.x < -18 || p.x > w + 18 || p.y < -18 || p.y > h + 18) continue;
+        const s = Math.max(0.75, Math.min(2.4, p.scale * 0.055));
+
+        if (cls === "water") {
+          marks.push(
+            `<path d="M${(p.x - s * 2.2).toFixed(1)} ${(p.y + s * 0.2).toFixed(1)} Q${p.x.toFixed(1)} ${(p.y - s * 0.45).toFixed(1)} ${(p.x + s * 2.2).toFixed(1)} ${(p.y + s * 0.1).toFixed(1)}" fill="none" stroke="rgba(211,247,255,0.34)" stroke-width="0.55" stroke-linecap="round"></path>`
+          );
+        } else if (cls === "wetland") {
+          marks.push(
+            `<path d="M${(p.x - s).toFixed(1)} ${(p.y + s).toFixed(1)} L${(p.x - s * 0.5).toFixed(1)} ${(p.y - s * 1.4).toFixed(1)} M${p.x.toFixed(1)} ${(p.y + s * 0.9).toFixed(1)} L${(p.x + s * 0.15).toFixed(1)} ${(p.y - s * 1.6).toFixed(1)} M${(p.x + s).toFixed(1)} ${(p.y + s).toFixed(1)} L${(p.x + s * 0.5).toFixed(1)} ${(p.y - s * 1.2).toFixed(1)}" fill="none" stroke="rgba(165,223,178,0.44)" stroke-width="0.55" stroke-linecap="round"></path>`
+          );
+        } else if (cls === "cultivated") {
+          marks.push(
+            `<path d="M${(p.x - s * 2.1).toFixed(1)} ${(p.y - s * 0.5).toFixed(1)} L${(p.x + s * 2.1).toFixed(1)} ${(p.y - s * 0.1).toFixed(1)} M${(p.x - s * 1.7).toFixed(1)} ${(p.y + s * 0.65).toFixed(1)} L${(p.x + s * 1.7).toFixed(1)} ${(p.y + s * 0.25).toFixed(1)}" fill="none" stroke="rgba(221,200,125,0.30)" stroke-width="0.5" stroke-linecap="round"></path>`
+          );
+        } else if (cls === "cemetery") {
+          marks.push(
+            `<rect x="${(p.x - s * 0.55).toFixed(1)}" y="${(p.y - s * 0.95).toFixed(1)}" width="${(s * 1.1).toFixed(1)}" height="${(s * 1.65).toFixed(1)}" rx="${(s * 0.25).toFixed(1)}" fill="rgba(214,219,196,0.22)" stroke="rgba(232,235,215,0.32)" stroke-width="0.35"></rect>`
+          );
+        } else {
+          marks.push(
+            `<path d="M${(p.x - s * 1.2).toFixed(1)} ${(p.y + s * 0.8).toFixed(1)} L${p.x.toFixed(1)} ${(p.y - s * 1.1).toFixed(1)} L${(p.x + s * 1.15).toFixed(1)} ${(p.y + s * 0.75).toFixed(1)}" fill="none" stroke="${cls === "scrub" || cls === "wood" ? "rgba(153,211,126,0.34)" : "rgba(190,222,132,0.30)"}" stroke-width="0.55" stroke-linecap="round" stroke-linejoin="round"></path>`
+          );
+        }
+      }
+
+      return marks.length ? `<g data-layer="osm-ground-detail">${marks.join("")}</g>` : "";
+    }
+
+    function treeSpriteAt(ix, iy, cls, seed) {
+      const p = project(ix, iy, terrainZAt(ix, iy, cls === "scrub" ? 0.52 : 0.7));
+      if (p.x < -22 || p.x > w + 22 || p.y < -24 || p.y > h + 22) return null;
+
+      const scaleFactor = cls === "scrub" ? 0.125 : cls === "cemetery" ? 0.145 : 0.17;
+      const r = clamp(p.scale * scaleFactor, cls === "scrub" ? 1.7 : 2.1, 6.1);
+      const lean = (((seed >> 4) % 9) - 4) * r * 0.035;
+      const palette =
+        cls === "scrub"
+          ? {
+              trunk: "rgba(100,74,42,0.58)",
+              fill: "rgba(117,166,84,0.64)",
+              stroke: "rgba(210,231,166,0.17)"
+            }
+          : cls === "cemetery"
+            ? {
+                trunk: "rgba(88,72,48,0.62)",
+                fill: "rgba(105,157,92,0.66)",
+                stroke: "rgba(222,230,190,0.18)"
+              }
+            : {
+                trunk: "rgba(91,66,38,0.72)",
+                fill: cls === "park" ? "rgba(100,177,100,0.68)" : "rgba(78,160,94,0.74)",
+                stroke: "rgba(199,235,167,0.2)"
+              };
+      const x = p.x;
+      const y = p.y;
+
+      return {
+        depth: p.forward,
+        markup: `
+          <g data-layer="tree">
+            <line x1="${x.toFixed(1)}" y1="${(y + r * 1.18).toFixed(1)}" x2="${(x + lean).toFixed(1)}" y2="${(y + r * 0.12).toFixed(1)}" stroke="${palette.trunk}" stroke-width="${Math.max(0.6, r * 0.25).toFixed(2)}" stroke-linecap="round"></line>
+            <polygon points="${(x + lean).toFixed(1)},${(y - r).toFixed(1)} ${(x + r * 1.12).toFixed(1)},${(y - r * 0.02).toFixed(1)} ${(x + r * 0.42).toFixed(1)},${(y + r * 0.98).toFixed(1)} ${(x - r * 0.54).toFixed(1)},${(y + r * 0.84).toFixed(1)} ${(x - r * 1.12).toFixed(1)},${(y - r * 0.08).toFixed(1)}" fill="${palette.fill}" stroke="${palette.stroke}" stroke-width="0.4" stroke-linejoin="round"></polygon>
+          </g>
+        `
+      };
+    }
+
+    function renderTreeSprites() {
+      if (!featureTier.showTrees) return "";
+
+      const maxTrees = largeFeatureFrame
+        ? Math.round(HERE_3D_TREE_MAX_SPRITES * 1.35)
+        : HERE_3D_TREE_MAX_SPRITES;
+      const cap = Math.round((expanded ? maxTrees * 0.82 : maxTrees) * featureTier.treeScale);
+      const rows = [];
+      const seen = new Set();
+      function addTree(tree) {
+        if (!tree || seen.has(tree.key)) return false;
+        const sprite = treeSpriteAt(tree.ix, tree.iy, tree.cls, tree.seed);
+        if (!sprite) return false;
+        seen.add(tree.key);
+        rows.push(sprite);
+        return true;
+      }
+      for (const group of world.trees) {
+        if (rows.length >= cap) break;
+        let made = 0;
+        for (const tree of group.candidates()) {
+          if (addTree(tree)) made++;
+          if (rows.length >= cap || made >= group.limit) break;
+        }
+      }
+      for (const item of sorted) {
+        if (rows.length >= cap) break;
+        addTree(item.tree);
+      }
+
+      if (!rows.length) return "";
+      return `
+        <g data-layer="trees">
+          ${rows
+            .sort((a, b) => a.depth - b.depth)
+            .map((row) => row.markup)
+            .join("")}
+        </g>
+      `;
+    }
+
+    function groundTextAngle(ix, iy) {
+      const a = terrainPoint({ ix: ix - 0.45, iy }, 0.3);
+      const b = terrainPoint({ ix: ix + 0.45, iy }, 0.3);
+      let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+      if (angle > 90 || angle < -90) angle += 180;
+      return angle;
+    }
+
+    function renderPlaceLabels() {
+      if (!featureTier.showPlaceLabels) return "";
+
+      const candidates = [];
+      const seen = new Set();
+
+      function addCandidate({ name, kind, center }, priority) {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        const p = terrainPoint(center, 0.34);
+        if (p.x < -12 || p.x > w + 12 || p.y < -12 || p.y > h + 12) return;
+        seen.add(key);
+        candidates.push({
+          name,
+          kind,
+          center,
+          p,
+          priority,
+          score: priority - distanceFromCamera(center.ix, center.iy) * 1.1
+        });
+      }
+
+      function addVisibleNamedCandidates(kind, priority, maxCandidates) {
+        let added = 0;
+        for (const place of world.places[kind]) {
+          if (added >= maxCandidates) break;
+          const before = candidates.length;
+          addCandidate(place, priority);
+          if (candidates.length > before) added++;
+        }
+      }
+      addVisibleNamedCandidates("place", 32, 30);
+      addVisibleNamedCandidates("water", 24, 18);
+      addVisibleNamedCandidates("habitat", 22, 22);
+
+      return candidates
+        .sort((a, b) => b.score - a.score)
+        .slice(0, placeLabelLimit)
+        .map((candidate) => {
+          const text = candidate.name.slice(0, 28);
+          const angle = groundTextAngle(candidate.center.ix, candidate.center.iy);
+          const fill =
+            candidate.kind === "water"
+              ? "rgba(211,245,255,0.72)"
+              : candidate.kind === "habitat"
+                ? "rgba(226,238,184,0.68)"
+                : "rgba(241,231,208,0.70)";
+          return `
+            <g data-layer="osm-place-label" aria-label="${esc(candidate.name)}">
+              <text x="${candidate.p.x.toFixed(1)}" y="${candidate.p.y.toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${candidate.p.x.toFixed(1)} ${candidate.p.y.toFixed(1)})" text-anchor="middle" font-size="4.2" font-weight="820" fill="${fill}" stroke="rgba(7,9,9,0.72)" stroke-width="1.25" paint-order="stroke">${esc(text)}</text>
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    function roadLabelText(name, screenLength) {
+      const maxChars = Math.max(6, Math.min(24, Math.floor(screenLength / 4.1)));
+      if (name.length <= maxChars) return name;
+      return `${name.slice(0, Math.max(3, maxChars - 3)).trim()}...`;
+    }
+
+    function renderRoadLabels() {
+      if (!featureTier.showRoadLabels) return "";
+      if (!roadLabelCandidates.length) return "";
+
+      const byFeature = new Map();
+      roadLabelCandidates.forEach((candidate) => {
+        const classBonus =
+          candidate.cls === "major"
+            ? 24
+            : candidate.cls === "street"
+              ? 14
+              : candidate.cls === "trail"
+                ? 10
+                : 0;
+        const scored = {
+          ...candidate,
+          score: candidate.screenLength + classBonus - candidate.distance * 1.8
+        };
+        const current = byFeature.get(scored.key);
+        if (!current || scored.score > current.score) byFeature.set(scored.key, scored);
+      });
+
+      return Array.from(byFeature.values())
+        .sort((a, b) => b.score - a.score)
+        .slice(0, roadLabelLimit)
+        .map((candidate, index) => {
+          const text = roadLabelText(candidate.name, candidate.screenLength);
+          if (!text) return "";
+
+          let start = candidate.a;
+          let end = candidate.b;
+          const angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI;
+          if (angle > 90 || angle < -90) {
+            start = candidate.b;
+            end = candidate.a;
+          }
+
+          const pathId = `gwHereRoadLabel_${stableHash(`${candidate.key}:${candidate.name}:${index}`)}`;
+          const fontSize = candidate.cls === "major" ? 4.8 : candidate.cls === "trail" ? 4.1 : 4.35;
+          const fill =
+            candidate.cls === "trail" ? "rgba(255,236,181,0.72)" : "rgba(240,226,204,0.68)";
+          const stroke = candidate.cls === "trail" ? "rgba(48,31,12,0.78)" : "rgba(7,8,8,0.72)";
+          const d = `M${start.x.toFixed(1)} ${start.y.toFixed(1)} L${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+
+          return `
+            <g data-layer="osm-road-label" aria-label="${esc(candidate.name)}">
+              <path id="${pathId}" d="${d}" fill="none" stroke="none"></path>
+              <text dy="-1.2" text-anchor="middle" font-size="${fontSize}" font-weight="850" fill="${fill}" stroke="${stroke}" stroke-width="1.35" paint-order="stroke">
+                <textPath href="#${pathId}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath>
+              </text>
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    function renderElevationRidges() {
+      if (!elevationModel.hasElevation) return "";
+
+      const maxRingIndex = Math.max(1, elevationModel.ridgeBands.length - 1);
+      return elevationModel.ridgeBands
+        .slice()
+        .reverse()
+        .map((band, bandIndex) => {
+          const points = band.samples
+            .map((sample, index) => {
+              const elevationM = elevationModel.metersAt(sample.ix, sample.iy);
+              if (!Number.isFinite(elevationM)) return null;
+              return {
+                index,
+                elevationM
+              };
+            })
+            .filter(Boolean);
+
+          if (points.length < Math.max(5, Math.floor(band.samples.length * 0.45))) return "";
+
+          const elevations = points.map((point) => point.elevationM);
+          const minM = Math.min(...elevations);
+          const maxM = Math.max(...elevations);
+          const maxRelM = maxM - elevationModel.baseM;
+          const reliefM = maxM - minM;
+          if (maxRelM < 55 && reliefM < 65) return "";
+
+          const distanceM = Math.max(80, band.distanceCells * gridSizeM);
+          const farFactor = clamp((Number(band.ringIndex) || 0) / maxRingIndex, 0, 1);
+          const baseY = h * (0.405 - farFactor * 0.075);
+          const bottomY = h * (0.58 - farFactor * 0.08);
+          const topPoints = points.map((point) => {
+            const x =
+              band.samples.length <= 1 ? w / 2 : (point.index / (band.samples.length - 1)) * w;
+            const relativeM = clamp(point.elevationM - elevationModel.baseM, -500, 2400);
+            const angleDeg = (Math.atan2(relativeM, distanceM) * 180) / Math.PI;
+            const reliefLift = clamp((point.elevationM - minM) * 0.014, 0, 18);
+            const y = clamp(baseY - angleDeg * 2.35 - reliefLift, 8, h * 0.56);
+            return { x, y };
+          });
+
+          const path = [
+            `M0 ${bottomY.toFixed(1)}`,
+            ...topPoints.map((point) => `L${point.x.toFixed(1)} ${point.y.toFixed(1)}`),
+            `L${w} ${bottomY.toFixed(1)}`,
+            "Z"
+          ].join(" ");
+          const ridgeLine = topPoints
+            .map(
+              (point, index) =>
+                `${index === 0 ? "M" : "L"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`
+            )
+            .join(" ");
+          const opacity = 0.09 + (1 - farFactor) * 0.13;
+          const strokeOpacity = 0.12 + (1 - farFactor) * 0.2;
+
+          return `
+            <g data-layer="elevation-ridge">
+              <path d="${path}" fill="rgba(63,91,84,${opacity.toFixed(3)})"></path>
+              <path d="${ridgeLine}" fill="none" stroke="rgba(209,231,203,${strokeOpacity.toFixed(3)})" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round"></path>
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    function patchLinePath(a, b, lift = 0.34) {
+      const pa = project(a.ix, a.iy, terrainZAt(a.ix, a.iy, lift));
+      const pb = project(b.ix, b.iy, terrainZAt(b.ix, b.iy, lift));
+      if (!isVisibleLine([pa, pb])) return "";
+      return `M${pa.x.toFixed(1)} ${pa.y.toFixed(1)} L${pb.x.toFixed(1)} ${pb.y.toFixed(1)}`;
+    }
+
+    function renderPatchOutlines() {
+      if (!patchRows.length) return "";
+
+      return patchRows
+        .map((row) => {
+          const theme = patch3dTheme(row.patch);
+          const home = row.patch?.is_home_patch === true;
+          const segments = [];
+
+          row.rings.forEach((ring) => {
+            for (let i = 0; i < ring.length; i++) {
+              const a = ring[i];
+              const b = ring[(i + 1) % ring.length];
+              const clipped = clipSegmentToCellBounds(a, b, featureRenderBounds, 1.2);
+              if (!clipped) continue;
+              const d = patchLinePath(clipped.a, clipped.b, home ? 0.46 : 0.34);
+              if (d) segments.push(d);
+            }
+          });
+
+          if (!segments.length) return "";
+          const glowWidth = home ? 5.6 : 4.4;
+          const lineWidth = home ? 1.6 : 1.15;
+          const dash = home ? "" : ` stroke-dasharray="3.5 2.8"`;
+
+          return `
+            <g data-layer="patch-outline" aria-label="${esc(row.title)}">
+              <path d="${segments.join(" ")}" fill="none" stroke="${theme.glow}" stroke-width="${glowWidth}" stroke-linecap="round" stroke-linejoin="round"></path>
+              <path d="${segments.join(" ")}" fill="none" stroke="${theme.line}" stroke-width="${lineWidth}" stroke-linecap="round" stroke-linejoin="round"${dash}></path>
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    function patchLabelEdge(row) {
+      const candidates = [];
+
+      row.rings.forEach((ring) => {
+        for (let i = 0; i < ring.length; i++) {
+          const clipped = clipSegmentToCellBounds(
+            ring[i],
+            ring[(i + 1) % ring.length],
+            featureRenderBounds,
+            1.2
+          );
+          if (!clipped) continue;
+
+          const lift = row.patch?.is_home_patch ? 0.52 : 0.42;
+          const a = project(
+            clipped.a.ix,
+            clipped.a.iy,
+            terrainZAt(clipped.a.ix, clipped.a.iy, lift)
+          );
+          const b = project(
+            clipped.b.ix,
+            clipped.b.iy,
+            terrainZAt(clipped.b.ix, clipped.b.iy, lift)
+          );
+          if (!isVisibleLine([a, b])) continue;
+
+          const screenLength = Math.hypot(b.x - a.x, b.y - a.y);
+          if (screenLength < 18) continue;
+
+          const mid = {
+            ix: (clipped.a.ix + clipped.b.ix) / 2,
+            iy: (clipped.a.iy + clipped.b.iy) / 2
+          };
+          candidates.push({
+            a,
+            b,
+            mid,
+            screenLength,
+            distance: distanceFromCamera(mid.ix, mid.iy)
+          });
+        }
+      });
+
+      return candidates.sort(
+        (a, b) => a.distance - b.distance || b.screenLength - a.screenLength
+      )[0];
+    }
+
+    function renderPatchLabel(row, labelIndex) {
+      const title = row.title;
+      const stats = row.stats;
+      const theme = patch3dTheme(row.patch);
+      const edge = patchLabelEdge(row);
+      if (!edge) return "";
+
+      const dx = edge.b.x - edge.a.x;
+      const dy = edge.b.y - edge.a.y;
+      const screenLength = Math.max(1, Math.hypot(dx, dy));
+      const tx = dx / screenLength;
+      const ty = dy / screenLength;
+      let nx = -ty;
+      let ny = tx;
+      const midpoint = {
+        x: (edge.a.x + edge.b.x) / 2,
+        y: (edge.a.y + edge.b.y) / 2
+      };
+      const patchCenter = project(
+        row.center.ix,
+        row.center.iy,
+        terrainZAt(row.center.ix, row.center.iy, 0.44)
+      );
+      if ((patchCenter.x - midpoint.x) * nx + (patchCenter.y - midpoint.y) * ny > 0) {
+        nx *= -1;
+        ny *= -1;
+      }
+
+      const labelOffset = 8.5 + labelIndex * 2.2;
+      const textPoint = {
+        x: midpoint.x + nx * labelOffset,
+        y: midpoint.y + ny * labelOffset
+      };
+      const titleText = title.slice(0, Math.max(12, Math.min(30, Math.floor(screenLength / 3.7))));
+      const statsText = stats.slice(0, Math.max(10, Math.min(34, Math.floor(screenLength / 4.2))));
+      let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (angle > 90 || angle < -90) angle += 180;
+      const overA = {
+        x: midpoint.x - tx * Math.min(screenLength * 0.44, 52),
+        y: midpoint.y - ty * Math.min(screenLength * 0.44, 52)
+      };
+      const overB = {
+        x: midpoint.x + tx * Math.min(screenLength * 0.44, 52),
+        y: midpoint.y + ty * Math.min(screenLength * 0.44, 52)
+      };
+
+      return `
+        <g data-layer="patch-label" aria-label="${esc(`${title} ${stats}`)}">
+          <text x="${textPoint.x.toFixed(1)}" y="${(textPoint.y - 0.8).toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${textPoint.x.toFixed(1)} ${textPoint.y.toFixed(1)})" text-anchor="middle" font-size="5.3" font-weight="950" fill="${theme.text}" stroke="rgba(6,8,8,0.78)" stroke-width="1.8" paint-order="stroke">${esc(titleText)}</text>
+          <text x="${textPoint.x.toFixed(1)}" y="${(textPoint.y + 5.3).toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${textPoint.x.toFixed(1)} ${textPoint.y.toFixed(1)})" text-anchor="middle" font-size="4.1" font-weight="800" fill="rgba(239,230,211,0.68)" stroke="rgba(6,8,8,0.66)" stroke-width="1.35" paint-order="stroke">${esc(statsText)}</text>
+          <path d="M${overA.x.toFixed(1)} ${overA.y.toFixed(1)} L${overB.x.toFixed(1)} ${overB.y.toFixed(1)}" fill="none" stroke="${theme.glow}" stroke-width="4.4" stroke-linecap="round" opacity="0.34"></path>
+          <path d="M${overA.x.toFixed(1)} ${overA.y.toFixed(1)} L${overB.x.toFixed(1)} ${overB.y.toFixed(1)}" fill="none" stroke="${theme.line}" stroke-width="1.55" stroke-linecap="round"></path>
+        </g>
+      `;
+    }
+
+    function renderPatchLabels() {
+      if (!patchRows.length) return "";
+      return patchRows
+        .slice()
+        .sort(
+          (a, b) =>
+            distanceFromCamera(a.center.ix, a.center.iy) -
+            distanceFromCamera(b.center.ix, b.center.iy)
+        )
+        .slice(0, patchLabelLimit)
+        .map(renderPatchLabel)
+        .join("");
+    }
+
+    const terrain = sorted
+      .map((item) => {
+        const poly = terrainCellPolygon(item.ix, item.iy);
+        if (!isVisiblePoly(poly)) return "";
+        const slim = isSlimCell(item);
+        const count = Number(item.metrics?.count) || 0;
+        const style = item.heat;
+        const osm = item.osm;
+        const fill = style.fillColor || "rgba(239,230,211,0.14)";
+        const alpha = Math.max(
+          style.heatVisible ? 0.18 : 0.06,
+          Math.min(0.92, Number(style.fillOpacity || 0.2))
+        );
+        const selected = item.selected;
+        const fog = item.fog;
+        const fogAlpha =
+          fog && (fog === "unknown" || fog === "expired") ? 0.34 : fog === "surveyed" ? 0.12 : 0;
+        const landTint = slim
+          ? ""
+          : {
+              building: "rgba(126,92,64,0.20)",
+              wood: "rgba(71,139,83,0.24)",
+              park: "rgba(88,157,84,0.18)",
+              grass: "rgba(126,174,83,0.16)",
+              water: "rgba(60,138,178,0.28)",
+              wetland: "rgba(66,151,137,0.18)",
+              scrub: "rgba(116,151,79,0.15)",
+              cultivated: "rgba(158,139,71,0.13)",
+              cemetery: "rgba(125,139,114,0.14)"
+            }[osm?.landuseClass] || "";
+        const elevationM =
+          !slim && elevationModel.hasElevation
+            ? elevationModel.metersAt(item.ix + 0.5, item.iy + 0.5)
+            : null;
+        const elevationDeltaM =
+          Number.isFinite(elevationM) && Number.isFinite(elevationModel.baseM)
+            ? elevationM - elevationModel.baseM
+            : 0;
+        const elevationTint = slim
+          ? ""
+          : elevationDeltaM > 25
+            ? `<polygon points="${pointsAttr(poly)}" fill="rgba(255,232,176,${clamp(elevationDeltaM / 1800, 0, 0.14).toFixed(3)})"></polygon>`
+            : elevationDeltaM < -18
+              ? `<polygon points="${pointsAttr(poly)}" fill="rgba(48,96,126,${clamp(Math.abs(elevationDeltaM) / 900, 0, 0.12).toFixed(3)})"></polygon>`
+              : "";
+
+        return `
+        <g data-layer="terrain">
+          <polygon points="${pointsAttr(poly)}" fill="${colorWithAlpha(fill, alpha)}" stroke="${selected ? "#ffe7a3" : "rgba(255,255,255,0.14)"}" stroke-width="${selected ? 1.2 : 0.35}"></polygon>
+          ${elevationTint}
+          ${landTint ? `<polygon points="${pointsAttr(poly)}" fill="${landTint}"></polygon>` : ""}
+          ${!slim && style.heatVisible && count > 0 ? `<polygon points="${pointsAttr(terrainCellPolygon(item.ix, item.iy, 0.04, Math.sqrt(count / maxCount) * 0.18))}" fill="rgba(255,255,255,0.05)"></polygon>` : ""}
+          ${fogAlpha ? `<polygon points="${pointsAttr(poly)}" fill="rgba(9,12,14,${fogAlpha})"></polygon>` : ""}
+        </g>
+      `;
+      })
+      .join("");
+
+    const groundSurface = renderGroundSurface();
+    const elevationRidges = renderElevationRidges();
+    const habitatPolygons = renderHabitatPolygons();
+    const waterFeatures = renderWaterFeatures();
+    const groundDetails = lightweightMotion ? "" : renderGroundDetails();
+    const barrierEdges = lightweightMotion ? "" : renderBarrierEdges();
+    const patchOutlines = renderPatchOutlines();
+    const osmLines = renderRaisedOsmLines();
+    const roadLabels = renderRoadLabels();
+    const placeLabels = renderPlaceLabels();
+    const buildings = renderBuildingExtrusions();
+    const trees = renderTreeSprites();
+
+    const niches = lightweightMotion
+      ? ""
+      : world.niches
+          .slice(0, 4)
+          .map((entry, index) => {
+            const polys = entry.cells
+              .slice(0, 90)
+              .map((cell) => {
+                if (isSlimCell(cell)) return "";
+                const poly = terrainCellPolygon(cell.ix, cell.iy, 0.02, 0.72 + index * 0.12);
+                if (!isVisiblePoly(poly)) return "";
+                return `<polygon points="${pointsAttr(poly)}" fill="rgba(118,231,191,0.13)" stroke="rgba(118,231,191,0.38)" stroke-width="0.5"></polygon>`;
+              })
+              .join("");
+            return `<g data-layer="niches">${polys}</g>`;
+          })
+          .join("");
+    const patchLabels = featureTier.showPatchLabels ? renderPatchLabels() : "";
+
+    const questMarker = renderQuestTarget3d(world.questRegions);
+
+    const userAvatar = inBounds(userCell)
+      ? (() => {
+          const ux = userCell.ix + 0.5;
+          const uy = userCell.iy + 0.5;
+          const ground = project(ux, uy, terrainZAt(ux, uy, 0.02));
+          const size = largeFeatureFrame ? 20 : 18;
+          const x = ground.x;
+          const ay = ground.y - size * 0.47;
+          const bodyBottom = ay + size * 0.47;
+          const bodyTop = ay + size * 0.08;
+          const headY = ay - size * 0.12;
+          const headR = size * 0.22;
+          const bodyHalfBottom = size * 0.24;
+          const bodyHalfTop = size * 0.15;
+          const shadowRx = size * 0.38;
+          const shadowRy = Math.max(1.5, size * 0.14);
+          const stroke = clamp(size * 0.055, 0.72, 1.5);
+          const headingLen = size * 0.42;
+          return `
+        <g aria-label="Avatar in viewport">
+          <ellipse cx="${x.toFixed(1)}" cy="${(bodyBottom + size * 0.08).toFixed(1)}" rx="${shadowRx.toFixed(1)}" ry="${shadowRy.toFixed(1)}" fill="rgba(0,0,0,0.34)"></ellipse>
+          <path d="M${(x - bodyHalfBottom).toFixed(1)} ${bodyBottom.toFixed(1)} L${(x - bodyHalfTop).toFixed(1)} ${bodyTop.toFixed(1)} L${(x + bodyHalfTop).toFixed(1)} ${bodyTop.toFixed(1)} L${(x + bodyHalfBottom).toFixed(1)} ${bodyBottom.toFixed(1)} Z" fill="#98e6c4" stroke="rgba(20,17,15,0.9)" stroke-width="${stroke.toFixed(2)}"></path>
+          <circle cx="${x.toFixed(1)}" cy="${headY.toFixed(1)}" r="${headR.toFixed(1)}" fill="#f0d18a" stroke="rgba(20,17,15,0.94)" stroke-width="${Math.max(stroke, 0.85).toFixed(2)}"></circle>
+          <path d="M${x.toFixed(1)} ${(headY - size * 0.42).toFixed(1)} L${(x + Math.sin(headingRad) * headingLen).toFixed(1)} ${headY.toFixed(1)}" stroke="#ffe7a3" stroke-width="${clamp(size * 0.07, 0.9, 1.8).toFixed(2)}" stroke-linecap="round"></path>
+        </g>
+      `;
+        })()
+      : "";
+
+    const centerMarker = inBounds(centerCell)
+      ? (() => {
+          const cx = centerCell.ix + 0.5;
+          const cy = centerCell.iy + 0.5;
+          const p = project(cx, cy, terrainZAt(cx, cy, 0.45));
+          return `<circle cx="${p.x}" cy="${p.y}" r="2.7" fill="none" stroke="#f0d18a" stroke-width="1.2"></circle>`;
+        })()
+      : "";
+
+    return `
+      <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Here 3D viewport">
+        <title>Here 3D viewport with ${sky.title}</title>
+        <defs>
+          ${sky.defs}
+          <radialGradient id="gwHereViewportVignette" cx="50%" cy="54%" r="66%">
+            <stop offset="58%" stop-color="rgba(6,8,8,0)"></stop>
+            <stop offset="100%" stop-color="rgba(6,8,8,0.82)"></stop>
+          </radialGradient>
+          <linearGradient id="gwHereQuestBeam" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="rgba(224,86,78,0)"></stop>
+            <stop offset="0.18" stop-color="rgba(210,68,66,0.18)"></stop>
+            <stop offset="0.42" stop-color="rgba(255,176,160,0.62)"></stop>
+            <stop offset="1" stop-color="rgba(158,42,45,0.08)"></stop>
+          </linearGradient>
+        </defs>
+        ${sky.markup}
+        ${elevationRidges}
+        ${groundSurface}
+        ${terrain}
+        ${habitatPolygons}
+        ${waterFeatures}
+        ${groundDetails}
+        ${barrierEdges}
+        ${patchOutlines}
+        ${osmLines}
+        ${niches}
+        ${buildings}
+        ${trees}
+        ${roadLabels}
+        ${placeLabels}
+        ${patchLabels}
+        ${questMarker}
+        ${centerMarker}
+        ${userAvatar}
+        <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
+        ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">Copernicus DEM</text>` : ""}
+        <path d="M0 0 H${w} V${h} H0 Z" fill="none" stroke="rgba(240,209,138,0.15)" stroke-width="1"></path>
+      </svg>
+    `;
+  }
+  const backend = { render };
+  if (typeof module !== "undefined" && module.exports) module.exports = backend;
+  else window.GridWildHereSvg = backend;
+})();

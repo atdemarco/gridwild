@@ -11,8 +11,26 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv[2];
 const current = fs.readFileSync(file, "utf8");
-const reference =
-  baseline && execFileSync("git", ["show", baseline + ":" + file], { encoding: "utf8" });
+const atBaseline = (path) =>
+  execFileSync("git", ["show", baseline + ":" + path], { encoding: "utf8" });
+
+// A split baseline must use its own world and renderer, even when the panel is unchanged.
+function referenceProbe() {
+  if (!baseline) return "";
+  const panel = atBaseline(file);
+  if (!panel.includes("window.GridWildHereWorld")) return probe(panel, "drawReference");
+  const source = panel
+    .replaceAll("window.GridWildHereWorld", "modules.GridWildHereWorld")
+    .replaceAll("window.GridWildHereSvg", "modules.GridWildHereSvg");
+  return `(() => {
+    const modules = {};
+    ((window) => {
+      ${atBaseline("js/gw-here-world.js")}
+      ${atBaseline("js/gw-here-svg.js")}
+    })(modules);
+    ${probe(source, "drawReference")}
+  })();`;
+}
 
 // Run both versions against the same Leaflet instance and data in a single browser task.
 // Expose the camera only in this test page. Freeze the sky so the output is comparable.
@@ -83,11 +101,7 @@ async function main() {
     await page.route("**/" + file, (r) =>
       r.fulfill({
         contentType: "application/javascript",
-        body: [
-          current,
-          probe(current, "drawCurrent"),
-          reference && probe(reference, "drawReference")
-        ].join("\n")
+        body: [current, probe(current, "drawCurrent"), referenceProbe()].join("\n")
       })
     );
     await page.goto(addr, { waitUntil: "domcontentloaded" });

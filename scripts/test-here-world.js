@@ -1,0 +1,145 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { anchor, build } = require("../js/gw-here-world");
+const { render } = require("../js/gw-here-svg");
+
+const point = (ix, iy) => ({ ix, iy });
+const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
+const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
+
+function fixture() {
+  const origin = point(0, 0);
+  return {
+    renderBounds: bounds,
+    featureRenderBounds: bounds,
+    gridSizeM: 30,
+    cameraCell: origin,
+    centerCell: origin,
+    player: { cell: origin, heading: 40, archetype: "birder", equipment: { head: "cap" } },
+    sky: {
+      phase: "day",
+      sun: { altitudeDeg: 44, azimuthDeg: 60 },
+      moon: { altitudeDeg: -31, azimuthDeg: 200 },
+      moonPhase: 0.4
+    },
+    elevation: { zAt: () => 0, hasElevation: false },
+    featureTier: {
+      showBuildings: true,
+      showLinear: true,
+      showTrails: true,
+      showTrees: true,
+      includeCellPriors: true,
+      buildingScale: 1,
+      treeScale: 1,
+      maxHabitatFeatures: 10,
+      maxHabitatPoints: 30,
+      maxWaterFeatures: 10,
+      maxWaterPoints: 30,
+      maxLinearFeatures: 10,
+      maxLinearSegments: 20
+    },
+    layers: { buildings: true, roads: true, trails: true, water: true, parks: true },
+    cells: [{ ...origin, key: "0,0", metrics: { count: 12 } }],
+    readPrior: () => ({ landuseClass: "grass" }),
+    heat: () => ({ fillColor: "#ffee00", heatVisible: true }),
+    fog: () => ({ state: "surveyed" }),
+    selected: (item) => item.key === "0,0",
+    inArea: () => true,
+    toGrid: (p) => p,
+    features: {
+      buildings: [{ id: 1, tags: { building: "yes" }, points: square(1) }],
+      roads: [
+        { tags: { highway: "residential", bridge: "yes" }, points: [point(-2, 1), point(2, 1)] }
+      ],
+      parks: [{ id: 3, closed: true, tags: { natural: "wood" }, points: square(4) }]
+    },
+    patches: [
+      {
+        patch: { is_home_patch: true },
+        title: "Ash & <Elm>",
+        stats: "",
+        center: origin,
+        rings: [square(2)]
+      }
+    ],
+    questTarget: { ...origin, radiusCells: 1 },
+    niches: []
+  };
+}
+
+test("Here uses map center, then player, with a midpoint for selections or offscreen positions", () => {
+  const player = point(3, 3);
+  const center = point(1, 2);
+  assert.deepEqual(anchor(bounds, null, center, player), center);
+  assert.deepEqual(anchor(bounds, null, point(6, 0), player), player);
+  assert.deepEqual(anchor(bounds, {}, center, player), point(0, 0));
+  assert.deepEqual(anchor({ ...bounds, maxIx: 4 }, null, null, null), point(-0.5, 0));
+});
+
+test("world carries player, cell and layer data in grid space without a browser", () => {
+  const input = fixture();
+  const world = build(input);
+  const [cell] = world.cells;
+  assert.equal(world.player.equipment.head, "cap");
+  assert.equal(world.maxCount, 12);
+  assert.equal(cell.fog, "surveyed");
+  assert.equal(cell.heat.fillColor, "#ffee00");
+  assert.equal(cell.selected, true);
+  assert.equal(cell.osm.landuseClass, "grass");
+  assert.equal(world.roads[0].cls, "street");
+  assert.equal(world.roads[0].isBridge, true);
+  assert.equal(world.habitats[0].landuse, "wood");
+  assert.equal(world.buildings[0].ring.length, 4);
+  input.layers.roads = input.layers.buildings = false;
+  input.lightweightMotion = true;
+  input.readPrior = () => assert.fail("dragging should skip cell priors");
+  const next = build(input);
+  assert.equal(next.cells[0].osm, null);
+  assert.deepEqual(next.roads, []);
+  assert.deepEqual(next.buildings, []);
+  assert.equal(world.buildings.length, 1);
+});
+
+test("cached geometry follows replaced tile points and grid projection changes", () => {
+  const input = fixture();
+  const original = build(input);
+  input.features.buildings[0].points = square(2);
+  assert.deepEqual(build(input).buildings[0].ring[0], point(-2, -2));
+  input.crs = {};
+  input.toGrid = ({ ix, iy }) => point(ix + 1, iy);
+  assert.deepEqual(build(input).buildings[0].ring[0], point(-1, -2));
+  assert.deepEqual(original.buildings[0].ring[0], point(-1, -1));
+});
+
+test("quest regions deduplicate, clip to loaded cells and keep disjoint groups separate", () => {
+  const input = fixture();
+  assert.equal(build(input).questRegions[0].cells.length, 9);
+  input.questTarget = {
+    mode: "target_set",
+    cells: [point(0, 0), point(0, 0), point(0, 1), point(4, 4), point(6, 0)]
+  };
+  const regions = build(input).questRegions;
+  assert.deepEqual(
+    regions.map((r) => r.cells.length),
+    [2, 1]
+  );
+  assert.deepEqual([regions[0].cx, regions[0].cy], [0.5, 1]);
+  input.questTarget = { mode: "anywhere" };
+  assert.deepEqual(build(input).questRegions, []);
+});
+
+test("one model can be drawn repeatedly from different angles without reading the HUD", () => {
+  const world = build(fixture());
+  const candidates = [...world.trees[0].candidates()];
+  assert.ok(candidates.length > 0);
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const svg = render(world, view);
+  assert.match(svg, /data-layer="terrain"/);
+  assert.match(svg, /data-layer="quest-target-region"/);
+  assert.match(svg, /Ash &amp; &lt;Elm&gt;/);
+  assert.match(svg, /Avatar in viewport/);
+  assert.doesNotMatch(svg, /NaN|undefined/);
+  assert.notEqual(render(world, { ...view, headingDeg: 91 }), svg);
+  assert.equal(render(world, view), svg);
+  assert.deepEqual([...world.trees[0].candidates()], candidates);
+});
