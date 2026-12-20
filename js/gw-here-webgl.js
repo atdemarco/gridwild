@@ -6,6 +6,10 @@
     typeof module !== "undefined" && module.exports
       ? require("./gw-here-svg")
       : window.GridWildHereSvg;
+  const landscape =
+    typeof module !== "undefined" && module.exports
+      ? require("./gw-here-landscape")
+      : window.GridWildHereLandscape;
 
   const vertex = `#version 300 es
     layout(location=0) in vec4 tile; // local xy, span, selection
@@ -78,7 +82,8 @@
   // One 48-byte instance per quad, including all four DEM corner heights.
   // Subtract the camera anchor before converting large grid indices to float32.
   function geometry(world) {
-    const { cells, renderBounds: b, cameraCell: origin, elevation, detail } = world;
+    const art = landscape.create(world.look, world.sky);
+    const { cells, featureRenderBounds: b, cameraCell: origin, elevation, detail } = world;
     const span = Math.max(b.maxIx - b.minIx, b.maxIy - b.minIy) + 1;
     const step = Math.max(2, Math.ceil(span / 28));
     const data = new Float32Array((cells.length + 32 * 32) * stride);
@@ -113,13 +118,19 @@
     for (let y = Math.floor(b.minIy / step - 1) * step; y < b.maxIy + 1 + step; y += step) {
       for (let x = Math.floor(b.minIx / step - 1) * step; x < b.maxIx + 1 + step; x += step) {
         quad(x, y, step, -1, -0.16);
-        const z = (data[pos - 1] + data[pos - 2] + data[pos - 3] + data[pos - 4]) / 4 + 0.16;
-        const d = detail.distanceFromCamera(x + step / 2, y + step / 2);
-        const a = 0.28 + 0.14 * Math.max(0, 1 - d / Math.max(12, span * 0.62));
-        paint(
-          z > 0.38 ? [92, 106, 70] : z < -0.26 ? [54, 91, 92] : [61, 91, 67],
-          z < -0.26 ? a * 0.92 : a
+        const distance = detail.distanceFromCamera(x + step / 2, y + step / 2);
+        const near = Math.max(0, 1 - distance / Math.max(12, span * 0.62));
+        const { rgb, alpha } = art.ground(
+          x,
+          y,
+          step,
+          data[pos - 4],
+          data[pos - 3],
+          data[pos - 2],
+          data[pos - 1],
+          near
         );
+        paint(rgb, alpha);
       }
     }
     const ground = pos / stride;

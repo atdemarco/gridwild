@@ -107,6 +107,7 @@ async function ensureGridWildHerePanelLoaded() {
   // The loader sets async=false, so downloads overlap and execution stays in order.
   await Promise.all([
     loadGridWildScript("js/gw-here-world.js"),
+    loadGridWildScript("js/gw-here-landscape.js"),
     // The character is optional. Here can still use its original marker offline.
     loadGridWildScript("js/gw-here-character.js").catch(() => null),
     loadGridWildScript("js/gw-here-svg.js"),

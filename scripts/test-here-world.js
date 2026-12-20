@@ -268,3 +268,78 @@ test("the WebGL drawing buffer stays within phone limits in either orientation",
     assert.ok(x * y <= 1e6 && Math.max(x, y) <= 2048);
   }
 });
+
+const art = require("../js/gw-here-landscape");
+const { elevationSampler, buildingHeight } = require("../js/gw-here-world");
+
+test("DEM sampling blends slopes across lattice edges and reuses cached samples", () => {
+  let reads = 0;
+  const sample = elevationSampler(24, (x, y) => {
+    reads++;
+    return 100 + x + 2 * y;
+  });
+  assert.equal(sample(0, 0), 100);
+  assert.equal(sample(12, 12), 136);
+  assert.equal(reads, 4);
+  assert.equal(sample(-6, 6), 106);
+  assert.ok(Math.abs(sample(23.999, 12) - sample(24.001, 12)) < 0.003);
+  assert.equal(elevationSampler(24, () => null)(2, 2), null);
+  assert.equal(elevationSampler(24, (x, y) => (x === 0 && y === 0 ? 76 : null))(3, 3), 76);
+});
+
+test("measured buildings take precedence, extreme heights compress and foreground walls fade", () => {
+  assert.equal(buildingHeight({ height: "12 m", "building:levels": "6" }), 12);
+  assert.equal(buildingHeight({ height: "20 ft" }), 6.096);
+  assert.equal(buildingHeight({ "building:levels": "2" }), 6.2);
+  assert.equal(buildingHeight({ height: "unknown" }), null);
+  const input = fixture();
+  const b = input.features.buildings[0];
+  b.tags.height = 12;
+  const low = build(input).buildings[0].lift;
+  b.tags.height = 300;
+  const world = build(input);
+  assert.ok(world.buildings[0].lift > low && world.buildings[0].lift <= 3.9);
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  assert.match(render(world, view), /data-layer="buildings"[^>]*opacity="0.24"/);
+  input.player = null;
+  assert.match(render(build(input), view), /data-layer="buildings"[^>]*opacity="0.96"/);
+});
+
+test("lighting stays fixed during orbit and changes with solar azimuth", () => {
+  const sky = fixture().sky;
+  const a = art.create("diorama", sky, 0);
+  const b = art.create("diorama", sky, 180);
+  assert.equal(a.wall(1, 1, 0, 1), b.wall(1, 1, 0, 1));
+  assert.deepEqual(a.ground(0, 0, 2, 1, 2, 1, 2, 1), b.ground(0, 0, 2, 1, 2, 1, 2, 1));
+  sky.sun.azimuthDeg += 180;
+  const c = art.create("diorama", sky);
+  assert.notEqual(a.wall(1, 1, 0, 1), c.wall(1, 1, 0, 1));
+  assert.notDeepEqual(a.ground(0, 0, 2, 1, 2, 1, 2, 1), c.ground(0, 0, 2, 1, 2, 1, 2, 1));
+});
+
+test("all three looks preserve GPU cell data, grid, quest and avatar in daylight and at night", () => {
+  const input = fixture();
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const cell = geometry(build(input)).data.slice(-12);
+  const scenes = new Set();
+  for (const look of ["diorama", "woodland", "atlas"])
+    for (const night of [false, true]) {
+      const sky = fixture().sky;
+      if (night) {
+        sky.sun.altitudeDeg = -30;
+        sky.phase = "night";
+        sky.moon.altitudeDeg = 42;
+      }
+      const world = build({ ...input, look, sky });
+      const svg = render(world, view);
+      assert.doesNotMatch(svg, /NaN|undefined|Infinity/);
+      assert.match(svg, /data-layer="terrain"/);
+      assert.match(svg, /data-layer="quest-target-3d"/);
+      assert.match(svg, /data-character="Chickadee"/);
+      assert.match(svg, /href="#gwCrown/);
+      assert.deepEqual(geometry(world).data.slice(-12), cell);
+      scenes.add(svg);
+    }
+  assert.equal(scenes.size, 6);
+  assert.equal(art.create("unknown", input.sky).style, "diorama");
+});

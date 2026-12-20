@@ -198,6 +198,68 @@
     return { ix: (bounds.minIx + bounds.maxIx) / 2, iy: (bounds.minIy + bounds.maxIy) / 2 };
   }
 
+  // Sample the existing elevation lattice once per frame. Complete missing
+  // corners from immediate neighbors only, without requesting more DEM tiles.
+  function elevationSampler(step, readMeters) {
+    const samples = new Map();
+    function sample(x, y) {
+      let column = samples.get(x);
+      if (!column) {
+        column = new Map();
+        samples.set(x, column);
+      }
+      if (!column.has(y)) column.set(y, readMeters(x * step, y * step));
+      return column.get(y);
+    }
+    function corner(x, y) {
+      const value = sample(x, y);
+      if (Number.isFinite(value)) return value;
+      const near = [sample(x - 1, y), sample(x + 1, y), sample(x, y - 1), sample(x, y + 1)].filter(
+        Number.isFinite
+      );
+      return near.length ? near.reduce((sum, n) => sum + n, 0) / near.length : null;
+    }
+    const blocks = new Map();
+    return (ix, iy) => {
+      const gx = ix / step,
+        gy = iy / step;
+      const x = Math.floor(gx),
+        y = Math.floor(gy);
+      let column = blocks.get(x);
+      if (!column) {
+        column = new Map();
+        blocks.set(x, column);
+      }
+      if (!column.has(y)) {
+        column.set(y, [corner(x, y), corner(x + 1, y), corner(x, y + 1), corner(x + 1, y + 1)]);
+      }
+      const heights = column.get(y);
+      const u = gx - x,
+        v = gy - y;
+      let sum = 0,
+        weight = 0;
+      for (let i = 0; i < 4; i++) {
+        if (!Number.isFinite(heights[i])) continue;
+        const w = (i & 1 ? u : 1 - u) * (i & 2 ? v : 1 - v);
+        weight += w;
+        sum += w * heights[i];
+      }
+      return weight > 0 ? sum / weight : null;
+    };
+  }
+
+  // Accept measured heights in metres or feet. A level count is a weaker
+  // hint than a height. Leave malformed/missing values to the footprint estimate.
+  function buildingHeight(tags = {}) {
+    const raw = String(tags.height ?? "")
+      .trim()
+      .match(/^(\d+(?:\.\d+)?)\s*(m|ft|')?$/i);
+    const meters = raw ? Number(raw[1]) * (raw[2] && raw[2].toLowerCase() !== "m" ? 0.3048 : 1) : 0;
+    if (meters > 0 && meters < 1000) return meters;
+    const levels = Number(tags["building:levels"]);
+    return levels > 0 && levels < 250 ? levels * 3.1 : null;
+  }
+
   function build(input) {
     const {
       renderBounds,
@@ -436,10 +498,16 @@
         const ring = downsampleRing(rawRing, maxPoints);
         if (ring.length < 3) continue;
 
-        const lift = buildingFootprintLift(rawRing, areaCells);
+        const heightM = buildingHeight(feature.tags);
+        const lift = heightM
+          ? clamp(0.38 + Math.log1p(heightM / gridSizeM) * 1.55, 0.5, 3.9)
+          : buildingFootprintLift(rawRing, areaCells);
         rows.push({
           id: feature.id,
           name: osmFeatureName(feature.tags) || "OSM building",
+          heightM,
+          roofShape: feature.tags?.["roof:shape"],
+          seed: stableHash(feature.id ?? `${center.ix},${center.iy}`),
           ring,
           center,
           lift,
@@ -636,6 +704,7 @@
       centerCell: input.centerCell,
       player: input.player,
       sky: input.sky,
+      look: input.look,
       elevation: input.elevation,
       cells,
       maxCount,
@@ -682,6 +751,8 @@
   }
   const api = {
     build,
+    elevationSampler,
+    buildingHeight,
     anchor,
     gridBoundsForPoints,
     boundsOverlap,

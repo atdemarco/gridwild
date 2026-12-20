@@ -71,23 +71,41 @@ gestures reuse the current world and vertex buffer. Settling, changing the map o
 receiving new data rebuilds the scene. Turning 3D off or closing Here releases the
 context. Missing WebGL support or context loss returns the page to SVG until reload.
 
+## Landscape studies
+
+Preview the same map with `?look=diorama`, `?look=woodland` or `?look=atlas`.
+Add `&here3d=webgl` for accelerated terrain. The URLs select a look for that
+page only. `gw-here-landscape.js` owns the lighting, terrain colors, materials
+and reusable tree silhouettes for both backends. The sun and moon come from
+the existing sky calculation. Camera movement changes their screen direction.
+
+The world interpolates the existing 24-cell elevation lattice. Missing corners
+use immediate neighbors where possible. Distant gaps can still be flat. The
+buffer under roads and buildings extends beyond the heat grid without adding
+observations. Building heights use height tags, then approximate levels, then
+the existing footprint estimate. Tall buildings are compressed for visibility.
+Windows, roof styles, shadows and tree clusters are illustrations. They do
+not establish actual habitats, individual tree locations or building occupancy.
+
+Windows and cast building shadows are omitted during gestures. Nearby details
+are budgeted and foreground obstructions fade around the avatar. No additional
+map requests or persistent rendering loop are required.
+
 ## Checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or
 `npm test` for the full suite. With Chrome and `playwright-core` available,
-run `node scripts/test-here-3d-browser.js 1e4ffdf8e --compare-world` to compare
-with Phase 2. This excludes only the replaced avatar in each of 18 scene checks.
-Omit the flag for exact comparisons against a baseline with the same characters.
-The benchmark also checks live appearance and compass changes and times redraws.
-Its timings include the DOM update and exclude the subsequent browser paint.
-
-Use `node scripts/test-here-3d-browser.js c2e06735b` for default SVG parity.
-Append `--webgl` to test at device scale factor 3, compare the retained SVG
-layers and time consecutive camera movements. It also checks rotation and forced
+run `node scripts/test-here-3d-browser.js 272428c13 --landscape` for comparison
+against Phase 4. It compares avatar identity and yaw on simulated slopes, and
+unchanged road geometry, water, patch outlines, quest and player overlays on
+flat ground. Omit `--landscape` for exact comparisons with a matching art revision.
+Timings include the DOM update and exclude the subsequent browser paint.
+Append `--webgl` to test at device scale factor 3 and time consecutive camera
+movements on the GPU terrain backend. It also checks rotation and forced
 context loss. Desktop emulation cannot establish phone frame rate or energy use.
 Before changing the default, check a physical phone in portrait and landscape,
 pinch and orbit at several zooms, switch modes, background and resume, and
 compare sustained frame times, thermal behavior and battery drain against SVG.
 
-On a clean working tree, `git switch codex/here-3d-characters` returns to
-Phase 3. Switch back with `git switch codex/here-3d-webgl` and reload.
+On a clean working tree, `git switch codex/here-3d-webgl` returns to
+Phase 4. Switch back with `git switch codex/here-3d-landscape` and reload.

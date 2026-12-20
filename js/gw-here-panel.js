@@ -17,6 +17,7 @@
   ];
 
   const HERE_MAP_3D_STORAGE_KEY = "gw_here_map_3d_enabled";
+  const hereLook = new URLSearchParams(window.location.search).get("look");
   const HERE_ELEVATION_STORAGE_KEY = "gw_here_elevation_cache_v1";
   const HERE_ELEVATION_ENDPOINT = "/.netlify/functions/get-elevation";
   const HERE_ELEVATION_SAMPLE_CELLS = 24;
@@ -2381,7 +2382,10 @@
     const { samples, ridgeBands } = collectHereElevationSamples(bounds, headingRad, origin);
     queueHereElevationSamples(samples);
 
-    const originM = getHereElevationMeters(origin.ix + 0.5, origin.iy + 0.5);
+    const metersAt = window.GridWildHereWorld.elevationSampler(
+      HERE_ELEVATION_SAMPLE_CELLS, getHereElevationMeters
+    );
+    const originM = metersAt(origin.ix + 0.5, origin.iy + 0.5);
     const localElevations = [
       [origin.ix + 0.5, origin.iy + 0.5],
       [(bounds.minIx + bounds.maxIx + 1) / 2, (bounds.minIy + bounds.maxIy + 1) / 2],
@@ -2390,7 +2394,7 @@
       [bounds.minIx + 0.5, bounds.maxIy + 0.5],
       [bounds.maxIx + 0.5, bounds.minIy + 0.5]
     ]
-      .map((point) => getHereElevationMeters(point[0], point[1]))
+      .map((point) => metersAt(point[0], point[1]))
       .filter(Number.isFinite)
       .sort((a, b) => a - b);
 
@@ -2399,21 +2403,6 @@
       : localElevations.length
         ? localElevations[Math.floor(localElevations.length / 2)]
         : null;
-
-    // Adjacent vertices share a 24-cell DEM sample. Keep this lookup local
-    // to the frame so newly downloaded elevations are used on the next draw.
-    const columns = new Map();
-    function metersAt(ix, iy) {
-      const x = Math.round(ix / HERE_ELEVATION_SAMPLE_CELLS);
-      const y = Math.round(iy / HERE_ELEVATION_SAMPLE_CELLS);
-      let column = columns.get(x);
-      if (!column) {
-        column = new Map();
-        columns.set(x, column);
-      }
-      if (!column.has(y)) column.set(y, getHereElevationMeters(ix, iy));
-      return column.get(y);
-    }
 
     function zAt(ix, iy) {
       if (!Number.isFinite(baseM)) return 0;
@@ -2533,6 +2522,7 @@
       player: readHerePlayer(userCell, heading),
       elevation: elevationModel,
       sky: state,
+      look: hereLook,
       featureTier,
       expanded: hudFov.expanded,
       largeFrame: largeFeatureFrame,

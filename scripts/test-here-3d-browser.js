@@ -2,6 +2,8 @@
 // node scripts/test-here-3d-browser.js [baseline-commit]
 // Append --compare-world to ignore only the replaced avatar when comparing to Phase 2.
 // Append --webgl for accelerated terrain against the specified SVG baseline.
+// --landscape compares the same backend across art revisions, checking
+// unchanged map overlays on flat terrain and avatar identity on slopes.
 // The local walk simulator reads public map tiles and uses a disposable account.
 /* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
 const fs = require("node:fs");
@@ -13,6 +15,7 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv[2];
 const webgl = process.argv.includes("--webgl");
+const landscape = process.argv.includes("--landscape");
 const current = fs.readFileSync(file, "utf8");
 const atBaseline = (path) =>
   execFileSync("git", ["show", baseline + ":" + path], { encoding: "utf8" });
@@ -23,19 +26,25 @@ function referenceProbe() {
   const panel = atBaseline(file);
   if (!panel.includes("window.GridWildHereWorld")) return probe(panel, "drawReference");
   const svg = atBaseline("js/gw-here-svg.js");
+  const art = svg.includes("window.GridWildHereLandscape")
+    ? atBaseline("js/gw-here-landscape.js")
+    : "";
+  const gpu = landscape && webgl ? atBaseline("js/gw-here-webgl.js") : "";
   const figure = svg.includes("window.GridWildHereCharacter")
     ? atBaseline("js/gw-field-portrait.js") + "\n" + atBaseline("js/gw-here-character.js")
     : "";
   const source = panel
-    .replaceAll("window.GridWildHereWebGL", "null")
+    .replaceAll("window.GridWildHereWebGL", gpu ? "modules.GridWildHereWebGL" : "null")
     .replaceAll("window.GridWildHereWorld", "modules.GridWildHereWorld")
     .replaceAll("window.GridWildHereSvg", "modules.GridWildHereSvg");
   return `(() => {
-    const modules = {};
+    const modules = {devicePixelRatio:window.devicePixelRatio};
     ((window) => {
       ${atBaseline("js/gw-here-world.js")}
       ${figure}
+      ${art}
       ${svg}
+      ${gpu}
     })(modules);
     ${probe(source, "drawReference")}
   })();`;
@@ -150,7 +159,7 @@ async function main() {
       await page.evaluate((z) => map.setZoom(z, { animate: false }), z);
       await page.waitForTimeout(2200);
       const report = await page.evaluate(
-        async ({ compareWorld, webgl }) => {
+        async ({ compareWorld, webgl, landscape }) => {
           const scene = document.querySelector("#gwHereImmersiveViewport");
           const inset = document.getElementById("gwHereMap");
           const ref = window.drawReference,
@@ -167,7 +176,24 @@ async function main() {
             buildings: GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings
               .length
           };
-          const snapshot = (el) => {
+          const snapshot = (el, hills) => {
+            if (landscape) {
+              const player = el.querySelector("[data-character]");
+              if (!player) throw Error("Missing character");
+              if (hills) return player.dataset.character + player.dataset.yaw;
+              const routes = Array.from(el.querySelectorAll('[data-layer^="osm-"] path'), (node) =>
+                node.getAttribute("d")
+              );
+              return (
+                routes.join("|") +
+                Array.from(
+                  el.querySelectorAll(
+                    '[data-character], [data-layer="osm-water"], [data-layer="patch-outline"], [data-layer="quest-target-3d"]'
+                  ),
+                  (node) => node.outerHTML
+                ).join("")
+              );
+            }
             if (webgl) {
               return Array.from(
                 el.querySelectorAll(
@@ -185,7 +211,7 @@ async function main() {
           const compare = (...args) => {
             const el = args[4] && args[4] !== "immersive" ? inset : scene;
             if (ref) ref(...args);
-            const before = ref && snapshot(el);
+            const before = ref && snapshot(el, args[5]);
             // WebGL moves its one canvas between hosts. The controls must survive.
             const thumbnail = webgl ? inset.lastElementChild : inset.firstElementChild;
             now(...args);
@@ -205,7 +231,12 @@ async function main() {
               throw Error("Hidden thumbnail was rebuilt");
             if (!el.querySelector("[data-character] path"))
               throw Error("Missing explorer geometry");
-            const after = snapshot(el);
+            const after = snapshot(el, args[5]);
+            if (
+              landscape &&
+              (!el.querySelector('[id="gwCrown0"]') || /NaN|Infinity/.test(el.innerHTML))
+            )
+              throw Error("Invalid landscape");
             if (!el.querySelector("svg") || (ref && before !== after)) {
               let i = 0;
               while (i < before.length && before[i] === after[i]) i++;
@@ -255,7 +286,7 @@ async function main() {
             }
           return { ...stats, beforeMs: median(samples.before), currentMs: median(samples.after) };
         },
-        { compareWorld: process.argv.includes("--compare-world"), webgl }
+        { compareWorld: process.argv.includes("--compare-world"), webgl, landscape }
       );
       console.log(report);
       assert.ok(report.hidden && report.avatar && report.terrain > 0);

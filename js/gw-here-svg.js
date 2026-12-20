@@ -11,12 +11,16 @@
       ? require("./gw-here-character")
       : window.GridWildHereCharacter;
   const HERE_3D_PATCH_MAX_LABELS = 5;
+  const landscape =
+    typeof module !== "undefined" && module.exports
+      ? require("./gw-here-landscape")
+      : window.GridWildHereLandscape;
   const HERE_3D_ROAD_MAX_LABELS = 8;
   const HERE_3D_PLACE_MAX_LABELS = 10;
   const HERE_3D_BUILDING_MAX_FEATURES = 96;
   const HERE_3D_BARRIER_MAX_EDGES = 160;
   const HERE_3D_GROUND_DETAIL_MAX_MARKS = 180;
-  const HERE_3D_GROUND_MAX_QUADS = 720;
+  const HERE_3D_GROUND_MAX_QUADS = 1024;
   const HERE_3D_TREE_MAX_SPRITES = 104;
 
   function esc(value) {
@@ -243,9 +247,9 @@
     const count = Math.round(18 + alpha * 30);
     const stars = [];
     for (let i = 0; i < count; i++) {
-      const hx = stableHash(`sky-star-x:${i}`);
-      const hy = stableHash(`sky-star-y:${i}`);
-      const hr = stableHash(`sky-star-r:${i}`);
+      const hx = Math.imul(i + 1, 0x9e3779b1) >>> 0;
+      const hy = Math.imul(hx ^ (hx >>> 16), 0x85ebca6b) >>> 0;
+      const hr = Math.imul(hy ^ (hy >>> 13), 0xc2b2ae35) >>> 0;
       const x = ((hx % 1000) / 1000) * width;
       const y = 5 + ((hy % 1000) / 1000) * height * 0.36;
       const r = 0.22 + ((hr % 100) / 100) * 0.55;
@@ -256,8 +260,9 @@
     return `<g data-layer="sky-stars">${stars.join("")}</g>`;
   }
 
-  function renderHereSky(width, height, headingDeg, state) {
+  function renderHereSky(width, height, headingDeg, state, art) {
     const theme = hereSkyTheme(state.phase, state.sun.altitudeDeg);
+    if (state.phase === "day") [theme.top, theme.mid, theme.horizon] = art.sky;
     const sunPoint = hereSkyPoint(state.sun, width, height, headingDeg);
     const moonPoint = hereSkyPoint(state.moon, width, height, headingDeg);
     const sunVisible = state.sun.altitudeDeg > -12;
@@ -278,8 +283,9 @@
       defs: `
           <linearGradient id="gwHereSkyGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stop-color="${theme.top}"></stop>
-            <stop offset="0.55" stop-color="${theme.mid}"></stop>
-            <stop offset="1" stop-color="${theme.horizon}"></stop>
+            <stop offset="0.29" stop-color="${theme.mid}"></stop>
+            <stop offset="0.46" stop-color="${theme.horizon}"></stop>
+            <stop offset="0.72" stop-color="${theme.mid}"></stop>
           </linearGradient>
           <radialGradient id="gwHereSunsetGlow" cx="${glowX}" cy="${glowY}" r="${(height * 0.46).toFixed(1)}" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="rgba(255,193,104,${(0.48 + theme.sunsetGlow * 0.34).toFixed(3)})"></stop>
@@ -294,7 +300,7 @@
         ${renderHereSkyStars(width, height, theme.starOpacity)}
         ${sunVisible ? `<g data-layer="sun" aria-label="Sun"><circle cx="${sunPoint.x.toFixed(1)}" cy="${sunPoint.y.toFixed(1)}" r="${(sunR * 2.6).toFixed(1)}" fill="rgba(255,201,99,${(0.12 * sunOpacity).toFixed(3)})"></circle><circle cx="${sunPoint.x.toFixed(1)}" cy="${sunPoint.y.toFixed(1)}" r="${sunR.toFixed(1)}" fill="rgba(255,220,129,${(0.84 * sunOpacity).toFixed(3)})" stroke="rgba(255,248,220,${(0.46 * sunOpacity).toFixed(3)})" stroke-width="0.7"></circle></g>` : ""}
         ${moonVisible ? `<g data-layer="moon" aria-label="Moon" opacity="${moonOpacity.toFixed(3)}"><circle cx="${moonPoint.x.toFixed(1)}" cy="${moonPoint.y.toFixed(1)}" r="${moonR.toFixed(1)}" fill="rgba(232,236,218,${moonLit.toFixed(3)})" stroke="rgba(255,255,235,0.54)" stroke-width="0.55"></circle><circle cx="${(moonPoint.x + (state.moonPhase - 0.5) * moonR * 1.7).toFixed(1)}" cy="${moonPoint.y.toFixed(1)}" r="${(moonR * 0.92).toFixed(1)}" fill="${theme.top}" opacity="${(0.22 + (1 - state.moonPhase) * 0.26).toFixed(3)}"></circle></g>` : ""}
-        <path d="M0 ${height * 0.34} C${(width * 0.25).toFixed(1)} ${height * 0.2} ${(width * 0.68).toFixed(1)} ${height * 0.2} ${width} ${height * 0.34} L${width} 0 L0 0 Z" fill="${theme.ground}"></path>
+        ${art.clouds(width, height)}
       `
     };
   }
@@ -367,7 +373,8 @@
     const headingRad = (headingDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
     const fovRad = (fovDeg * Math.PI) / 180;
-    const sky = renderHereSky(w, h, headingDeg, world.sky);
+    const art = landscape.create(world.look, world.sky, headingDeg);
+    const sky = renderHereSky(w, h, headingDeg, world.sky, art);
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
     const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
@@ -611,7 +618,10 @@
 
     // Painter order depends on horizontal distance along the camera heading
     // alone. Compute it once per cell, preserving row order for ties.
-    const sorted = cells
+    // GPU terrain is already depth-tested. Only the optional OSM details
+    // and fallback trees need painter ordering in that foreground.
+    const paintCells = terrainLayer ? cells.filter(item => item.osm || item.tree) : cells;
+    const sorted = paintCells
       .map((item) => ({ item, forward: worldToCamera(item.ix + 0.5, item.iy + 0.5).forward }))
       .sort((a, b) => a.forward - b.forward)
       .map((row) => row.item);
@@ -683,7 +693,12 @@
           const lift = cls === "trail" ? 0.33 : cls === "major" ? 0.52 : 0.43;
           const width =
             cls === "major" ? 2.7 : cls === "street" ? 2.1 : cls === "trail" ? 1.35 : 1.75;
-          const stroke = cls === "trail" ? "rgba(212,177,112,0.78)" : "rgba(108,96,86,0.86)";
+          const stroke =
+            cls === "trail"
+              ? "rgba(191,137,63,0.92)"
+              : art.atlas
+                ? "#715137"
+                : "rgba(95,84,75,0.92)";
           const core = cls === "trail" ? "rgba(255,231,163,0.72)" : "rgba(239,222,194,0.50)";
           const crossingGlow = isBridge || feature.crossing;
           const lineCap = feature.clipped ? "butt" : "round";
@@ -828,13 +843,15 @@
     }
 
     function renderGroundSurface() {
-      const maxDim = Math.max(widthCells, heightCells);
+      // Cover the buffered roads and buildings without extending heat beyond the data.
+      const area = featureRenderBounds;
+      const maxDim = Math.max(area.maxIx - area.minIx, area.maxIy - area.minIy) + 1;
       const step = Math.max(2, Math.ceil(maxDim / 28));
       const pad = step;
-      const startIx = Math.floor((renderBounds.minIx - pad) / step) * step;
-      const endIx = Math.ceil((renderBounds.maxIx + 1 + pad) / step) * step;
-      const startIy = Math.floor((renderBounds.minIy - pad) / step) * step;
-      const endIy = Math.ceil((renderBounds.maxIy + 1 + pad) / step) * step;
+      const startIx = Math.floor((area.minIx - pad) / step) * step;
+      const endIx = Math.ceil((area.maxIx + 1 + pad) / step) * step;
+      const startIy = Math.floor((area.minIy - pad) / step) * step;
+      const endIy = Math.ceil((area.maxIy + 1 + pad) / step) * step;
       const rows = [];
 
       for (let iy = startIy; iy < endIy; iy += step) {
@@ -843,29 +860,20 @@
           const cx = ix + step / 2;
           const cy = iy + step / 2;
           const lift = -0.16;
+          const a = terrainZAt(ix, iy, lift),
+            b = terrainZAt(ix + step, iy, lift);
+          const c = terrainZAt(ix, iy + step, lift),
+            d = terrainZAt(ix + step, iy + step, lift);
           const poly = [
-            project(ix, iy, terrainZAt(ix, iy, lift)),
-            project(ix + step, iy, terrainZAt(ix + step, iy, lift)),
-            project(ix + step, iy + step, terrainZAt(ix + step, iy + step, lift)),
-            project(ix, iy + step, terrainZAt(ix, iy + step, lift))
+            project(ix, iy, a),
+            project(ix + step, iy, b),
+            project(ix + step, iy + step, d),
+            project(ix, iy + step, c)
           ];
           if (!isVisiblePoly(poly)) continue;
-
-          const avgZ =
-            (terrainZAt(ix, iy) +
-              terrainZAt(ix + step, iy) +
-              terrainZAt(ix + step, iy + step) +
-              terrainZAt(ix, iy + step)) /
-            4;
-          const dist = distanceFromCamera(cx, cy);
-          const near = clamp(1 - dist / Math.max(12, maxDim * 0.62), 0, 1);
-          const alpha = 0.28 + near * 0.14;
-          const fill =
-            avgZ > 0.38
-              ? `rgba(92,106,70,${alpha.toFixed(3)})`
-              : avgZ < -0.26
-                ? `rgba(54,91,92,${(alpha * 0.92).toFixed(3)})`
-                : `rgba(61,91,67,${alpha.toFixed(3)})`;
+          const near = clamp(1 - distanceFromCamera(cx, cy) / Math.max(12, maxDim * 0.62), 0, 1);
+          const { rgb, alpha } = art.ground(ix, iy, step, a, b, c, d, near);
+          const fill = "rgba(" + rgb.join(",") + "," + alpha.toFixed(3) + ")";
           const strokeAlpha = 0.08;
 
           rows.push({
@@ -887,65 +895,149 @@
       `;
     }
 
-    function buildingWallFill(a, b, winding) {
-      const dx = b.ix - a.ix;
-      const dy = b.iy - a.iy;
-      const len = Math.max(1e-6, Math.hypot(dx, dy));
-      const nx = winding >= 0 ? dy / len : -dy / len;
-      const ny = winding >= 0 ? -dx / len : dx / len;
-      const lightX = Math.cos(headingRad - Math.PI * 0.62);
-      const lightY = Math.sin(headingRad - Math.PI * 0.62);
-      const light = clamp((nx * lightX + ny * lightY + 1) / 2, 0, 1);
-      const r = Math.round(82 + light * 38);
-      const g = Math.round(58 + light * 30);
-      const bChannel = Math.round(42 + light * 24);
-      return `rgba(${r},${g},${bChannel},${(0.58 + light * 0.14).toFixed(2)})`;
+    // Keep the avatar's silhouette and the next few steps readable. This is
+    // a screen-space overlap test, not a change to any map geometry.
+    const feet = inBounds(userCell)
+      ? project(
+          userCell.ix + 0.5,
+          userCell.iy + 0.5,
+          terrainZAt(userCell.ix + 0.5, userCell.iy + 0.5)
+        )
+      : null;
+    const clearance = largeFeatureFrame ? 42 : 23;
+    function obstructs(left, top, right, bottom, forward) {
+      return (
+        feet &&
+        forward <= feet.forward + 0.3 &&
+        left < feet.x + clearance * 0.44 &&
+        right > feet.x - clearance * 0.44 &&
+        top < feet.y + 3 &&
+        bottom > feet.y - clearance
+      );
     }
 
     function renderBuildingExtrusions() {
-      const maxRendered = largeFeatureFrame
-        ? Math.round(HERE_3D_BUILDING_MAX_FEATURES * 1.35 * featureTier.buildingScale)
-        : Math.round(HERE_3D_BUILDING_MAX_FEATURES * featureTier.buildingScale);
+      const maxRendered = Math.round(
+        HERE_3D_BUILDING_MAX_FEATURES * (largeFeatureFrame ? 1.35 : 1) * featureTier.buildingScale
+      );
       const rows = [];
-      for (const { ring, center, lift, winding, name } of world.buildings) {
+      let detailBudget = largeFeatureFrame ? 36 : 12;
+      for (const { ring, center, lift, winding, name, seed, roofShape } of world.buildings) {
+        if (rows.length >= maxRendered) break;
         const base = ring.map((point) => terrainPoint(point, 0.025));
-        const top = ring.map((point) => terrainPoint(point, lift));
-        if (!isVisiblePoly(base.concat(top))) continue;
-
+        // Level the eaves on sloped ground and keep them above the highest corner.
+        let roofZ = terrainZAt(center.ix, center.iy, lift);
+        if (elevationModel.hasElevation)
+          for (const p of ring) roofZ = Math.max(roofZ, terrainZAt(p.ix, p.iy, 0.18));
+        const roof = ring.map((p) => project(p.ix, p.iy, roofZ));
+        if (!isVisiblePoly(base) && !isVisiblePoly(roof)) continue;
+        let closest = Infinity,
+          left = Infinity,
+          right = -Infinity,
+          top = Infinity,
+          bottom = -Infinity;
+        for (const p of base.concat(roof)) {
+          closest = Math.min(closest, p.forward);
+          left = Math.min(left, p.x);
+          right = Math.max(right, p.x);
+          top = Math.min(top, p.y);
+          bottom = Math.max(bottom, p.y);
+        }
+        const depth = worldToCamera(center.ix, center.iy).forward;
+        const fade = obstructs(left, top, right, bottom, closest);
+        const detailed = right - left > 10 && bottom - top > 6 && detailBudget > 0 && !fade;
+        if (detailed) detailBudget--;
         const walls = [];
         for (let i = 0; i < ring.length; i++) {
           const j = (i + 1) % ring.length;
-          if (Math.hypot(ring[i].ix - ring[j].ix, ring[i].iy - ring[j].iy) < 1e-4) continue;
-          const wall = [top[i], top[j], base[j], base[i]];
-          if (!isVisiblePoly(wall)) continue;
+          const a = roof[i],
+            b = roof[j],
+            c = base[j],
+            d = base[i];
+          const dx = b.x - a.x,
+            dy = b.y - a.y;
+          // Reject rear-facing walls before allocating any paths.
+          if (winding * (dx * (d.y - a.y) - dy * (d.x - a.x)) <= 0.01) continue;
+          const fill = art.wall(seed, ring[j].ix - ring[i].ix, ring[j].iy - ring[i].iy, winding);
+          const width = Math.hypot(dx, dy);
+          const height = Math.min(d.y - a.y, c.y - b.y);
+          let windows = "";
+          if (detailed && width > 8 && height > 4 && !lightweightMotion) {
+            const floors = Math.min(3, Math.max(1, Math.floor(height / 6)));
+            const color = art.daylight < 0.4 && (seed + i) % 3 ? "#ffcf78" : art.ink;
+            const path = [];
+            for (let k = 0; k < floors; k++) {
+              const t = ((k + 0.54) / floors) * 0.82;
+              const x = a.x + (d.x - a.x) * t,
+                y = a.y + (d.y - a.y) * t;
+              const ux = b.x + (c.x - b.x) * t - x,
+                uy = b.y + (c.y - b.y) * t - y;
+              path.push(
+                "M" +
+                  (x + 0.13 * ux).toFixed(1) +
+                  " " +
+                  (y + 0.13 * uy).toFixed(1) +
+                  "l" +
+                  (0.74 * ux).toFixed(1) +
+                  " " +
+                  (0.74 * uy).toFixed(1)
+              );
+            }
+            windows = `<path d="${path.join("")}" fill="none" stroke="${color}" stroke-dasharray="1.45 2.3" stroke-width="${Math.min(2, (height / floors) * 0.29).toFixed(1)}" opacity=".73"/>`;
+          }
           walls.push({
-            depth: (top[i].forward + top[j].forward + base[j].forward + base[i].forward) / 4,
-            markup: `<polygon points="${pointsAttr(wall)}" fill="${buildingWallFill(ring[i], ring[j], winding)}" stroke="rgba(45,35,27,0.18)" stroke-width="0.22" stroke-linejoin="round"></polygon>`
+            depth: (a.forward + b.forward) * 0.5,
+            markup: `<polygon points="${pointsAttr([a, b, c, d])}" fill="${fill}" stroke="${art.ink}" stroke-width="${art.atlas ? 0.52 : 0.23}"/>${windows}`
           });
         }
-
+        const roofFill = art.roof(seed);
+        let facets = "";
+        // A peaked roof only fits a simple convex footprint. Complex rings
+        // retain the actual outline without connecting across courtyards.
+        if (
+          detailed &&
+          ring.length === 4 &&
+          roofShape !== "flat" &&
+          ring.every((p, i) => {
+            const q = ring[(i + 1) % 4],
+              r = ring[(i + 2) % 4];
+            return (
+              ((q.ix - p.ix) * (r.iy - q.iy) - (q.iy - p.iy) * (r.ix - q.ix)) * winding > 0.001
+            );
+          })
+        ) {
+          const peak = project(center.ix, center.iy, roofZ + Math.min(0.42, lift * 0.35));
+          for (let i = 0; i < 4; i++) {
+            const j = (i + 1) % 4,
+              p = ring[i],
+              q = ring[j];
+            const dx = q.ix - p.ix,
+              dy = q.iy - p.iy;
+            const lit = (winding * (dy * art.lx - dx * art.ly)) / Math.hypot(dx, dy);
+            facets += `<polygon points="${pointsAttr([roof[i], roof[j], peak])}" fill="${lit > 0 ? "#ffe3a5" : "#25182b"}" opacity="${(0.07 + Math.abs(lit) * 0.25).toFixed(2)}"/>`;
+          }
+        }
+        let shadow = "";
+        if (!fade && !lightweightMotion && right - left > 4) {
+          const reach = Math.min(1.8, lift * art.shadowLength);
+          const cast = ring.map((p) =>
+            project(p.ix - art.lx * reach, p.iy - art.ly * reach, terrainZAt(p.ix, p.iy, 0.02))
+          );
+          shadow = `<polygon points="${pointsAttr(cast)}" fill="#192434" opacity=".22"/>`;
+        }
         rows.push({
-          depth: worldToCamera(center.ix, center.iy, terrainZAt(center.ix, center.iy, lift))
-            .forward,
-          markup: `
-            <g data-layer="buildings" aria-label="${esc(name)}">
-              <polygon points="${pointsAttr(base)}" fill="rgba(0,0,0,0.14)"></polygon>
-              ${walls
-                .sort((a, b) => a.depth - b.depth)
-                .map((wall) => wall.markup)
-                .join("")}
-              <polygon points="${pointsAttr(top)}" fill="rgba(154,112,76,0.78)" stroke="rgba(255,226,181,0.42)" stroke-width="0.45" stroke-linejoin="round"></polygon>
-            </g>
-          `
+          depth,
+          shadow,
+          markup: `<g data-layer="buildings" aria-label="${esc(name)}" opacity="${fade ? 0.24 : 0.96}">
+          ${walls
+            .sort((a, b) => b.depth - a.depth)
+            .map((row) => row.markup)
+            .join("")}
+          <polygon points="${pointsAttr(roof)}" fill="${roofFill}" stroke="${art.atlas ? art.ink : "#f7dfb4"}" stroke-width="${art.atlas ? 0.6 : 0.36}"/>${facets}</g>`
         });
-
-        if (rows.length >= maxRendered) break;
       }
-
-      return rows
-        .sort((a, b) => a.depth - b.depth)
-        .map((row) => row.markup)
-        .join("");
+      rows.sort((a, b) => b.depth - a.depth);
+      return rows.map((row) => row.shadow).join("") + rows.map((row) => row.markup).join("");
     }
 
     function renderHabitatPolygons() {
@@ -1148,42 +1240,10 @@
     }
 
     function treeSpriteAt(ix, iy, cls, seed) {
-      const p = project(ix, iy, terrainZAt(ix, iy, cls === "scrub" ? 0.52 : 0.7));
-      if (p.x < -22 || p.x > w + 22 || p.y < -24 || p.y > h + 22) return null;
-
-      const scaleFactor = cls === "scrub" ? 0.125 : cls === "cemetery" ? 0.145 : 0.17;
-      const r = clamp(p.scale * scaleFactor, cls === "scrub" ? 1.7 : 2.1, 6.1);
-      const lean = (((seed >> 4) % 9) - 4) * r * 0.035;
-      const palette =
-        cls === "scrub"
-          ? {
-              trunk: "rgba(100,74,42,0.58)",
-              fill: "rgba(117,166,84,0.64)",
-              stroke: "rgba(210,231,166,0.17)"
-            }
-          : cls === "cemetery"
-            ? {
-                trunk: "rgba(88,72,48,0.62)",
-                fill: "rgba(105,157,92,0.66)",
-                stroke: "rgba(222,230,190,0.18)"
-              }
-            : {
-                trunk: "rgba(91,66,38,0.72)",
-                fill: cls === "park" ? "rgba(100,177,100,0.68)" : "rgba(78,160,94,0.74)",
-                stroke: "rgba(199,235,167,0.2)"
-              };
-      const x = p.x;
-      const y = p.y;
-
-      return {
-        depth: p.forward,
-        markup: `
-          <g data-layer="tree">
-            <line x1="${x.toFixed(1)}" y1="${(y + r * 1.18).toFixed(1)}" x2="${(x + lean).toFixed(1)}" y2="${(y + r * 0.12).toFixed(1)}" stroke="${palette.trunk}" stroke-width="${Math.max(0.6, r * 0.25).toFixed(2)}" stroke-linecap="round"></line>
-            <polygon points="${(x + lean).toFixed(1)},${(y - r).toFixed(1)} ${(x + r * 1.12).toFixed(1)},${(y - r * 0.02).toFixed(1)} ${(x + r * 0.42).toFixed(1)},${(y + r * 0.98).toFixed(1)} ${(x - r * 0.54).toFixed(1)},${(y + r * 0.84).toFixed(1)} ${(x - r * 1.12).toFixed(1)},${(y - r * 0.08).toFixed(1)}" fill="${palette.fill}" stroke="${palette.stroke}" stroke-width="0.4" stroke-linejoin="round"></polygon>
-          </g>
-        `
-      };
+      const p = project(ix, iy, terrainZAt(ix, iy, 0.025));
+      if (p.x < -18 || p.x > w + 18 || p.y < -5 || p.y > h + 30) return null;
+      const fade = obstructs(p.x - 8, p.y - 22, p.x + 8, p.y, p.forward);
+      return { depth: p.forward, markup: art.tree(p, cls, seed, fade, !largeFeatureFrame) };
     }
 
     function renderTreeSprites() {
@@ -1220,7 +1280,7 @@
       return `
         <g data-layer="trees">
           ${rows
-            .sort((a, b) => a.depth - b.depth)
+            .sort((a, b) => b.depth - a.depth)
             .map((row) => row.markup)
             .join("")}
         </g>
@@ -1699,9 +1759,10 @@
         <title>Here 3D viewport with ${sky.title}</title>
         <defs>
           ${terrainLayer ? "" : sky.defs}
+          ${art.symbols()}
           <radialGradient id="gwHereViewportVignette" cx="50%" cy="54%" r="66%">
             <stop offset="58%" stop-color="rgba(6,8,8,0)"></stop>
-            <stop offset="100%" stop-color="rgba(6,8,8,0.82)"></stop>
+            <stop offset="100%" stop-color="rgba(6,8,8,0.46)"></stop>
           </radialGradient>
           <linearGradient id="gwHereQuestBeam" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stop-color="rgba(224,86,78,0)"></stop>
