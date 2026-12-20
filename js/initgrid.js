@@ -1536,7 +1536,8 @@ function mergeSquareGeneraRecords(squareRecords) {
       const family = g?.family_name || "Unknown";
       const genus = g?.genus_name || "Unknown";
 
-      const key = [iconic, order, family, genus].join("||");
+      // The displayed label can be a common name shared by unrelated taxa.
+      const key = [iconic, order, family, genus, g?.served_rank, g?.served_taxon_key].join("||");
 
       if (!genusMap.has(key)) {
         genusMap.set(key, {
@@ -1544,6 +1545,8 @@ function mergeSquareGeneraRecords(squareRecords) {
           order_name: order,
           family_name: family,
           genus_name: genus,
+          served_rank: g?.served_rank,
+          served_taxon_key: g?.served_taxon_key,
           count: 0,
           month_counts: new Array(12).fill(0)
         });
@@ -4313,7 +4316,8 @@ function bindCladogramInteractions() {
     if (!nextNode.children || nextNode.children.length === 0) {
       const genusName = nextNode.name || nextNode.label || nextNode.genus_name || "";
       if (genusName && window.GridWildGenusCodex) {
-        window.GridWildGenusCodex.open(genusName);
+        const rows = window.GridWildSeasonalityFilter?.filterGeneraRows?.(state.genera) || state.genera;
+        window.GridWildGenusCodex.open(genusName, { rows });
       }
       return;
     }
@@ -4458,6 +4462,7 @@ window.updateHudCladogram = async function updateHudCladogram() {
     const tree = annotateTreePaths(finalizeTree(rawTree));
 
     window.__gwCladoState.fullTree = tree;
+    window.__gwCladoState.genera = mergedRecord.genera;
     window.__gwCladoState.currentNodePath = "root";
     window.__gwCladoState.pathStack = [];
 

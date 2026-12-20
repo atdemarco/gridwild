@@ -237,6 +237,7 @@
       common_name: obs.com || "",
       scientific_name: obs.sci || "",
       genus_name: obs.gen || "",
+      taxon_rank: obs.r || "",
       iconic_taxon_name: obs.icon || "Unknown",
       uri: id ? `https://www.inaturalist.org/observations/${encodeURIComponent(id)}` : null,
       photo_url: photoSquare,
@@ -262,6 +263,7 @@
       sci: unpacked.scientific_name || "",
       com: unpacked.common_name || "",
       gen: unpacked.genus_name || "",
+      ...(unpacked.taxon_rank ? { r: unpacked.taxon_rank } : {}),
       icon: unpacked.iconic_taxon_name || "Unknown"
     };
 
@@ -386,6 +388,7 @@
 
       // Codex lookup field
       genus_name: genusName,
+      taxon_rank: taxon.rank || "",
 
       iconic_taxon_name: taxon.iconic_taxon_name || "Unknown",
       uri: obs.uri || null,

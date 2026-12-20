@@ -157,7 +157,7 @@
   const CODEX_BASE_URL = "assets/genuscodex/";
   const CODEX_MANIFEST_URL = `${CODEX_BASE_URL}genus-codex-manifest.json`;
 
-  const GENERA = {};
+  const GENERA = Object.create(null);
   let codexLoadPromise = null;
 
   function basename(path) {
@@ -194,20 +194,23 @@
       );
 
       for (const batch of batches) {
-        Object.assign(GENERA, batch);
+        for (const [key, raw] of Object.entries(batch)) GENERA[key] = accountFor(raw);
       }
 
+      // National coverage includes genera absent from the original regional batches.
+      for (const genus of Object.keys(window.GridWildGenusAccounts || {})) {
+        GENERA[genus] ??= accountFor({ genus });
+      }
       window.__gwGenusCodexLoaded = true;
       console.log(`GridWild Genus Codex loaded: ${Object.keys(GENERA).length} genera`);
 
       return GENERA;
-    })();
+    })().catch((err) => {
+      codexLoadPromise = null;
+      throw err;
+    });
 
     return codexLoadPromise;
-  }
-
-  function genus(genus, common, family, badge, fieldMarks, lore, facts, thumbUrl = "") {
-    return { genus, common, family, badge, fieldMarks, lore, facts, thumbUrl };
   }
 
   function injectStyles() {
@@ -218,405 +221,599 @@
       .gw-codex-backdrop {
         position: fixed;
         inset: 0;
-        z-index: 99997;
-        background:
-          radial-gradient(circle at 50% 18%, rgba(255,255,255,0.10), transparent 34%),
-          rgba(13, 20, 15, 0.78);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 18px;
+        z-index: 100005;
+        background: rgba(16, 13, 10, .78);
+        display: grid;
+        place-items: center;
+        grid-template-columns: minmax(0, 1fr);
+        padding: 10px;
         box-sizing: border-box;
-        color: #fff7df;
       }
 
       .gw-codex-card {
-        width: min(450px, 96vw);
-        max-height: min(760px, 92vh);
-        border-radius: 26px;
-        padding: 18px 16px 14px;
+        --gold: #f2cf86;
+        --line: rgba(230,193,120,.31);
+        color: #fff4d9;
+        width: min(462px, 100%);
+        max-height: min(820px, 94vh);
+        max-height: min(820px, 94dvh);
+        border-radius: 20px;
+        padding: 0 15px;
         box-sizing: border-box;
-        background:
-          linear-gradient(180deg, rgba(52, 73, 46, 0.98), rgba(24, 35, 25, 0.99)),
-          repeating-linear-gradient(45deg, rgba(255,255,255,0.035) 0 2px, transparent 2px 8px);
-        border: 2px solid rgba(240, 207, 132, 0.76);
-        box-shadow: 0 24px 80px rgba(0,0,0,0.55);
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
+        background: linear-gradient(145deg, #332a1e, #201a14 55%, #2a2119);
+        border: 1px solid #c39e59;
+        box-shadow: inset 0 0 0 4px #20190e, 0 18px 70px #0008;
+        overflow: auto;
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+        container-type: inline-size;
       }
 
       .gw-codex-top {
         display: grid;
-        grid-template-columns: 86px 1fr;
-        gap: 12px;
+        grid-template-columns: 32% minmax(0, 1fr);
+        gap: 13px;
         align-items: center;
-        margin-bottom: 12px;
+        background: radial-gradient(ellipse at 0 0, #486044, transparent 80%), #253b30;
+        padding: 15px 15px 11px;
+        margin: 0 -15px;
       }
 
       .gw-codex-thumb {
-        width: 86px;
-        height: 86px;
-        border-radius: 18px;
-        background:
-          radial-gradient(circle at 30% 25%, rgba(255,255,255,0.18), transparent 34%),
-          linear-gradient(180deg, rgba(234,210,142,0.25), rgba(0,0,0,0.14));
-        border: 1px solid rgba(240,207,132,0.32);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #ffe7a3;
-        font-size: 30px;
-        font-weight: 900;
-        overflow: hidden;
-      }
-
-      .gw-codex-thumb img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-      }
-
-      .gw-codex-genus {
-        font-size: 31px;
-        line-height: 1;
-        font-weight: 950;
-        font-style: italic;
-        color: #ffe7a3;
-        text-shadow: 0 2px 0 rgba(0,0,0,0.25);
-      }
-
-      .gw-codex-common {
-        margin-top: 5px;
-        font-size: 14px;
-        font-weight: 800;
-        color: rgba(255,247,223,0.92);
-      }
-
-      .gw-codex-meta {
-        margin-top: 4px;
-        font-size: 11px;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: rgba(240,207,132,0.86);
-        font-weight: 900;
-      }
-
-      .gw-codex-lore {
-        min-height: 82px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        font-size: 21px;
-        line-height: 1.24;
-        font-weight: 850;
-        color: #fff7df;
-        padding: 8px 8px 12px;
-      }
-
-      .gw-codex-section-title {
-        font-size: 11px;
-        text-transform: uppercase;
-        letter-spacing: 0.10em;
-        color: rgba(240,207,132,0.95);
-        font-weight: 950;
-        margin: 6px 0 8px;
-      }
-
-      .gw-fieldmark-grid {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 8px;
-        margin-bottom: 10px;
-      }
-
-      .gw-fieldmark {
-        min-height: 126px;
-        border-radius: 16px;
-        background: rgba(255,255,255,0.08);
-        border: 1px solid rgba(240,207,132,0.18);
-        padding: 7px;
+        aspect-ratio: 1;
+        width: 100%;
         box-sizing: border-box;
-        text-align: center;
-      }
-
-      .gw-fieldmark-plate {
-        height: 52px;
+        overflow: hidden;
+        border: 1px solid var(--gold);
         border-radius: 12px;
-        background: rgba(255,247,223,0.92);
-        border: 1px solid rgba(0,0,0,0.16);
+        background: #16291f;
+        box-shadow: 0 3px 8px #0004;
+        place-items: center;
+        position: relative;
+      }
+      .gw-codex-thumb > a { position: absolute; inset: 0; }
+      .gw-codex-thumb img { width: 100%; height: 100%; object-fit: cover; }
+      .gw-codex-thumb svg { width: 89%; height: 89%; }
+      .gw-codex-credit {
+        margin: 0 -15px 12px;
+        padding: 2px 14px 9px;
+        font-size: 11px;
+        line-height: 1.35;
+        font-weight: 600;
+        color: #f1e1bb;
+        background: #253b30;
+        border-bottom: 1px solid var(--line);
+      }
+      .gw-codex-credit:empty { padding: 0; }
+      .gw-codex-credit a, .gw-codex-fact a { color: var(--gold); text-underline-offset: 2px; }
+      .gw-codex-genus {
+        font: italic bold 32px/1.08 Georgia, serif;
+        font-size: clamp(24px, 9cqw, 36px);
+        letter-spacing: -.025em;
+        color: #fff3cb;
+        margin: 4px 0;
+      }
+      .gw-codex-common { font-size: 15px; font-weight: 800; }
+      .gw-codex-meta, .gw-codex-section-title {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: .09em;
+        color: var(--gold);
+        font-weight: 900;
+      }
+      .gw-codex-section-title {
         display: flex;
         align-items: center;
-        justify-content: center;
-        margin-bottom: 6px;
-        overflow: hidden;
+        gap: 8px;
+        margin: 12px 0 6px;
       }
-
-      .gw-fieldmark-plate svg {
-        width: 100%;
-        height: 100%;
-      }
-
-      .gw-fieldmark-label {
-        color: #ffe7a3;
-        font-weight: 900;
-        font-size: 12px;
-        line-height: 1.05;
-      }
-
-      .gw-fieldmark-desc {
-        margin-top: 4px;
-        color: rgba(255,247,223,0.78);
-        font-size: 10.5px;
-        line-height: 1.18;
-      }
-
-      .gw-codex-fact {
-        margin-top: 4px;
-        border-radius: 17px;
-        padding: 12px;
-        background: rgba(0,0,0,0.18);
-        border: 1px solid rgba(240,207,132,0.20);
-        color: rgba(255,247,223,0.92);
-        font-size: 14px;
-        line-height: 1.28;
-      }
-
-      .gw-codex-dots {
+      .gw-codex-section-title::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+      .gw-codex-example { font-size: 15px; }
+      .gw-codex-example i { font: italic 16px Georgia, serif; color: #efd8a5; }
+      .gw-codex-lore { margin: 5px 0 10px; font-size: 15px; line-height: 1.4; }
+      .gw-fieldmark-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+      .gw-codex-card .gw-fieldmark {
         display: flex;
-        justify-content: center;
-        gap: 7px;
-        margin: 12px 0;
+        flex-direction: column;
+        align-items: stretch;
+        background: #3a3023;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        text-align: center;
+        font: inherit;
+        padding: 4px 4px 8px;
+        box-sizing: border-box;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
-
-      .gw-codex-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 999px;
-        background: rgba(255,255,255,0.35);
-      }
-
-      .gw-codex-dot.active {
-        width: 24px;
-        background: #ffe082;
-      }
-
-      .gw-codex-actions {
+      .gw-codex-card button.gw-fieldmark { cursor: pointer; }
+      .gw-codex-card button.gw-fieldmark:hover { border-color: var(--gold); }
+      .gw-fieldmark-plate {
         display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
-        gap: 9px;
+        place-items: center;
+        overflow: hidden;
+        border-radius: 8px;
+        background: #fff3d6;
+        height: clamp(46px, 17cqw, 69px);
+        color: #283427;
+        margin-bottom: 6px;
       }
-
-      .gw-codex-btn {
-        border: 0;
-        border-radius: 999px;
-        min-height: 46px;
-        padding: 11px 12px;
+      .gw-fieldmark-plate svg { width: 100%; height: 100%; min-height: 0; }
+      .gw-fieldmark-plate svg text { display: none; }
+      .gw-fieldmark-label { color: var(--gold); font-weight: 900; font-size: 13px; line-height: 1.15; }
+      .gw-fieldmark-desc { display: block; color: #eee2c9; font-size: 12px; line-height: 1.25; margin-top: 4px; }
+      .gw-codex-fact {
+        margin-top: 12px;
+        padding: 2px 0 2px 10px;
+        border-left: 2px solid #c19b57;
+        color: #efe1c6;
         font-size: 14px;
-        font-weight: 900;
-        cursor: pointer;
+        line-height: 1.4;
       }
-
-      .gw-codex-btn.primary {
-        background: #ffe082;
-        color: #21301f;
-        box-shadow: 0 6px 0 rgba(0,0,0,0.28);
+      .gw-codex-fact a { display: inline-block; font-weight: 700; }
+      .gw-codex-season {
+        margin-top: 12px;
+        padding: 10px;
+        background: #171510;
+        border: 1px solid var(--line);
+        border-radius: 12px;
       }
-
-      .gw-codex-btn.secondary {
-        background: rgba(255,255,255,0.12);
-        color: #fff7df;
-        border: 1px solid rgba(255,255,255,0.18);
+      .gw-season-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; color: var(--gold); font-size: 12px; }
+      .gw-season-heading output { color: #eee2c9; }
+      .gw-months { display: grid; grid-template-columns: repeat(12, minmax(0,1fr)); margin: 8px 0 4px; }
+      .gw-months .gw-month {
+        padding: 0; border: 0; border-radius: 4px; color: #e8d6b1;
+        background: transparent; cursor: pointer; font: bold 11px/18px system-ui, sans-serif;
+        min-width: 0; min-height: 0;
       }
-
-      @media (max-width: 420px) {
-        .gw-codex-card { padding: 15px 13px 13px; }
-        .gw-codex-genus { font-size: 27px; }
-        .gw-codex-lore { font-size: 18px; min-height: 72px; }
-        .gw-fieldmark-grid { gap: 6px; }
-        .gw-fieldmark { min-height: 118px; padding: 6px; }
+      .gw-months .gw-month:is(:hover,:focus-visible,.is-selected) { background: #ffe3ad24; color: white; }
+      .gw-months .gw-month:disabled { opacity: .36; cursor: default; }
+      .gw-month span { display: flex; align-items: end; height: 39px; border-bottom: 1px solid #a78e645e; }
+      .gw-month:disabled span { border-bottom-style: dashed; }
+      .gw-month i { width: 70%; margin: 0 auto; border-radius: 3px 3px 0 0; }
+      .gw-season-foot, .gw-codex-personal { font-size: 12px; color: #d6c9ad; }
+      .gw-codex-personal { margin-top: 8px; color: #c0dca3; }
+      .gw-local-share { margin-top: 7px; font-size: 13px; }
+      .gw-local-share strong { color: var(--gold); }
+      .gw-local-toggle { display: flex; gap: 6px; align-items: center; min-height: 42px; font-weight: bold; color: var(--gold); cursor: pointer; }
+      .gw-local-toggle input { width: 18px; height: 18px; accent-color: #c7a65f; }
+      .gw-codex-card.gw-discovery { padding-top: 18px; }
+      .gw-discovery p { margin: 8px 0; font-size: 14px; }
+      .gw-nearby-row, .gw-nearby-more {
+        width: 100%; min-height: 44px; padding: 8px 10px; margin-top: 5px;
+        border-radius: 10px; border: 1px solid var(--line); background: #44352280;
+        font: 13px/1.35 system-ui, sans-serif; color: #f1e3c9; cursor: pointer;
+      }
+      .gw-nearby-row {
+        display: grid; grid-template-columns: minmax(0,1fr) auto; text-align: left;
+        align-items: center; gap: 7px;
+      }
+      .gw-nearby-row strong, .gw-nearby-more { color: var(--gold); font-weight: 800; }
+      .gw-nearby-row small { display: block; color: #bed8a9; font-size: 12px; }
+      .gw-nearby-row:hover, .gw-nearby-more:hover { background: #49402d; }
+      .gw-comparison { padding-top: 16px; }
+      .gw-compare-tip { font-size: 15px; line-height: 1.35; margin: 7px 0 12px; }
+      .gw-compare-table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; color: inherit; font: inherit; }
+      .gw-compare-table thead th {
+        background: #253b30; padding: 9px 8px; font-size: 15px; line-height: 1.2; vertical-align: top;
+      }
+      .gw-compare-table thead th:first-child { border-top-left-radius: 10px; }
+      .gw-compare-table thead th:last-child { border-top-right-radius: 10px; }
+      .gw-compare-table th i { display: block; color: #f2dfb6; font: italic 14px/1.2 Georgia, serif; margin-top: 3px; }
+      .gw-compare-table tbody th {
+        padding: 5px; color: var(--gold); letter-spacing: .07em; text-transform: uppercase;
+        font-size: 11px; text-align: center; background: #4b3926;
+      }
+      .gw-compare-table td {
+        width: 50%; padding: 8px; font-size: 14px; line-height: 1.32; vertical-align: top; background: #19181299;
+      }
+      .gw-compare-table tr > * + * { border-left: 1px solid var(--line); }
+      .gw-compare-table svg { display: block; height: clamp(66px, 23cqw, 100px); width: 100%; background: #fff3d6; margin-bottom: 6px; border-radius: 7px; }
+      .gw-compare-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; text-align: center; font-size: 13px; }
+      .gw-compare-grid a { color: var(--gold); display: inline-block; padding: 8px 0; }
+      .gw-compare-photos summary { cursor: pointer; font-size: 14px; font-weight: bold; color: var(--gold); padding: 13px 0; }
+      .gw-compare-photos .gw-codex-thumb { margin-top: 6px; }
+      .gw-compare-photos .gw-codex-thumb a { padding: 0; }
+      .gw-compare-photos .gw-codex-credit { margin: 0; padding: 4px; background: transparent; border: 0; }
+      .gw-compare-photos .gw-codex-credit a { display: inline; padding: 0; }
+      .gw-codex-actions {
+        position: sticky; bottom: 0; margin: 8px -8px 0;
+        padding: 9px 8px 13px; background: #281f17;
+        display: flex; gap: 8px; border-radius: 0 0 14px 14px;
+      }
+      .gw-codex-actions .gw-codex-btn {
+        flex: 1 1 auto; box-sizing: border-box; display: grid; place-items: center;
+        text-align: center; padding: 8px 10px; min-height: 42px; text-decoration: none;
+        border-radius: 24px; font-size: 14px; font-weight: 850; cursor: pointer;
+      }
+      .gw-codex-btn.primary { background: var(--gold); color: #2c2118; border: 0; }
+      .gw-codex-btn.secondary { color: #f9eacd; border: 1px solid #a78e64; background: #3a3023; }
+      @container (max-width: 300px) {
+        .gw-fieldmark-label { font-size: 12px; }
+        .gw-codex-actions .gw-codex-btn { font-size: 13px; padding: 6px; }
+        .gw-codex-top { gap: 9px; }
       }
     `;
     document.head.appendChild(style);
   }
 
-  async function open(genusName, opts = {}) {
-    injectStyles();
+  // These were assigned across whole orders or families, including unrelated lookalikes.
+  const unreliableTags = new Set(["gills", "pores", "pollen_basket", "eyes_touching"]);
 
-    try {
-      await loadGenusCodex();
-    } catch (err) {
-      console.warn("GridWild Genus Codex failed to load; using fallback:", err);
-    }
-
-    const clean = normalizeGenus(genusName);
-    const rec = GENERA[clean] || makeFallbackGenus(clean || "Unknown");
-
-    let idx = 0;
-    const slides = rec.lore.slice(0, 3);
-    while (slides.length < 3) slides.push("This genus is waiting for a better field note.");
-
-    const root = document.createElement("div");
-    root.className = "gw-codex-backdrop";
-
-    const card = document.createElement("div");
-    card.className = "gw-codex-card";
-    root.appendChild(card);
-    document.body.appendChild(root);
-
-    root.addEventListener("click", (evt) => {
-      if (evt.target === root) root.remove();
-    });
-
-    function render() {
-      const marks = (rec.fieldMarks || [])
-        .slice(0, 3)
-        .map((k) => FIELD_MARKS[k])
-        .filter(Boolean);
-
-      card.innerHTML = `
-        <div class="gw-codex-top">
-          <div class="gw-codex-thumb">
-            ${rec.thumbUrl ? `<img src="${esc(rec.thumbUrl)}" alt="${esc(rec.genus)}">` : esc(rec.genus.slice(0, 1))}
-          </div>
-          <div>
-            <div class="gw-codex-genus">${esc(rec.genus)}</div>
-            <div class="gw-codex-common">${esc(rec.common || "Genus account")}</div>
-            <div class="gw-codex-meta">${esc(rec.family || "family unknown")} · ${esc(rec.badge || "Field Mark")}</div>
-          </div>
-        </div>
-
-        <div class="gw-codex-lore">${esc(slides[idx])}</div>
-
-        <div class="gw-codex-section-title">Field marks</div>
-        <div class="gw-fieldmark-grid">
-          ${
-            marks.length
-              ? marks.map(renderFieldMark).join("")
-              : renderFieldMark({
-                  label: "Placeholder",
-                  desc: "Add glossary tokens for this genus.",
-                  svg: simpleIconSvg("?", "placeholder")
-                })
-          }
-        </div>
-
-        <div class="gw-codex-section-title">Rotating field note</div>
-        <div class="gw-codex-fact">${esc(selectFact(rec, idx))}</div>
-
-        <div class="gw-codex-dots">
-          ${slides.map((_, i) => `<div class="gw-codex-dot ${i === idx ? "active" : ""}"></div>`).join("")}
-        </div>
-
-        <div class="gw-codex-actions">
-          <button class="gw-codex-btn secondary" id="gwCodexBack">${idx === 0 ? "Close" : "< Back"}</button>
-          <button class="gw-codex-btn secondary" id="gwCodexShuffle">Fact</button>
-          <button class="gw-codex-btn primary" id="gwCodexNext">${idx === slides.length - 1 ? "Done" : "Next >"}</button>
-        </div>
-      `;
-
-      document.getElementById("gwCodexBack").onclick = () => {
-        if (idx === 0) root.remove();
-        else {
-          idx -= 1;
-          render();
-        }
-      };
-
-      document.getElementById("gwCodexNext").onclick = () => {
-        if (idx >= slides.length - 1) root.remove();
-        else {
-          idx += 1;
-          render();
-        }
-      };
-
-      document.getElementById("gwCodexShuffle").onclick = () => {
-        render();
-      };
-    }
-
-    render();
+  function usefulNote(line) {
+    if (!line || line.length > 320 || line.length < 20 || !/[.!?]$/.test(line)) return false;
+    // Legacy excerpts are unreviewed. Keep them out of decisions about food or remedies.
+    if (/\b(?:edib\w*|inedible|eaten by humans|safe to eat|medicinal\w*|famine foods?|herbal remed\w*)\b/i.test(line)) return false;
+    if (/^(?:however,|nevertheless,|in contrast,|on the other hand,|a multitude of species)|\b(?:monophyletic|phylogenetic|taxonomists|cladistic|was reclassified)\b/i.test(line)) return false;
+    if (/\b(?:genus|genera)\b/i.test(line) && /\b(?:contains?|includes?|comprises?) (?:only |just )?(?:one|two|three|four|five|six|seven|eight|nine|ten) species\b/i.test(line)) return false;
+    if (/monotypic|monograph|taxonomic|synonym|first described|was originally|[ ]\.$/i.test(line)) return false;
+    if (/placed in the family|is best approached by|^Close (photographs|views) of|in this codex|^The genus is placed|^The (?:type species|genus name)|^It was (?:first )?described|^This (?:article|genus is a stub)|^The (?:generic |scientific )?name |^It is (?:the only|a genus)|\[|\{\{|https?:|placeholder|see below/i.test(line)) return false;
+    if (/^There (?:is|are) |^As of |^The genus was |(?:contains|includes|comprises|has) (?:about |over |around )?\d+|\d+ (?:described |known )?species/i.test(line)) return false;
+    return !(/\b(?:genus|genera)\b/i.test(line) && /(?:\bfamily\b|described by|erected by|commonly known|is a genus of)/i.test(line));
   }
 
-  function renderFieldMark(m) {
-    return `
-      <div class="gw-fieldmark">
-        <div class="gw-fieldmark-plate">${m.svg}</div>
-        <div class="gw-fieldmark-label">${esc(m.label)}</div>
-        <div class="gw-fieldmark-desc">${esc(m.desc)}</div>
-      </div>
-    `;
+  // Leave the generated source batches untouched. Project only player-facing data.
+  function accountFor(raw) {
+    const genus = raw.genus;
+    const example = window.GridWildGenusAccounts?.[genus];
+    const ambiguous = Boolean(raw.notes) && genus !== "Unknown";
+    const basic = { genus, common: "", family: "", fieldMarks: [], lore: [], ambiguous };
+    if (ambiguous || genus === "Unknown") return basic;
+
+    const name = raw.facts?.find((line) => line.startsWith('iNaturalist lists "') &&
+      line.endsWith(`" as a common name for ${genus}.`))?.split('"')[1];
+    const common = example?.common || raw.common || name || "";
+    const fieldMarks = (example?.fieldMarks ?? raw.fieldMarks ?? [])
+      .filter((key) => example || !unreliableTags.has(key))
+      .map((key) => window.GridWildFieldMarks?.get(key)?.id || key);
+    const lore = example ? [example.recognition] : (raw.lore || []).filter(usefulNote);
+    return {
+      ...basic, example, common, family: example?.family || (raw.family === "Unknown" ? "" : raw.family || ""),
+      thumbUrl: raw.thumbUrl, fieldMarks: [...new Set(fieldMarks)], lore: [...new Set(lore)]
+    };
   }
 
   function getRecord(genusName) {
-    const clean = normalizeGenus(genusName);
-    return GENERA[clean] || makeFallbackGenus(clean || "Unknown");
+    const genus = normalizeGenus(genusName) || "Unknown";
+    return GENERA[genus] || accountFor({ genus });
   }
 
   function listRecords() {
     return Object.values(GENERA)
-      .filter((rec) => rec?.genus)
-      .sort((a, b) => String(a.genus).localeCompare(String(b.genus)));
+      .filter((rec) => rec.genus !== "Unknown")
+      .sort((a, b) => Number(!!b.example) - Number(!!a.example) || a.genus.localeCompare(b.genus));
   }
 
-  function recordFieldMarks(rec, limit = 3) {
-    return (rec?.fieldMarks || [])
-      .map((k) => FIELD_MARKS[k])
-      .filter(Boolean)
-      .slice(0, limit);
+  const monthNames = "January February March April May June July August September October November December".split(" ");
+
+  function renderSeason(genus, months, count, local) {
+    const filter = local && window.GridWildSeasonalityFilter;
+    const included = filter?.isActive?.() ? filter.activeMonthIndexes() : null;
+    const visible = months.map((value, i) => included && !included.includes(i) ? null : value);
+    const max = Math.max(...visible);
+    const total = visible.reduce((sum, n) => sum + (n || 0), 0);
+    if (!max && !count) return "";
+    const peaks = visible.flatMap((n, i) => n === max ? [monthNames[i]] : []);
+    const prefix = local ? "Selected area" : "US · iNaturalist";
+    const records = local ? "mapped record" : "research-grade record";
+    const summary = max && peaks.length === 1
+      ? `Most in ${peaks[0]} (${max.toLocaleString()})`
+      : "Tap a month for counts";
+    const cells = visible.map((value, i) => {
+      const tint = window.GWLenses?.seasonalityMonths?.[i];
+      const color = tint ? `hsl(${tint.hue} ${tint.saturation}% ${62 + (tint.lightOffset || 0)}%)` : "#e9c77d";
+      const label = monthNames[i] + (value == null ? " filtered out" : ` (${value.toLocaleString()})`);
+      const height = value && max ? Math.max(5, 100 * value / max) : 0;
+      return `<button type="button" class="gw-month" aria-label="${label}" title="${label}" ${value == null ? "disabled" : ""}>
+        <span><i style="height:${height}%;background:${color}"></i></span>${monthNames[i][0]}</button>`;
+    });
+    return `<section class="gw-codex-season" aria-label="${esc(genus)} observations by month">
+      <div class="gw-season-heading"><strong>${esc(genus)} · ${prefix}</strong>
+        ${max ? `<output aria-live="polite">${summary}</output>` : ""}</div>
+      ${max ? `<div class="gw-months">${cells.join("")}</div>` : ""}
+      <div class="gw-season-foot">${count.toLocaleString()} ${records}${count === 1 ? "" : "s"}${max && total < count ? ` · ${total.toLocaleString()} with month data` : ""}${included ? " · Seasonal filter on" : ""}</div>
+    </section>`;
+  }
+
+  function localContext(rows) {
+    const recent = window.GridWildRecentINat?.getRecentObservations?.() || [];
+    const local = window.GridWildGenusLocal;
+    const seen = local?.history(recent) || new Map();
+    return rows && local ? local.analyze(rows, GENERA, seen) : { seen };
+  }
+
+  function share(n, total) {
+    const pct = n * 100 / total;
+    return pct < 0.1 ? "&lt;0.1%" : pct.toLocaleString(undefined, { maximumFractionDigits: 1 }) + "%";
+  }
+
+  function timing(entry, area) {
+    const i = entry.when;
+    if (i == null) return "";
+    return `${i === area.month ? "This month" : "Next month"} · ${entry.months[i].toLocaleString()} past ${monthNames[i]} records`;
+  }
+
+  function suggestion(entry, area) {
+    const name = getRecord(entry.genus).common;
+    const note = timing(entry, area);
+    return `<button type="button" class="gw-nearby-row" data-gw-nearby="${esc(entry.genus)}">
+      <span><strong>${esc(entry.genus)}</strong>${name && name !== entry.genus ? " · " + esc(name) : ""}
+        ${note ? `<small>${note}</small>` : ""}</span>
+      <span>${entry.count.toLocaleString()} ${entry.count === 1 ? "record" : "records"} ›</span>
+    </button>`;
+  }
+
+  function nearby(area, exclude, limit) {
+    const personal = area.seen.size > 0;
+    const items = area.unseen.filter(e => e.genus !== exclude);
+    if (!items.length) return "";
+    return `<div class="gw-codex-section-title">${personal ? "Undiscovered nearby" : "Explore nearby"}</div>
+      <div class="gw-season-foot">${personal
+        ? "Compared with your iNaturalist sightings saved on this device, from anywhere. Your history may be incomplete."
+        : "Save your iNaturalist sightings on this device to compare discoveries."}</div>
+      ${items.slice(0, limit).map(e => suggestion(e, area)).join("")}
+      ${items.length > limit ? '<button type="button" class="gw-nearby-more" data-gw-more>Discover nearby ›</button>' : ""}`;
+  }
+
+  function localNotes(rec, area, preview) {
+    if (rec.ambiguous || rec.genus === "Unknown") return "";
+    const date = area.seen.get(rec.genus);
+    const entry = area.byGenus?.get(rec.genus);
+    let html = "";
+    if (entry) {
+      html += renderSeason(rec.genus, entry.months, entry.count, true);
+      html += `<div class="gw-local-share">${preview ? esc(preview) + " · " : ""}<strong>${share(entry.count, area.total)}</strong> of ${area.total.toLocaleString()} mapped records in view</div>`;
+      if (entry.when != null) html += `<div class="gw-codex-personal">${timing(entry, area)}</div>`;
+    }
+    if (date) html += `<div class="gw-codex-personal">Your latest saved ${esc(rec.genus)} sighting · ${date}</div>`;
+    return html;
+  }
+
+  function discoveryCard(area, preview, limit, unresolved, onlyUnseen) {
+    const personal = area.seen.size > 0;
+    const items = personal && onlyUnseen ? area.unseen : area.entries;
+    const visible = items.slice(0, limit);
+    const groups = [area.month, area.next, null].map(i => {
+      const picks = visible.filter(e => e.when === i);
+      if (!picks.length) return "";
+      const title = i == null ? "Other local records" : "Look for in " + monthNames[i];
+      return `<div class="gw-codex-section-title">${title}</div>${picks.map(e => suggestion(e, area)).join("")}`;
+    }).join("");
+    return `<div class="gw-codex-card gw-discovery">
+      <div class="gw-codex-meta">${esc(preview || "Selected area")}${window.GridWildSeasonalityFilter?.isActive?.() ? " · Seasonal filter on" : ""}</div>
+      <div class="gw-codex-genus">Discover nearby</div>
+      <p>${area.total.toLocaleString()} mapped records · ${area.entries.length.toLocaleString()} ${area.entries.length === 1 ? "genus" : "genera"} identified</p>
+      ${unresolved ? `<p>“${esc(unresolved)}” doesn’t identify a single genus in these records.</p>` : ""}
+      <div class="gw-season-foot">Counts show how often people recorded each genus. Seasonal picks have at least two local records in that month across all years.</div>
+      ${area.partial ? '<p>Some map names are unavailable offline. Showing verified matches only.</p>' : ""}
+      ${window.GridWildFieldLearning?.nearby(area,esc) || ""}
+      ${area.entries.length ? `${personal ? `<label class="gw-local-toggle"><input type="checkbox" data-gw-unseen ${onlyUnseen ? "checked" : ""}> Undiscovered nearby (${area.unseen.length})</label>
+        <div class="gw-season-foot">Compared with iNaturalist sightings saved on this device, from anywhere. Your history may be incomplete.</div>`
+        : '<p>Save your iNaturalist sightings on this device to compare discoveries.</p>'}
+        ${groups || "<p>All listed genera appear in your saved sightings.</p>"}
+        ${items.length > limit ? `<button type="button" class="gw-nearby-more" data-gw-more>Show more (${items.length - limit} more)</button>` : ""}`
+        : "<p>No genus-level matches here. Try a wider selection.</p>"}
+      <div class="gw-codex-actions"><button type="button" class="gw-codex-btn primary" id="gwCodexBack">Close</button></div>
+    </div>`;
+  }
+
+  function activateCard(root, rec) {
+    const card = root.querySelector(".gw-codex-card");
+    if (!card || !rec || rec.ambiguous || rec.genus === "Unknown") return;
+    card.addEventListener("click", (event) => {
+      const study = event.target.closest("[data-gw-study]");
+      if (study && card.classList.contains("gw-codex-card-embedded")) {
+        window.GridWildDuoClassroom.open({ lessonId: study.dataset.gwStudy, onReturn() {
+          if (!card.isConnected) return;
+          const wrapper = card.querySelector(".gw-study-options");
+          wrapper.innerHTML = window.GridWildGenusComparisons.links(rec.genus, null, esc);
+        }});
+        return;
+      }
+      const compare = event.target.closest("[data-gw-compare]");
+      if (compare && card.classList.contains("gw-codex-card-embedded")) {
+        open(rec.genus, { compare: compare.dataset.gwCompare.split(" ")[1] });
+        return;
+      }
+      const month = event.target.closest(".gw-month");
+      if (!month) return;
+      const season = month.closest(".gw-codex-season");
+      season.querySelector(".is-selected")?.classList.remove("is-selected");
+      month.classList.add("is-selected");
+      season.querySelector("output").textContent = month.getAttribute("aria-label");
+    });
+    window.GridWildCodexMedia?.activate(card, rec, renderSeason);
+  }
+
+  function renderFieldMark(mark) {
+    const svg = mark.svg || mark.infoSheet?.schematic;
+    const tag = mark.id && window.GridWildFieldBook ? "button" : "div";
+    return `<${tag} class="gw-fieldmark" ${tag === "button" ? `type="button" data-gw-codex-mark="${esc(mark.id)}"` : ""}>
+      ${svg ? `<span class="gw-fieldmark-plate" aria-hidden="true">${svg}</span>` : ""}
+      <span class="gw-fieldmark-label">${esc(mark.label)}</span>
+      <span class="gw-fieldmark-desc">${esc(mark.desc || mark.explanation)}</span>
+    </${tag}>`;
   }
 
   function renderRecordCardHtml(input, options = {}) {
-    const rec = typeof input === "string" ? getRecord(input) : input;
-    const safeRec = rec?.genus ? rec : makeFallbackGenus("Unknown");
-    const slides =
-      Array.isArray(safeRec.lore) && safeRec.lore.length
-        ? safeRec.lore
-        : ["This genus is waiting for a better field note."];
-    const idx = Math.max(0, Math.min(slides.length - 1, Number(options.slideIndex) || 0));
-    const marks = recordFieldMarks(safeRec, Number(options.fieldMarkLimit) || 3);
-
+    const rec = typeof input === "string" ? getRecord(input) :
+      input?.genus ? (input.ambiguous === undefined ? accountFor(input) : input) : getRecord("Unknown");
+    const { genus, common, family, example, lore } = rec;
+    const unknown = genus === "Unknown";
+    const marks = rec.fieldMarks.slice(0, options.fieldMarkLimit || 3)
+      .map((id) => window.GridWildFieldMarks?.get(id) || FIELD_MARKS[id]).filter(Boolean);
+    const notes = options.modal ? lore : [lore[options.slideIndex || 0]].filter(Boolean);
+    const area = options.modal ? options.area || localContext(options.rows) : null;
+    const stats = area ? localNotes(rec, area, options.preview) : "";
+    const national = !options.rows && !unknown && !rec.ambiguous && (rec.example || rec.family);
+    const lookup = "https://www.inaturalist.org/taxa/search?rank=genus&q=" + encodeURIComponent(genus);
     return `
-      <div class="gw-codex-card gw-codex-card-embedded">
+      <div class="gw-codex-card ${options.modal ? "" : "gw-codex-card-embedded"}">
         <div class="gw-codex-top">
           <div class="gw-codex-thumb">
-            ${safeRec.thumbUrl ? `<img src="${esc(safeRec.thumbUrl)}" alt="${esc(safeRec.genus)}">` : esc(safeRec.genus.slice(0, 1))}
+            <svg viewBox="0 0 96 96" aria-hidden="true" fill="none" stroke="#dfbc76">
+              <circle cx="48" cy="48" r="44" stroke-dasharray="1 4"/>
+              <circle cx="48" cy="48" r="39"/>
+              <path d="M48 4l4 9-4 7-4-7zM48 92l-4-9 4-7 4 7zM4 48l9-4 7 4-7 4zM92 48l-9 4-7-4 7-4z" fill="#dfbc76"/>
+              <text x="48" y="62" text-anchor="middle" font-size="44" font-family="Georgia,serif" font-style="italic" stroke="none" fill="#ffe7af">${esc(genus[0])}</text>
+            </svg>
           </div>
           <div>
-            <div class="gw-codex-genus">${esc(safeRec.genus)}</div>
-            <div class="gw-codex-common">${esc(safeRec.common || "Genus account")}</div>
-            <div class="gw-codex-meta">${esc(safeRec.family || "family unknown")} - ${esc(safeRec.badge || "Field Mark")}</div>
+            <div class="gw-codex-meta">${family ? esc(family) : "Genus Codex"}</div>
+            <div class="gw-codex-genus">${esc(genus)}</div>
+            ${common ? `<div class="gw-codex-common">${esc(common)}</div>` : ""}
           </div>
         </div>
-
-        <div class="gw-codex-lore">${esc(slides[idx])}</div>
-
-        <div class="gw-codex-section-title">Field marks</div>
-        <div class="gw-fieldmark-grid">
-          ${
-            marks.length
-              ? marks.map(renderFieldMark).join("")
-              : renderFieldMark({
-                  label: "Placeholder",
-                  desc: "Add glossary tokens for this genus.",
-                  svg: simpleIconSvg("?", "placeholder")
-                })
-          }
+        <div class="gw-codex-credit"></div>
+        ${stats}
+        ${unknown ? '<p>This observation has no genus identification yet.</p>' : ""}
+        ${rec.ambiguous ? '<p>Several groups can share this name. Check the family on iNaturalist before comparing field marks.</p>' : ""}
+        ${example ? `<div class="gw-codex-section-title">US example</div>
+          <div class="gw-codex-example"><strong>${esc(example.name)}</strong> · <i>${esc(example.species)}</i></div>` : ""}
+        ${notes.map((line) => `<p class="gw-codex-lore">${esc(line)}</p>`).join("")}
+        ${marks.some(m => m.lane === "fungus") ? `<p class="gw-codex-lore">${esc(window.GridWildFieldMarks.fungusCaution)}</p>` : ""}
+        ${marks.length ? `<div class="gw-codex-section-title">${example ? "Field marks for this example" : "Features to compare"}</div>
+          <div class="gw-fieldmark-grid">${marks.map(renderFieldMark).join("")}</div>` : ""}
+        ${example ? `<div class="gw-codex-fact">${esc(example.fieldTip)}
+          <a href="${esc(example.source)}" target="_blank" rel="noopener noreferrer">Species reference ↗</a></div>` : ""}
+        ${example ? `<div class="gw-study-options">${window.GridWildGenusComparisons?.links(genus, area, esc) || ""}</div>` : ""}
+        ${area?.entries?.length ? nearby(area, genus, 3) : ""}
+        ${national ? '<div data-gw-us-season></div>' : ""}
+        <div class="gw-codex-actions">
+          ${options.canGoBack ? '<button type="button" class="gw-codex-btn secondary" data-gw-previous>‹ Back</button>' : ""}
+          ${unknown ? "" : `<a class="gw-codex-btn secondary" href="${esc(lookup)}" target="_blank" rel="noopener noreferrer">Find on iNaturalist ↗</a>`}
+          ${options.modal ? '<button type="button" class="gw-codex-btn primary" id="gwCodexBack">Close</button>' : ""}
         </div>
-
-        <div class="gw-codex-section-title">Rotating field note</div>
-        <div class="gw-codex-fact">${esc(selectFact(safeRec, idx))}</div>
-      </div>
-    `;
+      </div>`;
   }
 
-  function selectFact(rec, idx) {
-    const facts =
-      Array.isArray(rec.facts) && rec.facts.length ? rec.facts : ["No factoids loaded yet."];
-    const salt = Math.floor(Date.now() / 45000);
-    return facts[(idx + salt) % facts.length];
+  async function open(genusName, opts = {}) {
+    injectStyles();
+    const local = opts.rows && window.GridWildGenusLocal;
+    const loading = loadGenusCodex().catch(err => console.warn("GridWild Genus Codex unavailable", err));
+    await Promise.all([loading, local && local.ready(), window.GridWildRecentINat?.ready?.()]);
+    const area = localContext(opts.rows);
+    const unresolved = !opts.discover && area.labels?.get(genusName) === "" ? genusName : "";
+    const root = document.createElement("div");
+    root.className = "gw-codex-backdrop";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    const previous = document.activeElement;
+    const stack = [];
+    let current = local && (opts.discover || unresolved) ? null : area.labels?.get(genusName) || genusName;
+    let limit = 8;
+    let onlyUnseen = area.unseen?.length > 0;
+    const comparisons = window.GridWildGenusComparisons;
+    let library = !!opts.comparisons;
+    const pairFilter = {};
+    let pair = null;
+    if (opts.compare && comparisons?.find(current, opts.compare)) {
+      stack.push({ current, scroll: 0, library, pair });
+      pair = [current, opts.compare];
+    }
+
+    function show(scroll = 0, expanded = false) {
+      if (pair) {
+        root.setAttribute("aria-label", "Compare " + pair.join(" and "));
+        root.innerHTML = comparisons.render(pair, area, opts.preview, esc);
+        comparisons.activate(root);
+      } else if (library) {
+        root.setAttribute("aria-label", "Lookalikes");
+        root.innerHTML = comparisons.library(esc, pairFilter);
+      } else {
+        const rec = current ? getRecord(current) : null;
+        root.setAttribute("aria-label", rec?.genus || "Discover nearby");
+        root.innerHTML = rec
+          ? renderRecordCardHtml(rec, { ...opts, area, modal: true, canGoBack: stack.length > 0 })
+          : discoveryCard(area, opts.preview, limit, unresolved, onlyUnseen);
+        if (rec) activateCard(root, rec);
+      }
+      const more = root.querySelector(".gw-learn-nearby details");
+      if (more && expanded) more.open = true;
+      root.querySelector(".gw-codex-card").scrollTop = scroll;
+      root.querySelector("#gwCodexBack").focus({ preventScroll: true });
+    }
+
+    function close() {
+      window.removeEventListener("gwRecentINatUpdated", refreshHistory);
+      root.remove();
+      previous?.focus?.({ preventScroll: true });
+    }
+    function refreshHistory() {
+      const observations = window.GridWildRecentINat?.getRecentObservations?.() || [];
+      area.seen = window.GridWildGenusLocal?.history(observations) || new Map();
+      if (area.entries) area.unseen = area.entries.filter(e => !area.seen.has(e.genus));
+      if (!pair && !library) show(root.querySelector(".gw-codex-card").scrollTop,
+        root.querySelector(".gw-learn-nearby details")?.open);
+    }
+    root.addEventListener("change", (evt) => {
+      if (library && evt.target.matches("[data-pair-filter]")) {
+        const key = evt.target.dataset.pairFilter;
+        pairFilter[key] = evt.target.value;
+        show();
+        root.querySelector(`[data-pair-filter="${key}"]`).focus({preventScroll:true});
+        return;
+      }
+      if (!evt.target.matches("[data-gw-unseen]")) return;
+      onlyUnseen = evt.target.checked;
+      limit = 8;
+      show();
+      root.querySelector("[data-gw-unseen]").focus({ preventScroll: true });
+    });
+    root.addEventListener("click", (evt) => {
+      if (evt.target === root || evt.target.closest("#gwCodexBack")) return close();
+      const link = evt.target.closest("[data-gw-nearby]");
+      const compare = evt.target.closest("[data-gw-compare]");
+      const scroll = root.querySelector(".gw-codex-card").scrollTop;
+      const study = evt.target.closest("[data-gw-study]");
+      if (study) {
+        const expanded = root.querySelector(".gw-learn-nearby details")?.open;
+        window.GridWildDuoClassroom.open({ lessonId: study.dataset.gwStudy, onReturn() {
+          if (root.isConnected) show(scroll, expanded);
+        }});
+      } else if (link || compare) {
+        stack.push({ current, scroll, library, pair });
+        library = false;
+        pair = compare ? compare.dataset.gwCompare.split(" ") : null;
+        if (link) current = link.dataset.gwNearby;
+        show();
+      } else if (evt.target.closest("[data-gw-previous]")) {
+        const last = stack.pop();
+        ({ current, library, pair } = last);
+        show(last.scroll);
+      } else if (evt.target.closest("[data-gw-more]")) {
+        if (current) {
+          stack.length = 0;
+          current = null;
+          show();
+        } else {
+          limit += 12;
+          show(scroll);
+        }
+      }
+      const mark = evt.target.closest("[data-gw-codex-mark]");
+      if (mark) {
+        close();
+        window.GridWildFieldBook.openMark(mark.dataset.gwCodexMark);
+      }
+    });
+    root.addEventListener("keydown", (evt) => {
+      if (evt.key === "Escape") {
+        evt.stopPropagation();
+        close();
+      }
+    });
+    document.body.appendChild(root);
+    show();
+    if (root.querySelector("[data-gw-study]")) {
+      const duo = window.GridWildDuoClassroom;
+      const before = JSON.stringify(duo.getFieldProgress());
+      duo.syncForGuide()?.then(() => {
+        if (root.isConnected && before !== JSON.stringify(duo.getFieldProgress())) refreshHistory();
+      });
+    }
+    window.addEventListener("gwRecentINatUpdated", refreshHistory);
   }
 
   function openFromTaxonName(name) {
@@ -647,26 +844,6 @@
 
     // Handles already-genus display names.
     return normalizeGenus(raw);
-  }
-
-  function makeFallbackGenus(genusName) {
-    return genus(
-      genusName,
-      "Genus account placeholder",
-      "Unknown family",
-      "Unwritten Codex",
-      [],
-      [
-        `${genusName} has entered the GridWild codex.`,
-        "Its field marks have not been fully illustrated yet.",
-        "This account can be upgraded with glossary tokens and local facts."
-      ],
-      [
-        "Placeholder account: add fixed lore, field marks, and rotating stats.",
-        "Use this fallback to test clicks from menus before the dictionary is complete.",
-        "Future version: auto-seed from iNaturalist taxonomy and curated field guides."
-      ]
-    );
   }
 
   function esc(s) {
@@ -827,6 +1004,7 @@
     load: loadGenusCodex,
     getRecord,
     listRecords,
+    activateCard,
     renderRecordCardHtml,
     renderFieldMarkHtml: renderFieldMark,
     ensureStyles: injectStyles,

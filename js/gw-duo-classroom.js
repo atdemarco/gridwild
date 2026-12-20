@@ -4,7 +4,8 @@
 // -----------------------------------------------------------------------------
 
 (function () {
-  const STORAGE_KEY = "gw_duo_classroom_progress_v1";
+  /* global module, require */
+  const courses = typeof window === "undefined" ? require("./gw-field-courses") : window.GridWildFieldCourses;
 
   const TIER_THRESHOLDS = [
     { key: "bronze", label: "Bronze", correct: 10, accuracy: 0.7 },
@@ -5029,8 +5030,8 @@
         childPhrase: "Square, round, aromatic, or milky?",
         fieldPhrase: "Stem and sap clues",
         explanation:
-          "Square stems, round stems, aromatic crushed leaves, and milky sap are beginner clues when observed safely.",
-        photoPrompt: "Photograph the stem; note odor only if safe and allowed.",
+          "Use side light to see stem edges. Notice any scent or sap that is already apparent. Leave unfamiliar plants untouched.",
+        photoPrompt: "Photograph the stem from two angles. Skip any clue that requires handling.",
         exemplar: { visual: "wildflower", label: "Stem clue" },
         targets: [
           {
@@ -5053,9 +5054,9 @@
             key: "aromatic",
             label: "Aromatic leaf",
             visual: "wildflower",
-            sub: "Strong smell when crushed gently.",
+            sub: "A distinctive scent around the foliage.",
             skill: "plants.stem.aromatic",
-            feedback: "Aromatic crushed leaves can be useful if checking is safe and allowed."
+            feedback: "Note a scent you can detect from a distance. Leave the leaves intact."
           },
           {
             key: "milky",
@@ -5321,12 +5322,17 @@
   TRACKS.forEach((track) => {
     track.lessons.push(...(EXTRA_LESSONS[track.id] || []), ...generatedLessonsFor(track.id));
   });
+  if (courses) TRACKS.push(courses.track);
 
   const LESSONS = TRACKS.flatMap((track) =>
     track.lessons.map((lesson) => ({ ...lesson, trackId: track.id }))
   );
   const TRACK_BY_ID = Object.fromEntries(TRACKS.map((track) => [track.id, track]));
   const LESSON_BY_ID = Object.fromEntries(LESSONS.map((lesson) => [lesson.id, lesson]));
+  if (typeof window === "undefined") {
+    module.exports = { lessons: LESSON_BY_ID, courses };
+    return;
+  }
 
   const state = {
     screen: "map",
@@ -5340,7 +5346,18 @@
   };
 
   let activeRoot = null;
-  let progress = loadProgress();
+  const learning = window.GridWildFieldLearning;
+  function refreshView() {
+    if (!activeRoot || state.screen === "lesson") return;
+    const top = activeRoot.querySelector(".gw-duo-body")?.scrollTop || 0;
+    render();
+    activeRoot.querySelector(".gw-duo-body").scrollTop = top;
+  }
+  const store = window.GridWildDuoProgress.create(defaultProgress, LESSON_BY_ID, () => {
+    refreshView();
+    if (!activeRoot) window.dispatchEvent(new CustomEvent("gwFieldProgressChanged"));
+  });
+  let progress = store.load();
 
   function esc(value) {
     return String(value ?? "")
@@ -5373,23 +5390,9 @@
     };
   }
 
-  function loadProgress() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return { ...defaultProgress(), ...parsed };
-    } catch {
-      return defaultProgress();
-    }
-  }
-
   function saveProgress() {
     progress.currentTrackId = state.selectedTrackId || progress.currentTrackId;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-    } catch {
-      // Progress is helpful but not essential for the current lesson run.
-    }
+    store.save();
   }
 
   function injectStyles() {
@@ -6086,7 +6089,10 @@
   function open(options = {}) {
     injectStyles();
     close();
-    progress = loadProgress();
+    state.onReturn = options.onReturn;
+    progress = store.load();
+    state.review = false;
+    state.pairFilter = {};
     const requestedTrack = options.trackId || progress.currentTrackId || TRACKS[0].id;
     state.selectedTrackId = TRACK_BY_ID[requestedTrack] ? requestedTrack : TRACKS[0].id;
     state.screen = "map";
@@ -6097,16 +6103,25 @@
     state.recentAwards = [];
     activeRoot = document.createElement("div");
     activeRoot.className = "gw-duo-backdrop";
+    // Share the Codex stacking level so whichever dialog opens last receives taps.
+    if (options.lessonId) activeRoot.style.zIndex = "100005";
     document.body.appendChild(activeRoot);
     activeRoot.addEventListener("click", (evt) => {
       if (evt.target === activeRoot) close();
     });
-    render();
+    if (LESSON_BY_ID[options.lessonId]?.pair) startLesson(options.lessonId);
+    else render();
+    store.sync();
   }
 
   function close() {
+    const wasOpen = !!activeRoot;
     activeRoot?.remove();
     activeRoot = null;
+    const onReturn = state.onReturn;
+    state.onReturn = null;
+    onReturn?.();
+    if (wasOpen) window.dispatchEvent(new CustomEvent("gwFieldProgressChanged"));
   }
 
   function completedCount(track) {
@@ -6114,6 +6129,7 @@
   }
 
   function isLessonUnlocked(track, lesson) {
+    if (track.id === "field") return true;
     const index = track.lessons.findIndex((item) => item.id === lesson.id);
     if (index <= 0) return true;
     return !!progress.completedLessons[track.lessons[index - 1].id];
@@ -6220,13 +6236,69 @@
         <div>
           <span class="gw-duo-pill">${doneLessons} / ${totalLessons} lessons</span>
           <span class="gw-duo-pill">${Number(progress.classroomWildpoints || 0).toLocaleString()} Wildpoints</span>
-          <span class="gw-duo-pill">${accuracy}% accuracy</span>
+          <span class="gw-duo-pill">${accuracy}% accuracy on device</span>
         </div>
       </div>
     `;
   }
 
+  function renderCourses(track) {
+    const info = store.info();
+    const done = progress.completedLessons;
+    const count = label => track.lessons.filter(l => courses.status(l, done) === label).length;
+    const review = count("Review");
+    const sightings = courses.sightings(window.GridWildRecentINat?.getRecentObservations?.() || []);
+    const month = new Date().toLocaleString("en-US", {month:"long"});
+    const sections = new Map();
+    const genera = new Set(track.lessons.flatMap(l => l.pair.genera));
+    const encountered = [...genera].filter(g => sightings.has(g));
+    const thisMonth = encountered.filter(g => sightings.get(g));
+    for (const lesson of track.lessons) {
+      const status = courses.status(lesson, done);
+      if (state.review && status !== "Review") continue;
+      if (!window.GridWildGenusComparisons.includes(lesson.pair, state.pairFilter)) continue;
+      const {group, art} = lesson.pair;
+      if (!sections.has(group)) sections.set(group, []);
+      const missed = done[lesson.id]?.missed?.map(i => lesson.items[i]?.trait).filter(Boolean);
+      const focus = missed?.length ? "Review " + missed.join(", ") : lesson.photoPrompt;
+      sections.get(group).push(`
+        <article class="gw-course">
+          <div class="gw-course-plates" aria-hidden="true">${art.map(id => window.GridWildFieldPlates.get(id)).join("")}</div>
+          <div>
+            <small>${lesson.pair.kind}</small>
+            <b>${esc(lesson.title)}</b>
+            <p>${esc(focus)}</p>
+            ${learning.fieldRows(lesson, sightings, progress.goals, month, status === "Mastered")}
+          </div>
+          <div class="gw-course-controls">
+            <strong>${status}${done[lesson.id] ? " · " + done[lesson.id].bestCorrect + "/3" : ""}</strong>
+            <button type="button" class="gw-duo-btn secondary" data-gw-pair="${lesson.id}">Compare</button>
+            <button type="button" class="gw-duo-btn primary" data-gw-duo-start="${lesson.id}">${status==="New"?"Start":"Practice"}</button>
+          </div>
+        </article>`);
+    }
+    return `<section class="gw-courses">
+      <div class="gw-course-head">
+        <div class="gw-duo-kicker">Field Guide · ${completedCount(track)} of ${track.lessons.length} completed</div>
+        <div class="gw-duo-region-title">${count("Mastered")} mastered</div>
+        ${sightings.size ? `<p>Saved sightings · ${encountered.length} of ${genera.size} course genera seen, ${thisMonth.length} in ${month} across all years.</p>` : ""}
+        <p>Compare two species, then try three questions. Finish to get credit. One perfect run earns mastery.</p>
+        <div class="gw-course-controls">
+          <button type="button" class="gw-duo-btn secondary" data-gw-review aria-pressed="${state.review}">${state.review?"All modules":`Review (${review})`}</button>
+          <span role="status">${esc(info.status)}${info.waiting ? " · "+info.waiting+" pending" : ""}</span>
+          ${info.player ? `<button class="gw-duo-btn secondary" type="button" data-gw-class-sync ${info.busy?"disabled":""}>Sync</button>` : ""}
+        </div>
+        <p>${info.player ? "Private · Best scores and goals sync to your account." : "Guest scores and goals stay on this device."} Sightings use your saved iNaturalist history anywhere, which may be incomplete.</p>
+      </div>
+      ${learning.savedGoals(progress.goals, sightings, esc)}
+      ${window.GridWildGenusComparisons.filters(state.pairFilter)}
+      ${[...sections].map(([group, cards])=>`<h3>${esc(group)}</h3><div class="gw-course-grid">${cards.join("")}</div>`).join("") ||
+        (state.review && !review ? '<p>No modules need review. Finish a module below 3/3 and it will appear here.</p>' : '<p>No modules fit these filters. Try another group or type.</p>')}
+    </section>`;
+  }
+
   function renderMap(track) {
+    if (track.id === "field") return renderStatus() + renderCourses(track);
     const current = nextLesson(track);
     const badges = trackBadges(track);
     return `
@@ -6289,7 +6361,8 @@
           <button class="gw-duo-btn primary" type="button" data-gw-duo-start="${esc(lesson.id)}" ${status === "locked" ? "disabled" : ""}>
             ${progress.completedLessons[lesson.id] ? "Practice again" : "Start lesson"}
           </button>
-          <button class="gw-duo-btn secondary" type="button" data-gw-duo-open-identify>Open Identify</button>
+          ${state.onReturn ? '<button class="gw-duo-btn secondary" type="button" data-gw-duo-close>Back to guide</button>' :
+            '<button class="gw-duo-btn secondary" type="button" data-gw-duo-open-identify>Open Identify</button>'}
         </div>
       </div>
     `;
@@ -6348,11 +6421,11 @@
   function renderLesson() {
     const lesson = LESSON_BY_ID[state.activeLessonId];
     if (!lesson) return renderMap(TRACK_BY_ID[state.selectedTrackId] || TRACKS[0]);
-    const item = lesson.items[state.itemIndex] || lesson.items[0];
+    const item = state.items[state.itemIndex];
     const itemPct = pct(state.itemIndex, lesson.items.length);
     const answeredClass = state.feedback ? " is-answered" : "";
     return `
-      <div class="gw-duo-lesson-card${answeredClass}">
+      <div class="gw-duo-lesson-card${answeredClass}${lesson.pair ? " gw-duo-field-lesson" : ""}">
         <div class="gw-duo-status-row">
           <button class="gw-duo-btn secondary" type="button" data-gw-duo-back>Back to path</button>
           <span class="gw-duo-pill">${state.itemIndex + 1} / ${lesson.items.length}</span>
@@ -6360,14 +6433,18 @@
         <div class="gw-duo-progress" aria-label="Lesson progress"><span style="--pct:${itemPct}%"></span></div>
         <div class="gw-duo-lesson-layout">
           <aside>
+            ${lesson.pair ? `<div class="gw-duo-kicker">${esc(lesson.fieldmarkFamily)} · ${esc(item.trait)}</div>
+              <div class="gw-duo-region-title">${esc(lesson.title)}</div>` : `
             <div class="gw-duo-kicker">${esc(lesson.fieldPhrase)}</div>
             <div class="gw-duo-region-title">${esc(lesson.childPhrase)}</div>
             <p class="gw-duo-small">${esc(lesson.concept)}</p>
             ${renderVisual(lesson.exemplar?.visual || "whole", lesson.exemplar?.label || lesson.title)}
             <p class="gw-duo-small">${esc(lesson.photoPrompt)}</p>
+            `}
           </aside>
           <section class="gw-duo-question-card">
             <div class="gw-duo-question">${esc(item.question)}</div>
+            ${item.clue ? `<p class="gw-duo-field-clue">${esc(item.clue)}</p>` : ""}
             <div class="gw-duo-choice-grid">
               ${item.choices.map((choice) => renderChoice(item, choice)).join("")}
             </div>
@@ -6393,7 +6470,8 @@
     const cls = isCorrect ? "is-correct" : isWrong ? "is-wrong" : "";
     return `
       <button class="gw-duo-choice ${cls}" type="button" data-gw-duo-choice="${esc(choice.id)}" ${answered ? "disabled" : ""}>
-        ${renderVisual(choice.visual || "whole", VISUAL_LABELS[choice.visual] || choice.label)}
+        ${choice.plate ? window.GridWildFieldPlates.get(choice.plate) :
+          item.trait ? "" : renderVisual(choice.visual || "whole", VISUAL_LABELS[choice.visual] || choice.label)}
         <span>
           <b>${esc(choice.label)}</b>
           <span>${esc(choice.sub || "")}</span>
@@ -6432,11 +6510,20 @@
     const total = state.lessonAnswers.length || lesson.items.length;
     const track = TRACK_BY_ID[lesson.trackId] || TRACKS[0];
     const next = nextLesson(track);
+    const mastered = lesson.pair && courses.status(lesson, progress.completedLessons) === "Mastered";
     return `
       <div class="gw-duo-result-card">
         <div class="gw-duo-kicker">${esc(track.region)}</div>
         <div class="gw-duo-title">${esc(lesson.title)} complete</div>
+        ${lesson.pair ? `<p class="gw-duo-field-clue">${mastered ? "Mastered · best run 3/3" :
+          "Review " + esc(state.items.filter((item,i)=>!state.lessonAnswers[i].correct).map(item=>item.trait).join(", ")) + ". A perfect run earns mastery."}</p>` : ""}
         <p class="gw-duo-small">${esc(lesson.photoPrompt)}</p>
+        ${lesson.pair ? `<div class="gw-field-results">
+          <b>Field discoveries</b>
+          <p>Any species in each genus counts. Includes past iNaturalist sightings saved on this device.</p>
+          ${learning.fieldRows(lesson, courses.sightings(window.GridWildRecentINat?.getRecentObservations?.() || []),
+            progress.goals, new Date().toLocaleString("en-US", {month:"long"}), mastered)}
+        </div>` : ""}
         <div class="gw-duo-result-stats">
           <span class="gw-duo-pill">${correct} / ${total} correct</span>
           <span class="gw-duo-pill">${pct(correct, total)}% lesson accuracy</span>
@@ -6457,16 +6544,36 @@
             : ""
         }
         <div class="gw-duo-actions">
-          <button class="gw-duo-btn primary" type="button" data-gw-duo-map>${next?.id && next.id !== lesson.id ? "Next node" : "Back to path"}</button>
+          <button class="gw-duo-btn primary" type="button" data-gw-duo-map>${lesson.pair ? "Field Guide" : next?.id && next.id !== lesson.id ? "Next node" : "Back to path"}</button>
+          ${lesson.pair ? `<button class="gw-duo-btn secondary" type="button" data-gw-pair="${lesson.id}">Compare clues</button>` : ""}
           <button class="gw-duo-btn secondary" type="button" data-gw-duo-start="${esc(lesson.id)}">Practice again</button>
-          <button class="gw-duo-btn secondary" type="button" data-gw-duo-open-identify>Open Identify</button>
+          ${state.onReturn ? '<button class="gw-duo-btn secondary" type="button" data-gw-duo-close>Back to guide</button>' :
+            '<button class="gw-duo-btn secondary" type="button" data-gw-duo-open-identify>Open Identify</button>'}
         </div>
       </div>
     `;
   }
 
   function bind(root) {
-    root.querySelector("[data-gw-duo-close]")?.addEventListener("click", close);
+    root.querySelectorAll("[data-pair-filter]").forEach(select=>select.addEventListener("change",()=>{
+      const key = select.dataset.pairFilter;
+      state.pairFilter[key] = select.value;
+      refreshView();
+      root.querySelector(`[data-pair-filter="${key}"]`).focus({preventScroll:true});
+    }));
+    root.querySelectorAll("[data-gw-goal]").forEach(btn=>btn.addEventListener("click",()=>{
+      const genus = btn.dataset.gwGoal;
+      store.setGoal(btn.dataset.lesson, genus, !progress.goals[genus]);
+      refreshView();
+      store.sync();
+    }));
+    root.querySelectorAll("[data-gw-pair]").forEach(btn=>btn.addEventListener("click",()=>{
+      const [first, second] = LESSON_BY_ID[btn.dataset.gwPair].pair.genera;
+      window.GridWildGenusCodex.open(first,{compare:second});
+    }));
+    root.querySelector("[data-gw-review]")?.addEventListener("click",()=>{state.review=!state.review;state.pairFilter={};render();});
+    root.querySelector("[data-gw-class-sync]")?.addEventListener("click",()=>store.sync());
+    root.querySelectorAll("[data-gw-duo-close]").forEach(btn=>btn.addEventListener("click",close));
     root.querySelector("[data-gw-duo-back]")?.addEventListener("click", () => {
       state.screen = "map";
       state.feedback = null;
@@ -6515,6 +6622,12 @@
     const track = TRACK_BY_ID[lesson.trackId] || TRACKS[0];
     if (!isLessonUnlocked(track, lesson)) return;
     state.selectedTrackId = track.id;
+    // Ask about both species on every run.
+    state.variant = lesson.pair ? 1 + Math.floor(Math.random()*6) : 0;
+    state.items = lesson.pair ? courses.questions(lesson.pair,state.variant) : lesson.items;
+    if (lesson.pair) {
+      for (const item of state.items) if (Math.random()<0.5) item.choices.reverse();
+    }
     state.screen = "lesson";
     state.activeLessonId = lesson.id;
     state.itemIndex = 0;
@@ -6529,8 +6642,8 @@
   function recordAnswer(choiceId) {
     if (state.feedback) return;
     const lesson = LESSON_BY_ID[state.activeLessonId];
-    const item = lesson?.items?.[state.itemIndex];
-    if (!lesson || !item) return;
+    const item = state.items?.[state.itemIndex];
+    if (!lesson || !item || !item.choices.some(choice=>choice.id===choiceId)) return;
     const correct = choiceId === item.answer;
     const points = correct ? 2 : 0;
     state.lessonAnswers.push({ itemId: item.id, choiceId, correct });
@@ -6538,7 +6651,7 @@
       choiceId,
       correct,
       points,
-      wrongText: `${item.feedback} Keep going; the next clue is another chance.`
+      wrongText: lesson.pair ? item.feedback : `${item.feedback} Keep going; the next clue is another chance.`
     };
     updateProgressForAnswer(lesson, item, correct, points);
     saveProgress();
@@ -6604,6 +6717,7 @@
   }
 
   function nextQuestion() {
+    if (!state.feedback) return;
     const lesson = LESSON_BY_ID[state.activeLessonId];
     if (!lesson) return;
     if (state.itemIndex + 1 >= lesson.items.length) {
@@ -6620,7 +6734,10 @@
     const firstCompletion = !progress.completedLessons[lesson.id];
     const correct = state.lessonAnswers.filter((answer) => answer.correct).length;
     const attempts = state.lessonAnswers.length || lesson.items.length;
+    const previous=progress.completedLessons[lesson.id];
     progress.completedLessons[lesson.id] = {
+      missed: previous && previous.bestCorrect > correct ? previous.missed :
+        state.lessonAnswers.flatMap((answer,i)=>answer.correct?[]:[i]),
       completedAt: new Date().toISOString(),
       bestCorrect: Math.max(
         correct,
@@ -6634,7 +6751,7 @@
       lastAt: new Date().toISOString()
     };
     if (firstCompletion) {
-      awardWildpoints(lesson.reward || 0, { toast: true });
+      awardWildpoints(lesson.reward || 0, { toast: !lesson.pair });
     }
     const achievement = achievementFor(lesson.trackId, lesson);
     if (!achievement.completedLessons.includes(lesson.id)) {
@@ -6642,11 +6759,13 @@
     }
     progress.achievements[achievementKey(lesson.trackId, lesson.achievementId)] = achievement;
     window.GridWildAchievements?.evaluateCurrent?.({ source: "duo_classroom", announce: false });
+    store.enqueue(lesson, state.variant, state.lessonAnswers);
     saveProgress();
     state.screen = "results";
     state.feedback = null;
-    state.toast = firstCompletion ? `Lesson complete: +${lesson.reward || 0} Wildpoints` : "";
+    state.toast = firstCompletion && !lesson.pair ? `Lesson complete · +${lesson.reward || 0} Wildpoints` : "";
     render();
+    store.sync();
   }
 
   function awardWildpoints(amount, options = {}) {
@@ -6686,6 +6805,9 @@
   }
 
   function shortSkill(skill) {
+    const [kind, pair, index] = String(skill).split(".");
+    const lesson = kind === "field" && LESSON_BY_ID["field_" + pair];
+    if (lesson?.items?.[index]) return lesson.title + " · " + lesson.items[index].trait;
     return String(skill || "")
       .split(".")
       .slice(-2)
@@ -6694,11 +6816,28 @@
   }
 
   function getProgress() {
-    return JSON.parse(JSON.stringify(progress));
+    return JSON.parse(JSON.stringify(store.load()));
+  }
+
+  function getFieldProgress() {
+    const {completedLessons, goals} = store.load();
+    const bests = {};
+    for (const {id} of courses.track.lessons) {
+      if (completedLessons[id]) bests[id] = { bestCorrect: completedLessons[id].bestCorrect };
+    }
+    return { completedLessons: bests, goals: {...goals} };
+  }
+
+  // Fetch a signed-in player's progress once on first guide use. Never block map browsing.
+  function syncForGuide() {
+    store.load();
+    if (store.info().player && !store.hasSynced() && window.GridWildAccount?.isSignedIn?.()) {
+      return store.sync();
+    }
   }
 
   function getFieldHints() {
-    return (progress.fieldHints || []).slice();
+    return (store.load().fieldHints || []).slice();
   }
 
   document.addEventListener("click", (evt) => {
@@ -6713,10 +6852,26 @@
     if (evt.key === "Escape" && activeRoot?.isConnected) close();
   });
 
+  function refreshOwner() {
+    const latest = store.load();
+    if (latest !== progress) close();
+    progress=latest;
+    if (store.info().waiting || activeRoot) store.sync();
+  }
+  window.addEventListener("gwAccountChanged",refreshOwner);
+  window.addEventListener("gwRecentINatUpdated",()=>{
+    if (state.selectedTrackId === "field") refreshView();
+  });
+  window.addEventListener("online",refreshOwner);
+  window.addEventListener("storage",e=>{ if(e.key==="gwAccount")refreshOwner(); });
+  if (store.info().waiting) refreshOwner();
+
   window.GridWildDuoClassroom = {
     open,
     close,
     getProgress,
+    getFieldProgress,
+    syncForGuide,
     getFieldHints,
     tracks: () => TRACKS.map((track) => ({ ...track, lessons: track.lessons.slice() }))
   };

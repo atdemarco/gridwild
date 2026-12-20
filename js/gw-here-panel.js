@@ -669,6 +669,21 @@
         margin-top: 8px;
       }
 
+      .gw-here-guide-actions {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 4px;
+      }
+      .gw-here-discover, .gw-here-key {
+        font: 800 11px/1.2 system-ui, sans-serif;
+        color: #f4d495;
+        border: 1px solid #bd975563;
+        border-radius: 18px;
+        background: #37402b;
+        min-height: 32px;
+        cursor: pointer;
+      }
+
       .gw-here-list-switch {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5209,6 +5224,10 @@
       <div class="gw-here-list-body">
         ${previewNote}${body}
       </div>
+      ${bodyHtml == null ? `<div class="gw-here-guide-actions">
+        ${herePieState.record?.genera?.length ? `<button type="button" class="gw-here-discover" ${hereCodexOpeningGenus ? "disabled" : ""}>${hereCodexOpeningGenus === "*" ? "Reading…" : "Discover nearby"}</button>` : ""}
+        <button type="button" class="gw-here-key" aria-label="Open identification key for this area">ID key</button>
+      </div>` : ""}
     `;
   }
 
@@ -6086,11 +6105,40 @@
     return genusCodexScriptPromise;
   }
 
-  function openHereGenusCodex(genus) {
+  function hereGuideContext() {
+    // A pie drill-down changes the visible taxa, not the geographic selection.
+    const rows = herePieState.record?.genera || [];
+    const area = herePieState.taxaContext;
+    const preview = area?.capped ? `Preview · ${area.taxaCellCount} of ${area.cellCount} cells` : "";
+    return { rows, preview };
+  }
+
+  function readTaxa(api, context) {
+    return context.cells && api.mergedGeneraRecordForCells
+      ? api.mergedGeneraRecordForCells(context.cells, { applyFilters: true })
+      : api.mergedGeneraRecordForBounds(context.bounds, { applyFilters: true });
+  }
+
+  // Me can be opened with Here closed. Read the current shape and filters
+  // without opening the panel, rendering the map or fetching observer names.
+  async function readGuideArea() {
+    const view = currentHereMapContext();
+    if (!view?.bounds) throw new Error("Map unavailable");
+    const context = getTaxaBoundsForContext(view.bounds, view.selection);
+    const record = await readTaxa(gridApi(), context);
+    return {
+      label: view.selection?.label || (view.selection ? "Map selection" : "Here · map center"),
+      preview: context.capped ? "Preview · " + context.taxaCellCount + " of " + context.cellCount + " cells" : "",
+      rows: record?.genera || []
+    };
+  }
+
+  function openHereGenusCodex(genus, discover = false) {
     const clean = String(genus || "").trim();
     if (!clean || clean === "Unknown") return;
 
     const token = ++hereCodexOpeningToken;
+    const { rows, preview } = hereGuideContext();
     setHereCodexOpeningGenus(clean);
 
     const codexPromise =
@@ -6101,7 +6149,7 @@
     codexPromise
       .then((codex) => {
         if (typeof codex?.open === "function") {
-          return codex.open(clean);
+          return codex.open(discover ? null : clean, { rows, preview, discover });
         } else {
           toast("Codex is still loading");
           return null;
@@ -6562,6 +6610,19 @@
         return;
       }
 
+      if (evt.target.closest?.(".gw-here-key")) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        window.GridWildClassroom.openKeyWindow(hereGuideContext());
+        return;
+      }
+      if (evt.target.closest?.(".gw-here-discover")) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        openHereGenusCodex("*", true);
+        return;
+      }
+
       const taxonRow = evt.target.closest?.("[data-genus]");
       if (taxonRow) {
         evt.preventDefault();
@@ -6798,9 +6859,7 @@
     }
 
     const [record, observerDict] = await Promise.all([
-      taxaContext.cells && api.mergedGeneraRecordForCells
-        ? api.mergedGeneraRecordForCells(taxaContext.cells, { applyFilters: true })
-        : api.mergedGeneraRecordForBounds(taxaBounds, { applyFilters: true }),
+      readTaxa(api, taxaContext),
       api.loadObserverDictionary?.().catch(() => null)
     ]);
     if (token !== refreshToken) return;
@@ -7292,6 +7351,7 @@
     window.GridWildSelectionTool.bind();
 
     window.GridWildHerePanel = window.GridWildHerePanel || {
+      readGuideArea,
       refresh,
       scheduleRefresh,
       open: () => setHerePanelOpen(true),

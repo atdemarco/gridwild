@@ -410,13 +410,13 @@ Gall shape on plant
 
   const SIGNAL_RULES = [
     { re: /halteres|sponge-like fly|one pair of wings/i, groups: ["true_flies"] },
-    { re: /elytra|hard wing covers|beetle/i, groups: ["beetles"] },
+    { re: /\belytra|hard wing covers|beetle/i, groups: ["beetles"] },
     { re: /hemelytra|x-pattern|piercing beak|true bug/i, groups: ["true_bugs"] },
     { re: /scaly wings|butterfly|moth|proboscis/i, groups: ["butterflies_moths"] },
     { re: /dragonfly|damselfly|eyes meeting/i, groups: ["dragonflies_damselflies"] },
     { re: /pollen baskets|fuzzy body/i, groups: ["bees_wasps"] },
     { re: /raptorial|jumping hind legs|clubbed antennae|feathered antennae/i, groups: ["insects"] },
-    { re: /opposite leaves|square stem|aromatic/i, groups: ["mint_like_plants"] },
+    { re: /aromatic/i, groups: ["mint_like_plants"] },
     { re: /grass|sedge|rush|ligule|auricles|spikelet|awns/i, groups: ["graminoids"] },
     { re: /fern|sori|fiddleheads/i, groups: ["ferns"] },
     { re: /moss/i, groups: ["mosses"] },
@@ -540,24 +540,22 @@ Gall shape on plant
   }
 
   function inferPrompt(label) {
-    return `Can you see ${String(label).toLowerCase()}?`;
+    if (/\s+vs\s+/i.test(label)) return "Which do you see? " + label.replace(/\s+vs\s+/gi, " or ");
+    return "Can you spot this feature? " + label;
   }
 
-  function inferExplanation(label, category) {
-    return `${label} is a visible ${category.title.toLowerCase()} mark. Use it as evidence, not as a final ID by itself.`;
-  }
-
+  const laneLabels = Object.freeze({
+    plant: "Plants",
+    cryptogam: "Ferns, mosses, lichens",
+    fungus: "Fungi",
+    insect: "Insects",
+    spider: "Spiders",
+    bird: "Birds",
+    mammal: "Mammals",
+    herp: "Reptiles and amphibians"
+  });
   function laneLabel(lane) {
-    if (lane === "plant") return "Plants";
-    if (lane === "cryptogam") return "Ferns, mosses, lichens";
-    if (lane === "fungus") return "Fungi";
-    if (lane === "insect") return "Insects";
-    return "Field marks";
-  }
-
-  function lowerFirst(value) {
-    const text = String(value || "").trim();
-    return text ? text.charAt(0).toLowerCase() + text.slice(1) : "";
+    return laneLabels[lane] || "Field marks";
   }
 
   function splitContrast(label) {
@@ -618,10 +616,10 @@ Gall shape on plant
     "woody old stems": "older hard stems with bark, scars, or twiggy structure",
     "hollow stem": "a stem with an empty center when viewed at a break or cut end",
     "solid stem": "a stem filled with tissue rather than a hollow tube",
-    "square stem": "a four-sided stem; rolling it between fingers can reveal the edges",
+    "square stem": "a four-sided stem with four lengthwise edges",
     "round stem": "a cylindrical stem without sharp lengthwise corners",
     "milky sap present": "white or colored latex-like fluid released from a broken leaf or stem",
-    "aromatic crushed leaf odor": "a noticeable smell released when a leaf is gently crushed",
+    "aromatic crushed leaf odor": "a scent that may be noticeable around foliage or fallen leaves",
     "thorny spiny plant": "a plant armed with sharp points on stems, leaves, or leaf edges",
     "succulent fleshy plant": "thick water-storing leaves or stems",
     evergreen: "keeping green leaves through the dormant season",
@@ -629,8 +627,8 @@ Gall shape on plant
     "annual looking weedy habit":
       "fast, soft growth with many flowers or seeds, like a plant completing life in one season",
     "opposite leaves": "two leaves attached at the same node, directly across from one another",
-    "alternate leaves": "one leaf per node, switching sides as you move up the stem",
-    "whorled leaves": "three or more leaves attached around the same node",
+    "alternate leaves": "one leaf at each point of attachment along the stem",
+    "whorled leaves": "three or more leaves form a ring at one node. In some plants, leaflike structures give the same appearance",
     "basal leaves only": "leaves mostly or entirely at ground level, with little leafy stem above",
     "leaves clustered at branch tips":
       "leaves packed near twig ends instead of spread evenly along the branch",
@@ -685,10 +683,10 @@ Gall shape on plant
     "tapered leaf base": "the blade narrows gradually where it meets the stalk",
     "heart shaped leaf base": "the base has two rounded lobes and a notch where the stalk attaches",
     "unequal leaf base": "one side of the blade base attaches lower or larger than the other",
-    "hairy leaf surface": "visible or touchable hairs on the leaf",
+    "hairy leaf surface": "hairs visible on the blade, veins or edges of the leaf",
     "smooth glabrous leaf surface": "a leaf surface without hairs",
     "waxy glossy leaf surface": "a shiny or wax-coated leaf surface",
-    "rough sandpapery leaf surface": "a gritty or rough texture when lightly touched",
+    "rough sandpapery leaf surface": "a rough-looking surface with tiny stiff hairs or bumps",
     "fuzzy underside": "dense fine hairs on the lower leaf surface",
     "silvery underside": "a pale, reflective, or whitish lower leaf surface",
     "veins raised beneath leaf": "veins stand out as ridges on the underside",
@@ -734,9 +732,9 @@ Gall shape on plant
     "flowering season": "the time of year when flowers are present",
     "berry like fruit": "a fleshy fruit with seeds inside",
     "dry capsule": "a dry fruit that splits open to release seeds",
-    "pod legume": "a dry fruit that opens along seams, common in pea and bean relatives",
-    "winged seed samara": "a seed or fruit with a papery wing for wind dispersal",
-    "acorn nut": "a hard dry fruit or seed with a tough shell",
+    "pod legume": "a fruit of the pea family. Many pods split along two seams when ripe, but some stay closed",
+    "winged seed samara": "a dry fruit with a papery wing that helps it travel on the wind",
+    "acorn nut": "a dry fruit with a hard shell. An acorn sits in a cup that covers part of the nut",
     "fleshy drupe": "a fleshy fruit with one hard pit, like a cherry",
     "aggregate fruit": "one fruit made from many small units from one flower",
     "multiple fruit cluster": "a fruit mass formed from many flowers packed together",
@@ -754,7 +752,7 @@ Gall shape on plant
     "cone scale shape": "the form and edge of the overlapping cone scales",
     "fruit season": "the time of year when fruit is visible",
     "sedges have edges triangular stem":
-      "many sedges have three-sided stems you can feel or see in cross-section",
+      "many sedge stems have three sides and three distinct edges",
     "round rush stem": "rush stems are often round or cylindrical",
     "jointed grass stem": "grasses often show nodes or joints along the stem",
     "grass blade ligule":
@@ -762,7 +760,7 @@ Gall shape on plant
     "grass blade auricles": "small ear-like lobes at the base of the blade",
     "open leaf sheath": "the sheath margins overlap but are not fused into a tube",
     "closed leaf sheath": "the sheath forms a tube around the stem",
-    "spikelet arrangement": "the way small grass flower units are placed on the seed head",
+    "spikelet arrangement": "how small groups of flowers are arranged on a grass or sedge",
     "feathery grass inflorescence": "a seed head with soft, plume-like branches",
     "bristly grass head": "a seed head with stiff bristles or awns",
     "flat sedge leaves": "sedge leaves flattened like blades",
@@ -887,7 +885,7 @@ Gall shape on plant
     "jumping hind legs": "enlarged rear legs built for jumping",
     "raptorial grabbing forelegs": "front legs modified for seizing prey",
     "swimming legs": "legs flattened or fringed for moving through water",
-    "pollen baskets": "packed pollen carried on hind legs, especially in bees",
+    "pollen baskets": "smooth patches bordered by hairs on the hind legs of some bees. Workers can carry a compact load of pollen here",
     "spiny legs": "legs with obvious spines",
     "long stilt like legs": "very long thin legs holding the body high",
     "caterpillar proleg number": "the number and position of fleshy false legs on a larva",
@@ -949,7 +947,9 @@ Gall shape on plant
 
     return rawParts.map((part, index) => {
       const contextual = bases.map((base) => `${base} ${part}`);
-      const candidates = index === 0 ? [part, ...contextual] : [...contextual, part];
+      // A shared noun may be on either side, as in "open vs closed leaf sheath".
+      const suffix = rawParts.at(-1).split(/\s+/).slice(1).join(" ");
+      const candidates = index === 0 ? [part + " " + suffix, part] : [...contextual, part];
       const definition =
         candidates.map(exactDefinitionForTerm).find(Boolean) || definitionForTerm(part);
       return { part, definition: definition || "" };
@@ -1261,39 +1261,13 @@ Gall shape on plant
     );
   }
 
-  function inferSummary(label, category) {
-    const text = String(label || "").toLowerCase();
-    const parts = splitContrast(label);
-    if (parts.length > 1) {
-      const definedParts = definitionsForContrast(label).filter((row) => row.definition);
-      if (definedParts.length) {
-        return `${label} separates ${definedParts.map((row) => `${lowerFirst(row.part)} (${row.definition})`).join("; ")}.`;
-      }
-      return `${label} is a choice between visible states. Use it to name what you actually see, then let the rest of the organism confirm or weaken that choice.`;
-    }
-    const direct = definitionForTerm(label);
-    if (direct) return `${label}: ${direct}.`;
-    if (category.key === "leaf_arrangement")
-      return `${label} describes where leaves attach to the stem. Leaf arrangement is often one of the quickest plant clues because it is read at the node, not from leaf shape alone.`;
-    if (category.key === "leaf_shape")
-      return `${label} describes the outline or construction of a leaf blade. Shape is useful when paired with arrangement, margin, veins, and the plant's overall form.`;
-    if (category.key === "leaf_surface")
-      return `${label} names a detail of a leaf edge, tip, base, surface, or vein pattern. These small traits often separate look-alike plants.`;
-    if (category.key === "flowers")
-      return `${label} is a flower or flower-cluster clue. Flowers can be brief, but when present they carry strong information about plant groups.`;
-    if (category.key === "fruits")
-      return `${label} is a fruit, seed, or cone clue. These marks describe mature reproductive structures and how they protect or move seeds.`;
-    if (category.key === "grass_like")
-      return `${label} is a grass-like plant clue. Sedges, rushes, and grasses often require stem, sheath, ligule, and seed-head details.`;
-    if (category.lane === "cryptogam")
-      return `${label} is a small-plant or lichen clue. These marks focus on fronds, spores, cushions, mats, lobes, crusts, and the surface they grow on.`;
-    if (category.lane === "fungus")
-      return `${label} is a mushroom or fungus clue. Good fungus notes combine the cap, underside, stalk/base, growth form, substrate, and season.`;
-    if (category.lane === "insect")
-      return `${label} is an insect clue. Insects are often narrowed by body plan, wings, antennae, mouthparts, legs, posture, and behavior.`;
-    if (hasAny(text, ["tree", "shrub", "herb", "stem", "vine", "clump", "mat", "rosette"]))
-      return `${label} is a whole-organism clue. Start with the plant's growth form before zooming in on leaves or flowers.`;
-    return `${label} is field-guide language for one thing you can see. It helps turn an observation into describable evidence before it becomes an ID.`;
+  function inferSummary(label) {
+    const direct = !/\s+vs\s+/i.test(label) && definitionForTerm(label);
+    if (direct) return direct[0].toUpperCase() + direct.slice(1) + ".";
+    return definitionsForContrast(label)
+      .filter((row) => row.definition)
+      .map(({ part, definition }) => part[0].toUpperCase() + part.slice(1) + " — " + definition + ".")
+      .join(" ");
   }
 
   function inferWhy(label, category) {
@@ -1302,7 +1276,7 @@ Gall shape on plant
       return "Leaves attach at nodes in repeated patterns. Because that pattern is often stable within a plant group, it can quickly narrow the search.";
     if (hasAny(text, ["simple", "compound", "leaflet", "terminal leaflet"]))
       return "Confusing a leaflet with a whole leaf sends an ID in the wrong direction. Look for buds at the base of true leaves.";
-    if (hasAny(text, ["margin", "tip", "base", "vein", "hairy", "glabrous", "waxy", "rough"]))
+    if (category.lane === "plant" && hasAny(text, ["margin", "tip", "base", "vein", "hairy", "glabrous", "waxy", "rough"]))
       return "Leaf details are small but durable. They are especially helpful when flowers or fruits are missing.";
     if (category.key === "flowers")
       return "Flower shape and cluster style often reflect plant family relationships, pollination style, and season.";
@@ -1314,52 +1288,65 @@ Gall shape on plant
       return "Fern IDs often depend on frond division and sori because ferns do not have flowers or seeds.";
     if (hasAny(text, ["lichen", "soredia", "apothecia"]))
       return "Lichen growth form and surface structures give you a shared vocabulary before microscopic or chemical details are needed.";
-    if (hasAny(text, ["gill", "pore", "teeth", "spore"]))
+    if (category.lane === "fungus" && hasAny(text, ["gill", "pore", "teeth", "spore"]))
       return "The underside or spore surface is one of the main places fungi reveal their structure.";
-    if (hasAny(text, ["stalk", "ring", "volva", "base"]))
+    if (category.lane === "fungus" && hasAny(text, ["stalk", "ring", "volva", "base"]))
       return "Stalk and base details can disappear if a mushroom is picked carelessly, so they are worth checking in place.";
+    if (category.lane !== "insect") return "";
     if (hasAny(text, ["wing", "elytra", "halteres", "venation"]))
       return "Wing number, texture, resting posture, and venation are major shortcuts in insect identification.";
     if (hasAny(text, ["antennae", "mouthparts", "eyes", "snout", "jaws", "proboscis"]))
       return "Head details often reveal how an insect feeds and which broad group it belongs to.";
     if (hasAny(text, ["legs", "pollen", "proleg", "case", "mine", "gall"]))
       return "Leg shape and behavior show how the animal moves, feeds, or lives, which can be as useful as body color.";
-    return "This clue gets stronger when it agrees with several other field marks from the same organism.";
+    return "";
   }
 
   function inferLookFor(label, category) {
     const text = String(label || "").toLowerCase();
-    const categoryText = String(category?.title || "visible field mark").toLowerCase();
-    const direct = definitionForTerm(label);
+    if (/basal leaves only/.test(text))
+      return "Follow the flower stalk to the ground. Check whether all the leaves start at the base.";
+    if (/leaves clustered at branch tips/.test(text))
+      return "Compare the last few inches of a twig with the older part. Look for crowded leaf stalks near the tip.";
+    if (/two-ranked leaves/.test(text))
+      return "Look along the stem from its tip. Two rows of leaves spread to either side in one plane.";
+    if (/needle bundle/.test(text))
+      return "Zoom in where needles meet the twig. Count only the needles that share one base.";
+    if (/pollen baskets/.test(text))
+      return "Check the outer hind legs. A full basket looks like a packed lump. Loose pollen on a brush of hairs is a different clue.";
+    if (/rough.*sandpapery|hairy leaf/.test(text))
+      return "Use side light and zoom in along a vein or edge to see the hairs in profile.";
+    if (/square stem/.test(text))
+      return "Look along the stem for four ridges with flatter faces between them.";
 
-    if (/tree|shrub|herb/.test(text))
+    if (category.lane === "plant" && /tree|shrub|herb/.test(text))
       return "Step back first. Compare a single woody trunk, many woody stems from the base, or soft green stems that die back.";
     if (/woody|non-woody/.test(text))
-      return "Feel or look at the stem. Woody stems are firm and persistent; non-woody stems are softer, greener, and seasonal.";
+      return "Check older stems for bark, buds and scars from previous seasons.";
     if (/vine|climber|twining|tendril/.test(text))
       return "Look for a stem that depends on another plant or surface, coils around support, or grabs with tendrils.";
-    if (/aquatic|emergent/.test(text))
+    if (category.lane === "plant" && /aquatic|emergent/.test(text))
       return "Check whether the plant is rooted in water, rising through water, floating, or growing fully on land.";
     if (/rosette/.test(text))
       return "Look for leaves arranged in a low circle at the base, often before a flowering stem rises.";
     if (/milky sap/.test(text))
-      return "Only if safe and appropriate, note whether a broken leaf or stem releases white or colored sap.";
-    if (/aromatic|odor/.test(text))
-      return "Gently crush a small leaf if allowed, then describe the smell in plain words.";
+      return "Look only at existing breaks from a distance. Leave stems and leaves intact and avoid contact with sap.";
+    if (category.lane === "plant" && /aromatic|odor/.test(text))
+      return "Note any scent you notice at a distance. Leave unfamiliar leaves intact.";
     if (/triangular stem|sedges have edges/.test(text))
-      return "Feel or view the stem in cross-section. Many sedges have a three-sided stem instead of a round one.";
+      return "Look for lengthwise edges in side light. A naturally broken end may reveal a triangle.";
     if (/round rush stem/.test(text))
-      return "Roll the stem gently between fingers or look at a cut end; rush stems often feel round rather than edged.";
+      return "Look for a smooth curve across the stem in side light. Check for sharp ridges from another angle.";
     if (/jointed grass stem/.test(text))
       return "Look for swollen nodes along the stem where grass leaves and sheaths attach.";
     if (/ligule|auricle|sheath/.test(text))
-      return "Pull a grass leaf gently away from the stem and inspect the collar area where blade and sheath meet.";
+      return "Zoom in where the blade bends away from the sheath and look for a flap or a fringe of hairs.";
     if (/spikelet|awn|grass head|seed head/.test(text))
       return "Look at the seed head closely. Note small spikelets, bristles, awns, and whether the head droops or stands upright.";
     if (/opposite leaves/.test(text))
-      return "Find a stem node and check whether two leaves leave the stem directly across from each other.";
+      return "Follow the twig past several pairs of leaves. Do the pairs turn as you move along the stem?";
     if (/alternate leaves/.test(text))
-      return "Trace the stem node by node. Alternate leaves attach one at a time, switching sides as they climb the stem.";
+      return "Follow several nodes up the stem. One leaf grows at each node, sometimes in a spiral.";
     if (/whorled leaves/.test(text))
       return "Look for three or more leaves attached around the same point on the stem.";
     if (/dense overlapping scale-like leaves/.test(text))
@@ -1368,7 +1355,7 @@ Gall shape on plant
       return "Look under the cap for thin, radiating plates instead of a smooth or sponge-like underside.";
     if (/pores instead of gills/.test(text))
       return "Look under the cap for many small holes or a sponge-like surface rather than plates.";
-    if (/teeth|spines/.test(text))
+    if (category.lane === "fungus" && /teeth|spines/.test(text))
       return "Look under the fruiting body for downward points or little spines.";
     if (/stalk present/.test(text))
       return "Check whether the fruiting body has a central or side stalk, or whether it sits directly on the surface.";
@@ -1376,7 +1363,7 @@ Gall shape on plant
       return "Look for a skirt, band, or raised zone around the mushroom stalk.";
     if (/volva|cup at base/.test(text))
       return "Check the very base of the stalk for a cup, sack, or rim. You may need to see the whole base.";
-    if (/cap/.test(text))
+    if (category.lane === "fungus" && /cap/.test(text))
       return "Start with the top of the fruiting body: its shape, color, texture, and surface details.";
     if (/fern frond/.test(text))
       return "Look at one whole fern leaf and count how many times the blade is divided.";
@@ -1390,24 +1377,22 @@ Gall shape on plant
       return "Look at the lichen body shape and surface: crust, leaf-like lobes, shrubby branches, cups, discs, or powder.";
     if (/antennae/.test(text))
       return "Check the head first and compare the antenna shape, length, and texture.";
-    if (/wing|elytra|halteres/.test(text))
+    if (category.lane === "insect" && /wing|elytra|halteres/.test(text))
       return "Look at the wings at rest: count visible pairs, note coverings, and check for tiny structures behind them.";
     if (/legs|proleg|raptorial|jumping|swimming/.test(text))
       return "Look at leg shape and placement, especially enlarged, spiny, swimming, grabbing, or extra larval legs.";
-    if (direct)
-      return `Check the ${lowerFirst(categoryText)} and confirm the plain meaning: ${direct}.`;
     if (/flower/.test(text))
       return "Look at one flower and its cluster: color, shape, symmetry, petal number, and where it sits on the plant.";
     if (/fruit|seed|pod|cone|acorn|samara|capsule/.test(text))
       return "Look at mature reproductive structures and how they are held, clustered, or opened.";
-    if (/leaf/.test(text))
+    if (category.lane === "plant" && /leaf/.test(text))
       return "Use several leaves, not just one. Check attachment, blade shape, edge, surface, veins, and underside.";
-    if (/stem|bark|sap|thorn|spine|vine|shrub|tree|herb/.test(text))
+    if (category.lane === "plant" && /stem|bark|sap|thorn|spine|vine|shrub|tree|herb/.test(text))
       return "Step back for whole-plant form, then inspect stems for texture, support, sap, or armature.";
     if (category.key === "plant_form")
       return "Start with the whole organism: height, branching, support, stem texture, and whether it grows upright, trailing, clumped, or matted.";
     if (category.key === "leaf_shape")
-      return "Hold one typical mature leaf flat and describe the blade outline, divisions, and leaflet pattern.";
+      return "Frame a mature leaf from above. Follow its outline and trace the stalk back to the stem.";
     if (category.key === "leaf_surface")
       return "Inspect the leaf edge, tip, base, upper surface, underside, and veins with the best light you have.";
     if (category.key === "flowers")
@@ -1423,26 +1408,11 @@ Gall shape on plant
     if (category.lane === "insect")
       return "Use a clear view of the head, thorax, abdomen, wings, legs, and antennae before relying on color.";
 
-    return `Look for this as a visible ${categoryText} clue. Say what you can see before deciding what it means.`;
+    return "";
   }
 
   function inferCompare(label, category) {
-    const parts = splitContrast(label);
-    if (parts.length > 1) {
-      const definedParts = definitionsForContrast(label).filter((row) => row.definition);
-      if (definedParts.length) {
-        return `Decide which state fits best: ${definedParts.map((row) => `${row.part} = ${row.definition}`).join("; ")}.`;
-      }
-      const joined =
-        parts.length === 2
-          ? `${parts[0]} and ${parts[1]}`
-          : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
-      return `Compare ${joined}, then choose the closest visible state.`;
-    }
-
     const text = String(label || "").toLowerCase();
-    const direct = definitionForTerm(label);
-    if (direct) return `Confirm it on more than one view when possible: ${label} means ${direct}.`;
     if (/gills/.test(text)) return "Compare with pores, teeth, folds, or a smooth underside.";
     if (/pores/.test(text))
       return "Compare with true gills: pores look like holes, while gills look like plates.";
@@ -1452,311 +1422,26 @@ Gall shape on plant
       return "Compare crustose, foliose, and fruticose forms before using color alone.";
     if (/moss|liverwort/.test(text))
       return "Compare growth form and capsules; moisture can make small plants look very different.";
-    if (/wing|antennae|legs|mouthparts/.test(text))
-      return "Compare the same body part across nearby insects, because posture can hide details.";
-    return `Compare the ${lowerFirst(category?.title)} details that could be confused with ${lowerFirst(label)}. A field mark is stronger when several clues agree.`;
+    if (category.lane === "insect" && /wing|antennae|legs|mouthparts/.test(text))
+      return "Compare the same body part from two angles. Posture can hide details.";
+    return "";
   }
 
+  const fungusCaution = "These features cannot establish whether a mushroom is edible.";
   function inferCaution(label, category) {
     const text = String(`${label || ""} ${category?.title || ""}`).toLowerCase();
-    if (/fung|mushroom|gill|pore|stalk|volva|spore/.test(text)) {
-      return "This is an identification clue only, not an edibility or safety decision.";
+    if (category.lane === "fungus") {
+      return fungusCaution;
     }
     if (/leaf/.test(text))
-      return "Check mature leaves and more than one branch; seedlings and new shoots can break the usual pattern.";
+      return "Check mature leaves on several branches. Young shoots can break the usual pattern.";
     if (/flower|fruit|seed/.test(text))
       return "Season matters. The same plant may show this mark only briefly.";
     if (/moss|lichen|liverwort/.test(text))
       return "Moisture, age, and substrate can change color and shape.";
-    if (/insect|wing|antennae|legs|body/.test(text))
+    if (category.lane === "insect")
       return "A photo angle can hide parts. Treat missing details as unknown, not absent.";
-    return `If ${lowerFirst(label)} conflicts with another visible mark, record both and keep the ID broader.`;
-  }
-
-  function fieldNoteTarget(category) {
-    if (
-      category.key === "leaf_arrangement" ||
-      category.key === "leaf_shape" ||
-      category.key === "leaf_surface"
-    )
-      return "leaf or stem node";
-    if (category.key === "flowers") return "flower or flower cluster";
-    if (category.key === "fruits") return "fruit, seed, or cone";
-    if (category.key === "grass_like") return "stem, sheath, or seed head";
-    if (category.lane === "cryptogam") return "frond, lichen body, moss patch, or substrate";
-    if (category.lane === "fungus") return "cap, underside, stalk/base, or substrate";
-    if (category.lane === "insect") return "body part, posture, or behavior";
-    return "organism";
-  }
-
-  function uniq(values) {
-    return [...new Set(values.filter(Boolean))];
-  }
-
-  function exemplarFamiliesFor(mark, category) {
-    const text = String(mark?.label || "").toLowerCase();
-    const lane = category?.lane || mark?.lane;
-    const key = category?.key || mark?.category || "";
-    const families = [];
-    const add = (...names) => families.push(...names);
-
-    if (lane === "plant") {
-      if (key === "plant_form") {
-        if (hasAny(text, ["tree", "bark", "woody old", "deciduous"]))
-          add("Fagaceae", "Betulaceae", "Sapindaceae", "Platanaceae");
-        if (hasAny(text, ["shrub", "branching bushy"]))
-          add("Rosaceae", "Ericaceae", "Caprifoliaceae", "Rhamnaceae");
-        if (hasAny(text, ["herb", "non-woody", "annual", "weedy"]))
-          add("Asteraceae", "Brassicaceae", "Plantaginaceae", "Amaranthaceae");
-        if (hasAny(text, ["vine", "climber", "twining", "tendril", "trailing"]))
-          add("Vitaceae", "Convolvulaceae", "Fabaceae", "Cucurbitaceae");
-        if (hasAny(text, ["grass-like", "tussock", "clumping"]))
-          add("Poaceae", "Cyperaceae", "Juncaceae");
-        if (hasAny(text, ["fern-like", "fronds"]))
-          add("Polypodiaceae", "Dryopteridaceae", "Pteridaceae");
-        if (hasAny(text, ["moss-like", "mat-forming", "creeping"]))
-          add("Bryaceae", "Polytrichaceae", "Caryophyllaceae", "Crassulaceae");
-        if (hasAny(text, ["aquatic", "emergent"]))
-          add("Nymphaeaceae", "Alismataceae", "Araceae", "Typhaceae");
-        if (hasAny(text, ["rosette"]))
-          add("Asteraceae", "Plantaginaceae", "Brassicaceae", "Crassulaceae");
-        if (hasAny(text, ["single stem", "upright"])) add("Apiaceae", "Asteraceae", "Poaceae");
-        if (hasAny(text, ["hollow stem"])) add("Apiaceae", "Poaceae", "Polygonaceae");
-        if (hasAny(text, ["square stem", "aromatic", "odor"]))
-          add("Lamiaceae", "Rutaceae", "Apiaceae", "Myrtaceae");
-        if (hasAny(text, ["milky", "sap"]))
-          add("Apocynaceae", "Euphorbiaceae", "Moraceae", "Papaveraceae");
-        if (hasAny(text, ["thorny", "spiny"]))
-          add("Rosaceae", "Cactaceae", "Berberidaceae", "Rhamnaceae");
-        if (hasAny(text, ["succulent", "fleshy"])) add("Crassulaceae", "Cactaceae", "Aizoaceae");
-        if (hasAny(text, ["evergreen", "needle", "scale-like"]))
-          add("Pinaceae", "Cupressaceae", "Taxaceae", "Ericaceae");
-      } else if (key === "leaf_arrangement") {
-        if (hasAny(text, ["opposite", "paired"]))
-          add("Lamiaceae", "Rubiaceae", "Caprifoliaceae", "Oleaceae", "Sapindaceae");
-        if (hasAny(text, ["alternate", "spiral"]))
-          add("Fagaceae", "Rosaceae", "Betulaceae", "Salicaceae", "Ericaceae");
-        if (hasAny(text, ["whorled"]))
-          add("Rubiaceae", "Apocynaceae", "Gentianaceae", "Plantaginaceae");
-        if (hasAny(text, ["basal"]))
-          add("Plantaginaceae", "Asteraceae", "Brassicaceae", "Primulaceae");
-        if (hasAny(text, ["branch tips", "clustered"]))
-          add("Ericaceae", "Theaceae", "Aquifoliaceae", "Pinaceae");
-        if (hasAny(text, ["two-ranked"])) add("Poaceae", "Orchidaceae", "Taxaceae", "Ulmaceae");
-        if (hasAny(text, ["changes up stem"]))
-          add("Araceae", "Ranunculaceae", "Asteraceae", "Brassicaceae");
-        if (hasAny(text, ["dense overlapping", "scale-like"]))
-          add("Cupressaceae", "Selaginellaceae", "Lycopodiaceae");
-      } else if (key === "leaf_shape") {
-        if (hasAny(text, ["simple leaf"]))
-          add("Fagaceae", "Betulaceae", "Salicaceae", "Rosaceae", "Ericaceae");
-        if (hasAny(text, ["compound", "leaflet"]))
-          add("Fabaceae", "Sapindaceae", "Anacardiaceae", "Juglandaceae", "Rosaceae");
-        if (hasAny(text, ["pinnately"]))
-          add("Fabaceae", "Rosaceae", "Juglandaceae", "Anacardiaceae");
-        if (hasAny(text, ["palmately"])) add("Sapindaceae", "Araliaceae", "Vitaceae", "Malvaceae");
-        if (hasAny(text, ["trifoliate"]))
-          add("Fabaceae", "Rutaceae", "Anacardiaceae", "Oxalidaceae");
-        if (hasAny(text, ["needle", "bundle"])) add("Pinaceae", "Taxaceae", "Cupressaceae");
-        if (hasAny(text, ["scale-like"])) add("Cupressaceae", "Selaginellaceae", "Lycopodiaceae");
-        if (hasAny(text, ["strap", "linear"]))
-          add("Poaceae", "Cyperaceae", "Iridaceae", "Orchidaceae", "Amaryllidaceae");
-        if (hasAny(text, ["heart-shaped", "kidney-shaped"]))
-          add("Malvaceae", "Violaceae", "Aristolochiaceae", "Menispermaceae");
-        if (hasAny(text, ["oval", "elliptic", "lance"]))
-          add("Rosaceae", "Ericaceae", "Salicaceae", "Lauraceae");
-        if (hasAny(text, ["lobed", "deeply divided"]))
-          add("Sapindaceae", "Fagaceae", "Ranunculaceae", "Araliaceae");
-        if (hasAny(text, ["fan-shaped"])) add("Ginkgoaceae", "Arecaceae");
-        if (hasAny(text, ["spoon-shaped"])) add("Plantaginaceae", "Asteraceae", "Crassulaceae");
-        if (hasAny(text, ["arrowhead"])) add("Alismataceae", "Araceae");
-        if (hasAny(text, ["round leaf"])) add("Nymphaeaceae", "Tropaeolaceae", "Araliaceae");
-        if (hasAny(text, ["asymmetric"])) add("Ulmaceae", "Begoniaceae", "Cannabaceae");
-        if (hasAny(text, ["juvenile", "adult"])) add("Araceae", "Moraceae", "Euphorbiaceae");
-      } else if (key === "leaf_surface") {
-        if (hasAny(text, ["smooth leaf margin"]))
-          add("Cornaceae", "Magnoliaceae", "Ericaceae", "Lauraceae");
-        if (hasAny(text, ["serrated", "toothed", "double-toothed"]))
-          add("Rosaceae", "Betulaceae", "Ulmaceae", "Salicaceae");
-        if (hasAny(text, ["wavy"])) add("Fagaceae", "Ericaceae", "Polygonaceae");
-        if (hasAny(text, ["lobed margin"])) add("Fagaceae", "Sapindaceae", "Ranunculaceae");
-        if (hasAny(text, ["spiny margin"])) add("Aquifoliaceae", "Cactaceae", "Berberidaceae");
-        if (hasAny(text, ["rolled-under"])) add("Ericaceae", "Rosaceae");
-        if (hasAny(text, ["pointed", "drip-tip"])) add("Lauraceae", "Magnoliaceae", "Araceae");
-        if (hasAny(text, ["rounded", "notched"])) add("Ericaceae", "Rosaceae", "Malvaceae");
-        if (hasAny(text, ["heart-shaped leaf base", "tapered", "unequal"]))
-          add("Malvaceae", "Ulmaceae", "Aristolochiaceae");
-        if (hasAny(text, ["hairy", "fuzzy"]))
-          add("Boraginaceae", "Lamiaceae", "Asteraceae", "Malvaceae");
-        if (hasAny(text, ["glabrous", "waxy", "glossy"]))
-          add("Lauraceae", "Magnoliaceae", "Aquifoliaceae", "Araceae");
-        if (hasAny(text, ["rough", "sandpapery"])) add("Ulmaceae", "Boraginaceae", "Cannabaceae");
-        if (hasAny(text, ["silvery"])) add("Elaeagnaceae", "Asteraceae", "Salicaceae");
-        if (hasAny(text, ["parallel veins"])) add("Poaceae", "Orchidaceae", "Iridaceae", "Araceae");
-        if (hasAny(text, ["net-like", "pinnate veins", "strong midrib"]))
-          add("Fagaceae", "Rosaceae", "Salicaceae");
-        if (hasAny(text, ["palmate veins"])) add("Malvaceae", "Vitaceae", "Sapindaceae");
-        if (hasAny(text, ["translucent dots", "glands"]))
-          add("Rutaceae", "Hypericaceae", "Myrtaceae");
-        if (hasAny(text, ["stipules"])) add("Rosaceae", "Rubiaceae", "Polygonaceae");
-        if (hasAny(text, ["sheathing", "petiole"]))
-          add("Poaceae", "Cyperaceae", "Apiaceae", "Araceae");
-      } else if (key === "flowers") {
-        if (hasAny(text, ["radial"])) add("Rosaceae", "Ranunculaceae", "Caryophyllaceae");
-        if (hasAny(text, ["bilateral", "irregular", "lip"]))
-          add("Fabaceae", "Lamiaceae", "Orchidaceae", "Plantaginaceae");
-        if (hasAny(text, ["number of petals", "petals separate"]))
-          add("Rosaceae", "Brassicaceae", "Caryophyllaceae");
-        if (hasAny(text, ["fused", "tubular"]))
-          add("Solanaceae", "Ericaceae", "Convolvulaceae", "Lamiaceae");
-        if (hasAny(text, ["bell-shaped"])) add("Ericaceae", "Campanulaceae", "Solanaceae");
-        if (hasAny(text, ["pea-shaped"])) add("Fabaceae");
-        if (hasAny(text, ["daisy-like", "composite"])) add("Asteraceae");
-        if (hasAny(text, ["umbel"])) add("Apiaceae", "Araliaceae", "Amaryllidaceae");
-        if (hasAny(text, ["spike", "raceme", "panicle"]))
-          add("Plantaginaceae", "Brassicaceae", "Poaceae", "Polygonaceae");
-        if (hasAny(text, ["catkin"])) add("Betulaceae", "Fagaceae", "Salicaceae", "Juglandaceae");
-        if (hasAny(text, ["cone-like"])) add("Asteraceae", "Pinaceae", "Cupressaceae");
-        if (hasAny(text, ["bracts"])) add("Euphorbiaceae", "Nyctaginaceae", "Cornaceae");
-        if (hasAny(text, ["spur"]))
-          add("Ranunculaceae", "Violaceae", "Orchidaceae", "Tropaeolaceae");
-        if (hasAny(text, ["stamens"])) add("Myrtaceae", "Rosaceae", "Hypericaceae");
-        if (hasAny(text, ["separate male", "female"]))
-          add("Cucurbitaceae", "Fagaceae", "Betulaceae", "Euphorbiaceae");
-        if (
-          hasAny(text, [
-            "fragrant",
-            "color",
-            "season",
-            "solitary",
-            "clustered",
-            "leaf axils",
-            "stem tips",
-            "tiny"
-          ])
-        )
-          add("Rosaceae", "Asteraceae", "Lamiaceae", "Ericaceae", "Orchidaceae");
-      } else if (key === "fruits") {
-        if (hasAny(text, ["berry"])) add("Ericaceae", "Solanaceae", "Vitaceae", "Caprifoliaceae");
-        if (hasAny(text, ["capsule"]))
-          add("Papaveraceae", "Onagraceae", "Plantaginaceae", "Malvaceae");
-        if (hasAny(text, ["pod", "legume"])) add("Fabaceae", "Brassicaceae", "Apocynaceae");
-        if (hasAny(text, ["samara", "winged"])) add("Sapindaceae", "Oleaceae", "Ulmaceae");
-        if (hasAny(text, ["acorn", "nut"])) add("Fagaceae", "Juglandaceae", "Betulaceae");
-        if (hasAny(text, ["cone"])) add("Pinaceae", "Cupressaceae");
-        if (hasAny(text, ["drupe"])) add("Rosaceae", "Anacardiaceae", "Oleaceae", "Lauraceae");
-        if (hasAny(text, ["aggregate"])) add("Rosaceae", "Ranunculaceae");
-        if (hasAny(text, ["multiple fruit"])) add("Moraceae", "Bromeliaceae");
-        if (hasAny(text, ["burr", "hooks"])) add("Asteraceae", "Boraginaceae", "Rosaceae");
-        if (hasAny(text, ["parachute"])) add("Asteraceae", "Apocynaceae");
-        if (hasAny(text, ["silky"])) add("Apocynaceae", "Salicaceae");
-        if (hasAny(text, ["persistent", "beak", "awn"]))
-          add("Geraniaceae", "Poaceae", "Ranunculaceae", "Asteraceae");
-        if (hasAny(text, ["fruit color", "upright", "dangling", "clusters", "season", "splitting"]))
-          add("Rosaceae", "Ericaceae", "Fabaceae", "Sapindaceae");
-      } else if (key === "grass_like") {
-        if (hasAny(text, ["sedge", "triangular", "flat sedge"])) add("Cyperaceae");
-        if (hasAny(text, ["rush", "round rush"])) add("Juncaceae");
-        if (
-          hasAny(text, [
-            "grass",
-            "jointed",
-            "ligule",
-            "auricle",
-            "sheath",
-            "spikelet",
-            "awn",
-            "feathery",
-            "bristly"
-          ])
-        )
-          add("Poaceae");
-        if (hasAny(text, ["wetland"])) add("Cyperaceae", "Juncaceae", "Typhaceae", "Poaceae");
-        if (!families.length) add("Poaceae", "Cyperaceae", "Juncaceae");
-      }
-      add("Rosaceae", "Fabaceae", "Asteraceae", "Lamiaceae", "Poaceae", "Fagaceae");
-    } else if (lane === "cryptogam") {
-      if (hasAny(text, ["fern", "sori", "indusium", "fiddlehead", "frond"]))
-        add(
-          "Polypodiaceae",
-          "Dryopteridaceae",
-          "Pteridaceae",
-          "Thelypteridaceae",
-          "Osmundaceae",
-          "Aspleniaceae"
-        );
-      if (hasAny(text, ["moss", "capsule", "hairpoint", "costa", "liverwort"]))
-        add(
-          "Bryaceae",
-          "Polytrichaceae",
-          "Sphagnaceae",
-          "Mniaceae",
-          "Marchantiaceae",
-          "Brachytheciaceae"
-        );
-      if (hasAny(text, ["lichen", "crustose", "foliose", "fruticose", "apothecia", "soredia"]))
-        add(
-          "Parmeliaceae",
-          "Physciaceae",
-          "Cladoniaceae",
-          "Teloschistaceae",
-          "Lecanoraceae",
-          "Peltigeraceae"
-        );
-      if (!families.length)
-        add(
-          "Parmeliaceae",
-          "Bryaceae",
-          "Polypodiaceae",
-          "Cladoniaceae",
-          "Dryopteridaceae",
-          "Sphagnaceae"
-        );
-    } else if (lane === "fungus") {
-      add(
-        "Agaricaceae",
-        "Amanitaceae",
-        "Boletaceae",
-        "Polyporaceae",
-        "Russulaceae",
-        "Cortinariaceae"
-      );
-      if (hasAny(text, ["gill", "stalk", "ring", "volva", "cap"]))
-        add("Mycenaceae", "Amanitaceae", "Pluteaceae");
-      if (hasAny(text, ["pore", "shelf", "bracket", "wood"]))
-        add("Fomitopsidaceae", "Ganodermataceae", "Meripilaceae");
-      if (hasAny(text, ["puffball"])) add("Lycoperdaceae");
-      if (hasAny(text, ["jelly"])) add("Tremellaceae", "Auriculariaceae");
-      if (hasAny(text, ["coral", "teeth", "spines"]))
-        add("Clavariaceae", "Hydnaceae", "Hericiaceae");
-    } else if (lane === "insect") {
-      add("Apidae", "Formicidae", "Vespidae", "Coccinellidae", "Nymphalidae", "Syrphidae");
-      if (hasAny(text, ["elytra", "beetle", "hard wing"]))
-        add("Carabidae", "Cerambycidae", "Scarabaeidae");
-      if (hasAny(text, ["hemelytra", "piercing", "beak", "true bug"]))
-        add("Pentatomidae", "Coreidae", "Reduviidae", "Miridae");
-      if (hasAny(text, ["scaly", "butterfly", "moth", "proboscis", "caterpillar"]))
-        add("Papilionidae", "Noctuidae", "Geometridae", "Sphingidae");
-      if (hasAny(text, ["dragonfly", "damselfly"]))
-        add("Libellulidae", "Coenagrionidae", "Aeshnidae");
-      if (hasAny(text, ["halteres", "fly", "sponge"])) add("Muscidae", "Tachinidae", "Tipulidae");
-      if (hasAny(text, ["lacewing", "caddisfly", "mayfly"]))
-        add("Chrysopidae", "Limnephilidae", "Baetidae");
-      if (hasAny(text, ["jumping", "raptorial", "swimming", "pollen", "spiny legs", "stilt"]))
-        add("Acrididae", "Mantidae", "Dytiscidae", "Tettigoniidae");
-      if (hasAny(text, ["leaf-mining", "gall", "case-bearing"]))
-        add("Gracillariidae", "Cynipidae", "Psychidae");
-    }
-
-    return uniq(families).slice(0, 8);
-  }
-
-  function inferSayIt(label, category) {
-    const parts = definitionsForContrast(label).filter((row) => row.definition);
-    if (parts.length > 1) {
-      return `Field note: choose the best state for ${lowerFirst(label)} (${parts.map((row) => row.part).join(" / ")}), then note where you saw it.`;
-    }
-    return `Field note: "${label}" on the ${fieldNoteTarget(category)}; add location, count, color, or texture if it helps.`;
+    return "";
   }
 
   function buildInfoSheet(mark, category) {
@@ -1774,10 +1459,7 @@ Gall shape on plant
       lookFor: inferLookFor(mark.label, category),
       compare: inferCompare(mark.label, category),
       caution: inferCaution(mark.label, category),
-      sayIt: inferSayIt(mark.label, category),
-      schematic: buildSchematic(mark, category),
-      exemplarFamilies: exemplarFamiliesFor(mark, category),
-      codexStatus: "Codex link pending",
+      schematic: window.GridWildFieldPlates?.get(mark.id) || buildSchematic(mark, category),
       directions
     };
   }
@@ -1796,7 +1478,7 @@ Gall shape on plant
     }
 
     SIGNAL_RULES.forEach((rule) => {
-      if (rule.re.test(label)) {
+      if ((category.lane === "plant" || category.lane === "insect") && rule.re.test(label)) {
         rule.groups.forEach((group) => groups.add(group));
       }
     });
@@ -1817,17 +1499,160 @@ Gall shape on plant
         categoryLabel: category.title,
         lane: category.lane,
         prompt: inferPrompt(label),
-        explanation: inferExplanation(label, category),
         aliases: inferAliases(label),
         signals: inferSignals(label, category),
         order: index
       };
       mark.infoSheet = buildInfoSheet(mark, category);
+      mark.explanation = mark.infoSheet.summary || mark.infoSheet.lookFor;
       return mark;
     })
   );
 
+  // Translate the original Codex vocabulary at the boundary. Keep saved IDs readable.
+  const aliases = {
+    serrated_margin: "serrated_toothed_margin", palmate_leaf: "palmate_veins",
+    acorn: "acorn_nut", samara: "winged_seed_samara", basal_rosette: "rosette_growth_form",
+    fuzzy_body: "hairy_body", pollen_basket: "pollen_baskets", elytra: "hard_wing_covers_elytra",
+    halteres: "fly_halteres", scales_on_wings: "scaly_wings", scale_covered_wings: "scaly_wings",
+    long_proboscis: "long_butterfly_moth_proboscis", eyes_touching: "eyes_meeting_on_top_of_head",
+    gills: "gills_present", pores: "pores_instead_of_gills"
+  };
+
+  function addCategory(lane, key, title, entries) {
+    const category = { lane, key, title };
+    CATEGORY_DEFS.push(category);
+    CATEGORY_BY_KEY[key] = category;
+    entries.forEach(([id, label, summary, lookFor], order) => {
+      FIELD_MARKS.push({
+        id, label, lane, category: key, categoryLabel: title, order,
+        aliases: inferAliases(label), prompt: inferPrompt(label), explanation: summary, signals: [],
+        infoSheet: {
+          id, title: label, eyebrow: laneLabel(lane) + " / " + title, summary, lookFor,
+          caution: lane === "fungus" ? fungusCaution : "",
+          schematic: window.GridWildFieldPlates?.get(id) || window.GridWildGenusCodex?.fieldMarks?.[id]?.svg || "",
+          directions: []
+        }
+      });
+    });
+  }
+  addCategory("plant", "plant_field_details", "Flower, frond and cone details", [
+    ["horsetail_sheath","Toothed sheath","Tiny leaves form a sleeve around the stem with a ring of dark teeth at its rim.","Zoom in just above a joint. The long green spokes nearby are branches."],
+    ["rush_spray","Side spray","A narrow green bract rises above a cluster of small brown flowers.","Trace the stem to the point where the bract continues upward."],
+    ["tree_heaven_wings","Twisted seed wings","A papery wing twists around a seed near the middle.","Look for groups of narrow wings hanging from a branch."],
+    ["yellow_five","Five yellow petals","Count the broad yellow parts around the center of one open bloom.","Check below the petals for smaller green sepals."],
+    ["white_five","Five white petals","Five separate white petals surround the stamens.","Count at the bases where overlapping petals meet."],
+    ["blue_five","Five blue lobes","A blue or violet flower opens into five spreading lobes.","Look behind the disk for a narrow tube."],
+    ["white_four","Four white petals","Two pairs of white petals form a cross.","Count on a fresh bloom beside the buds."],
+    ["purple_four","Four violet petals","A violet cross surrounds the center of the flower.","Look for narrow bases between the broad petal tips."],
+    ["three_petals","Three petals","Three broad colored petals form a triangle.","Check for a second set of narrower sepals behind them."],
+    ["notched_petals","Split petals","A deep notch divides the tip of each petal.","Trace two adjacent tips back to their shared base."],
+    ["funnel_bloom","Funnel-shaped flower","A narrow tube flares smoothly into a wide circular opening.","Compare the profile with the view into the throat."],
+    ["flower_spur","Flower spur","A hollow projection extends behind the flower.","Photograph the bloom from the side."],
+    ["fern_frond","Divided fern frond","Leaflike divisions spread along a central stalk.","Check how often each side branch divides."],
+    ["edge_sori","Spore clusters near the edge","Rows of round spore clusters follow the margins of fertile leaflets.","Look beneath a mature frond."],
+    ["single_needles","Single needles","Needles attach individually along a twig.","Check where each needle meets the wood."],
+    ["forked_bracts","Three-pointed cone bracts","A long central point and two shorter tips protrude between scales.","Check an intact cone from the side."],
+    ["ribbed_cactus","Ribbed cactus column","Rows of spines follow raised vertical ribs.","Look for furrows between neighboring rows."]
+  ]);
+  addCategory("herp", "herp_field_details", "Amphibians, snakes and turtles", [
+    ["snake_stripe","Lengthwise stripe","A light line runs along the length of the body.","Use zoom to follow the pattern across a bend."],
+    ["snake_bands","Crossbands","Dark bands cross the back from side to side.","View the neck and middle of the body from a distance."],
+    ["turtle_shell","Upper shell","Large plates form a shield over the back.","Check the rim and the pattern along the center."],
+    ["slider_patch","Red ear stripe","In the red-eared form of the pond slider, a broad red streak often starts behind the eye.","Check both sides from a distance if the head turns."],
+    ["turtle_rim","Painted rim","Red bars mark the outer edge of the shell.","Look along the side above the legs."],
+    ["toe_pads","Expanded toe pads","The toes end in rounded disks.","Look for the disks against a smooth surface."],
+    ["back_cross","Cross on back","Two diagonal lines cross between shoulders and hips.","Look down from above for an X, sometimes incomplete."],
+    ["salamander_tail","Long tapering tail","A long tail extends behind the back legs.","Compare its length with the trunk."],
+    ["grainy_skin","Grainy skin","Small raised bumps give the surface a coarse texture.","Use a photo in side light to see the bumps."],
+    ["smooth_skin","Smooth skin","The skin has an even surface with few obvious bumps.","Compare the back and flanks in natural light."]
+  ]);
+  addCategory("spider", "spider_field_details", "Spider shape and silk", [
+    ["spider_eyes","Large front eyes","Two large eyes face forward between smaller ones.","Look at the spider head-on."],
+    ["spider_jump","Compact jumping spider","Short sturdy legs surround a compact body.","Look for the broad head and raised front legs."],
+    ["orb_web","Orb web","Spokes support a spiral of silk around a central hub.","Look through the web toward a darker background."],
+    ["zigzag_silk","Silk zigzag","A dense white zigzag crosses part of an orb web.","Look immediately above or below the hub."],
+    ["spider_round","Rounded abdomen","A plump rear body rises above a smaller front section.","Photograph the outline from the side."]
+  ]);
+  addCategory("insect", "insect_field_details", "Wing and leg details", [
+    ["bee_shine","Shiny abdomen","A dark, nearly bare surface reflects light behind a fuzzy thorax.","View the back of a resting bee."],
+    ["folded_wings","Wings together","The two pairs of wings rest together over the abdomen.","Watch where the wing tips settle after landing."],
+    ["leaf_legs","Leaflike hind legs","A flattened expansion widens part of each hind leg.","Look beyond the knee toward the foot."],
+    ["viceroy_line","Hindwing crossline","A curved dark line crosses the veins of the hindwing.","Trace it just inside the outer border."],
+    ["wing_eyes","Wing eyespots","Contrasting rings form eye-like spots on the wings.","Compare the sizes of neighboring spots."],
+    ["seven_spots","Seven black spots","Three separate spots on each wing cover flank a shared spot.","Count the spot on the center seam once."],
+    ["grasping_legs","Grasping forelegs","A spiny lower leg folds back against a thick upper segment.","Look just beneath the head."],
+    ["clear_wings","Clear wing windows","Broad transparent areas sit inside a dark border.","Look for the background showing through the wing."]
+  ]);
+  addCategory("bird", "bird_field_details", "Flight and head details", [
+    ["black_bib","Dark bib","A black patch marks the throat beneath a pale cheek.","Follow the edge of the dark patch below the bill."],
+    ["white_cheek","White cheek and throat","A white cheek continues beneath the bill.","Check whether a dark line separates the cheek and throat."],
+    ["pointed_bill","Pointed songbird bill","The bill narrows to a sharp point along nearly straight edges.","Compare its length with the distance from the eye to the bill base."],
+    ["flat_flycatcher_bill","Wide bill base","A flattened bill narrows quickly from a broad base.","A view from above shows how wide it is near the eyes."],
+    ["shoulder_patch","Shoulder patch","A bright patch contrasts with dark feathers near the bend of the wing.","Watch a male red-winged blackbird raise its wings to reveal the red patches."],
+    ["wood_duck_crest","Swept crest","Long feathers sweep backward from the crown over the neck.","Look for white lines across the crest of a male in breeding plumage."],
+    ["egret_foot","Yellow feet","Yellow toes contrast with long dark legs.","Watch for a step above the water."],
+    ["vulture_edge","Pale trailing edge","Pale flight feathers extend along the rear of each dark wing.","Watch a gliding bird from below."],
+    ["vulture_tip","Pale wingtips","Light patches occur near the outer ends of otherwise dark wings.","Check whether the pale area reaches the body."],
+    ["owl_tufts","Feather tufts","Two tall clusters of feathers project above the head.","Watch for changes as the bird raises or lowers the tufts."],
+    ["owl_round","Rounded owl head","A smooth crown spans the broad round facial disk.","Look for an uninterrupted curve above the eyes."],
+    ["spear_bill","Spear-shaped bill","A long straight bill tapers to a sharp point.","Check the tip in profile for a hook."]
+  ]);
+  addCategory("mammal", "mammal_field_details", "Fur markings", [
+    ["chip_stripes","Back stripes","Several dark stripes run lengthwise between pale lines.","Check where the lines end near the tail."],
+    ["fox_white","White tail tip","The tip of a bushy tail is often bright white.","Watch the tail against a dark background."],
+    ["fox_black","Black tail tip","A dark ridge ends in a black brush.","Follow the line on the upper side of the tail."]
+  ]);
+  addCategory("fungus", "fungus_field_details", "Spore surfaces", [
+    ["smooth_shelf","Smooth shelf underside","A thin shelf has a nearly even lower surface.","Use a close view to check for tiny pore openings."],
+    ["blunt_ridges","Forked ridges","Thick blunt folds branch and run down the stalk.","Look for rounded edges where the folds divide."],
+    ["puffball","Puffball form","A rounded spore case narrows toward the base.","Look for a small opening at the top of mature specimens."]
+  ]);
+  addCategory("mammal", "mammal_features", "Ears and tail", [
+    ["mammal_tail", "Tail shape and color", "Length, outline and the color below the tail can be easier to see as a mammal moves.", "Compare the tail with the body and watch for a contrasting tip or underside."],
+    ["mammal_ears", "Ear shape", "The outline and relative length of the ears help distinguish similar silhouettes.", "Compare ear length with head length from the side."]
+  ]);
+  addCategory("herp", "lizard_features", "Lizards", [
+    ["keeled_scales", "Keeled scales", "A raised ridge runs along the center of each scale.", "Look for rows of ridges in a close photo taken in side light."],
+    ["dewlap", "Throat fan", "A fold of skin beneath the throat can spread into a colorful fan.", "Watch for a brief display between head movements."]
+  ]);
+  addCategory("herp", "frog_features", "Frogs and toads", [
+    ["frog_folds", "Back ridges", "A pair of raised skin folds can run down the sides of a frog’s back.", "Trace each fold from behind the eye toward the hip."],
+    ["frog_ear", "Ear disk", "The tympanum is a round membrane just behind the eye.", "Compare its diameter with the eye in a side view."],
+    ["toad_glands", "Parotoid glands", "Two raised patches sit behind the eyes of many toads.", "Look from above at their shape and how close they come to the ridges on the head."]
+  ]);
+  addCategory("plant", "cactus_features", "Cactus stems", [
+    ["cactus_pads", "Flat pads", "Prickly pears have flattened stem segments that grow from one another.", "Look for evenly spaced patches of bristles or spines."],
+    ["cactus_stems", "Cylindrical joints", "Chollas have rounded stem segments that branch at joints.", "Compare the branching outline and the shape of each segment from a distance."]
+  ]);
+  addCategory("bird", "bird_features", "Shape and plumage", [
+    ["bird_neck", "Neck profile", "Neck length and carriage can change a bird’s silhouette in flight.", "Watch whether the bird stretches its neck or folds it back."],
+    ["bird_face", "Face pattern", "Stripes, cheek patches and contrasting areas around the eyes form a useful pattern.", "Check where each stripe starts and ends relative to the bill and eye."],
+    ["bird_bill_shape", "Bill shape", "The outline of a bill can be broad and flat, slim and pointed, or curved at the tip.", "Compare a profile with a front view to see how wide the bill is."],
+    ["conical_bill", "Conical bill", "A broad base narrows to a point, giving the bill a triangular profile.", "Check the bill from the side while the bird faces across your view."],
+    ["hooked_bill", "Hooked bill", "The upper bill curves down over the tip of the lower bill.", "Look at the tip against a clear background."],
+    ["short_tail", "Short tail", "The tail extends only a short distance beyond the body.", "Check a side view. A tail pointed toward you can look very short."],
+    ["streaked_breast", "Streaked breast", "Narrow marks run down the chest.", "Check whether the marks continue along the flanks."],
+    ["eye_ring", "Eye ring", "A contrasting line of feathers or bare skin surrounds the eye.", "Check whether the line forms a complete circle or separate arcs."],
+    ["bird_crest", "Crest", "Longer feathers form a peak on the head.", "Watch for the crest rising or flattening as the bird moves."],
+    ["bird_breast_color", "Breast color", "The breast is the area between the throat and belly.", "Compare all three areas in even light."],
+    ["bird_wing_pattern", "Wing pattern", "Feather edges, spots and bands can form a pattern across the wing.", "Compare the folded wing with a view in flight."],
+    ["bird_tail_pattern", "Tail pattern", "The outer feathers, bands and tip can differ from the center of the tail.", "Watch for a spread tail as the bird lands."],
+    ["bird_bill_length", "Bill length", "The head provides a scale for judging the length of the bill.", "In profile, compare the bill from base to tip with the width of the head."]
+  ]);
+  addCategory("insect", "insect_form", "Body shape and life stages", [
+    ["wasp_waist", "Narrow waist", "A slender segment connects the abdomen to the rest of the body.", "Check from above for a sudden narrowing behind the wings."],
+    ["elongated_abdomen", "Elongated abdomen", "The rear section of the body is long and slender.", "Compare its length with the head and thorax together."],
+    ["aquatic_nymph", "Aquatic nymph", "An immature insect that lives in water and develops into a winged adult.", "Record the habitat and photograph the legs and tip of the abdomen."]
+  ]);
+  addCategory("fungus", "fungus_form", "Growth forms", [
+    ["fruiting_body", "Fruiting body", "The spore-producing part of a fungus can look like a mushroom, shelf, cup or crust.", "Include the surface it grows on and a second view from below."]
+  ]);
+
   const MARK_BY_ID = Object.fromEntries(FIELD_MARKS.map((mark) => [mark.id, mark]));
+  function canonicalId(id) {
+    return Object.hasOwn(aliases, id) ? aliases[id] : id;
+  }
 
   function list() {
     return FIELD_MARKS.slice();
@@ -1846,7 +1671,8 @@ Gall shape on plant
   }
 
   function get(id) {
-    return MARK_BY_ID[id] || null;
+    const key = canonicalId(id);
+    return Object.hasOwn(MARK_BY_ID, key) ? MARK_BY_ID[key] : null;
   }
 
   function infoSheet(markOrId) {
@@ -1862,16 +1688,6 @@ Gall shape on plant
         }
       )
     );
-  }
-
-  function exemplarFamilies(markOrId) {
-    const mark = typeof markOrId === "string" ? get(markOrId) : markOrId;
-    if (!mark) return [];
-    const category = CATEGORY_BY_KEY[mark.category] || {
-      title: mark.categoryLabel || "Field marks",
-      lane: mark.lane
-    };
-    return mark.infoSheet?.exemplarFamilies || exemplarFamiliesFor(mark, category);
   }
 
   function infoSheets(options = {}) {
@@ -1940,12 +1756,14 @@ Gall shape on plant
   }
 
   window.GridWildFieldMarks = {
+    laneLabels,
+    fungusCaution,
     list,
     grouped,
     get,
+    canonicalId,
     infoSheet,
     infoSheets,
-    exemplarFamilies,
     search,
     categories,
     suggestionsFor,

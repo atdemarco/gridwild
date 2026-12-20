@@ -53,6 +53,7 @@
         <button class="gw-mini-btn" id="gwOpenStoreBtn">Store</button>
         <button class="gw-mini-btn" id="gwOpenInventoryBtn">Inventory</button>
         <button class="gw-mini-btn" id="gwEditCharacterBtn">Edit Character</button>
+        <button type="button" class="gw-mini-btn" id="gwMyKnowledgeBtn" aria-haspopup="dialog">My Knowledge</button>
       </div>
     </div>
 
@@ -2495,6 +2496,7 @@
 
     if (meBody) {
       meBody.innerHTML = renderMeContent();
+      $("gwMyKnowledgeBtn").onclick = () => window.GridWildKnowledge.open();
       renderAccounts();
       window.GridWildPresence?.bindSettings?.(meBody);
       $("gwPresenceHelp").onclick = () => openHelpDialog($("gwPresenceDialog"));

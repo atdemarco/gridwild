@@ -4,21 +4,13 @@
 // -----------------------------------------------------------------------------
 
 (function () {
-  const LANES = [
-    ["plant", "Plants"],
-    ["cryptogam", "Ferns, mosses, lichens"],
-    ["fungus", "Fungi"],
-    ["insect", "Insects"]
-  ];
+  const LANES = Object.entries(window.GridWildFieldMarks.laneLabels);
 
   let panel = null;
   let query = "";
   let selectedLane = LANES[0]?.[0] || "";
   let selectedCategory = "";
   let activeMarkId = "";
-  const exemplarCache = new Map();
-  const familyTaxonCache = new Map();
-  let exemplarLoadSeq = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -72,7 +64,7 @@
       .gw-field-book-backdrop {
         position: fixed;
         inset: 0;
-        z-index: 99980;
+        z-index: 100004;
         display: grid;
         place-items: center;
         padding: 14px;
@@ -429,62 +421,40 @@
         background: rgba(255,255,255,0.035);
       }
 
-      .gw-field-book-thumb-plate {
-        margin: 10px 0 8px;
+      .gw-field-book-comparison {
+        margin: 10px 0;
         display: grid;
-        gap: 6px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 7px;
       }
 
-      .gw-field-book-thumb-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 4px;
+      .gw-field-book-comparison > * {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0;
+        border: 1px solid #796446;
+        border-radius: 9px;
+        padding: 3px 3px 6px;
+        text-align: center;
+        background: #31281f;
+        color: #f4dfb7;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 800;
+        gap: 5px;
       }
 
-      .gw-field-book-thumb-cell {
-        position: relative;
-        min-width: 0;
-        aspect-ratio: 1;
-        overflow: hidden;
-        border: 1px solid rgba(215,183,116,0.16);
-        border-radius: 5px;
-        background: rgba(255,255,255,0.055);
+      .gw-field-book-comparison > div {
+        background: #f3d58f;
+        color: #372d24;
       }
 
-      .gw-field-book-thumb-cell img {
-        width: 100%;
-        height: 100%;
-        display: block;
-        object-fit: cover;
-      }
-
-      .gw-field-book-thumb-cell.is-empty {
-        background:
-          linear-gradient(135deg, rgba(243,213,143,0.09), rgba(255,255,255,0.035)),
-          rgba(255,255,255,0.035);
-      }
-
-      .gw-field-book-thumb-cell.is-loading::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(90deg, transparent, rgba(243,213,143,0.12), transparent);
-        animation: gwFieldBookThumbLoad 1.2s linear infinite;
-        transform: translateX(-100%);
-      }
-
-      .gw-field-book-thumb-note {
-        color: rgba(239,230,211,0.52);
-        font-size: 9.5px;
-        font-weight: 850;
-        line-height: 1.25;
-      }
-
-      @keyframes gwFieldBookThumbLoad {
-        to {
-          transform: translateX(100%);
-        }
-      }
+      .gw-field-book-comparison button { cursor: pointer; }
+      .gw-field-book-comparison button:hover { border-color: #f3d58f; }
+      .gw-field-book-comparison svg { display: block; width: 100%; border-radius: 6px; }
+      .gw-field-book-schematic svg[data-field-plate] { background: #fff3d6; }
 
       .gw-field-book-guide-section {
         display: grid;
@@ -658,9 +628,6 @@
           max-height: 150px;
         }
 
-        .gw-field-book-thumb-grid {
-          gap: 3px;
-        }
       }
 
       @media (max-width: 420px) {
@@ -772,7 +739,7 @@
             ${esc(mark.label)}
           </button>
         </td>
-        <td><div class="gw-field-book-cue">${esc(mark.prompt || mark.explanation || "")}</div></td>
+        <td><div class="gw-field-book-cue">${esc(mark.explanation || mark.prompt || "")}</div></td>
       </tr>
     `
       )
@@ -783,14 +750,7 @@
     return {
       title: mark.label,
       eyebrow: `${laneLabel(mark.lane)} / ${mark.categoryLabel || "Field marks"}`,
-      summary: mark.explanation || `${mark.label} is a visible field mark.`,
-      why: "This clue gets stronger when it agrees with several other field marks from the same organism.",
-      lookFor: mark.prompt || "Look for this mark directly on the organism.",
-      compare: "Compare it with nearby field marks before making an identification.",
-      caution: "Use this as one clue, not as a final identification by itself.",
-      sayIt: `Say: "I see ${String(mark.label || "").toLowerCase()}."`,
-      schematic: "",
-      codexStatus: "Codex link pending",
+      summary: mark.explanation || "",
       directions: []
     };
   }
@@ -805,225 +765,29 @@
     `;
   }
 
-  function photoUrl(photo) {
-    const raw = String(photo?.url || photo?.square_url || photo?.medium_url || "").trim();
-    if (!raw) return "";
-    return raw.replace(/\/(small|medium|large|original)\./, "/square.");
-  }
-
-  function hashString(value) {
-    return String(value || "")
-      .split("")
-      .reduce((hash, char) => {
-        return ((hash << 5) - hash + char.charCodeAt(0)) | 0;
-      }, 0);
-  }
-
-  async function fetchJson(url) {
-    const response = await fetch(String(url), { credentials: "omit" });
-    if (!response.ok) throw new Error(`iNat request failed: ${response.status}`);
-    return response.json();
-  }
-
-  function exemplarFamiliesForMark(mark, sheet) {
-    const fromSheet = Array.isArray(sheet?.exemplarFamilies) ? sheet.exemplarFamilies : [];
-    if (fromSheet.length) return fromSheet.filter(Boolean);
-
-    const api = window.GridWildFieldMarks;
-    const fromApi = api?.exemplarFamilies?.(mark?.id);
-    return Array.isArray(fromApi) ? fromApi.filter(Boolean) : [];
-  }
-
-  function resolveFamilyTaxonId(familyName) {
-    if (familyTaxonCache.has(familyName)) return familyTaxonCache.get(familyName);
-
-    const promise = (async () => {
-      try {
-        const url = new URL("https://api.inaturalist.org/v1/taxa");
-        url.searchParams.set("q", familyName);
-        url.searchParams.set("rank", "family");
-        url.searchParams.set("per_page", "5");
-        const data = await fetchJson(url);
-        const results = Array.isArray(data?.results) ? data.results : [];
-        const exact = results.find(
-          (taxon) => String(taxon?.name || "").toLowerCase() === familyName.toLowerCase()
-        );
-        const family = exact || results.find((taxon) => taxon?.rank === "family");
-        return family?.id || null;
-      } catch (error) {
-        familyTaxonCache.delete(familyName);
-        return null;
-      }
-    })();
-
-    familyTaxonCache.set(familyName, promise);
-    return promise;
-  }
-
-  async function fetchFamilyObservations(familyName, markId = "", familyIndex = 0, perFamily = 3) {
-    const taxonId = await resolveFamilyTaxonId(familyName);
-    if (!taxonId) return [];
-
-    const preferredPage = (Math.abs(hashString(`${markId}:${familyName}:${familyIndex}`)) % 3) + 1;
-    const loadPage = (page) => {
-      const url = new URL("https://api.inaturalist.org/v1/observations");
-      url.searchParams.set("taxon_id", String(taxonId));
-      url.searchParams.set("photos", "true");
-      url.searchParams.set("quality_grade", "research");
-      url.searchParams.set("verifiable", "true");
-      url.searchParams.set("order", "desc");
-      url.searchParams.set("order_by", "created_at");
-      url.searchParams.set("per_page", String(perFamily));
-      if (page > 1) url.searchParams.set("page", String(page));
-      return fetchJson(url);
-    };
-
-    let data = await loadPage(preferredPage);
-    let observations = Array.isArray(data?.results) ? data.results : [];
-    if (!observations.length && preferredPage !== 1) {
-      data = await loadPage(1);
-      observations = Array.isArray(data?.results) ? data.results : [];
+  function renderDrawing(mark, sheet) {
+    if (!sheet?.schematic) return "";
+    const partner = window.GridWildFieldPlates?.partner(mark.id);
+    const other = partner && window.GridWildFieldMarks.get(partner);
+    if (other?.infoSheet?.schematic) {
+      return `<div class="gw-field-book-comparison" role="group" aria-label="Compare field marks">
+        <div>${sheet.schematic}<span>${esc(mark.label)}</span></div>
+        <button type="button" data-gw-fieldmark-id="${esc(other.id)}">
+          ${other.infoSheet.schematic}<span>${esc(other.label)} ›</span>
+        </button>
+      </div>`;
     }
-    return observations
-      .map((observation) => {
-        const photos = Array.isArray(observation?.photos) ? observation.photos : [];
-        const photo = photos.find((item) => photoUrl(item));
-        const url = photoUrl(photo);
-        if (!url) return null;
-        const taxon = observation?.taxon || {};
-        const label = taxon.preferred_common_name || taxon.name || familyName;
-        return {
-          id: String(observation?.id || `${familyName}-${url}`),
-          family: familyName,
-          href:
-            observation?.uri || `https://www.inaturalist.org/observations/${observation?.id || ""}`,
-          label,
-          url
-        };
-      })
-      .filter(Boolean);
+    return '<div class="gw-field-book-schematic">' + sheet.schematic + '</div>';
   }
 
-  function loadExemplarsForMark(markId) {
-    if (
-      !markId ||
-      exemplarCache.get(markId)?.status === "loading" ||
-      exemplarCache.get(markId)?.status === "ready"
-    )
-      return;
-
-    const api = window.GridWildFieldMarks;
-    const mark = api?.get?.(markId);
-    if (!mark || typeof fetch !== "function") return;
-
-    const sheet = api?.infoSheet?.(markId) || mark.infoSheet || fallbackInfoSheet(mark);
-    const families = exemplarFamiliesForMark(mark, sheet).slice(0, 8);
-    if (!families.length) {
-      exemplarCache.set(markId, { status: "ready", items: [], families });
-      return;
-    }
-
-    const seq = ++exemplarLoadSeq;
-    exemplarCache.set(markId, { status: "loading", items: [], families, seq });
-
-    Promise.allSettled(
-      families.map((family, index) => fetchFamilyObservations(family, markId, index, 3))
-    )
-      .then((results) => {
-        const seen = new Set();
-        const items = [];
-        results.forEach((result) => {
-          if (result.status !== "fulfilled") return;
-          result.value.forEach((item) => {
-            const key = item.id || item.url;
-            if (seen.has(key)) return;
-            seen.add(key);
-            items.push(item);
-          });
-        });
-        const status =
-          items.length || results.every((result) => result.status === "fulfilled")
-            ? "ready"
-            : "error";
-        exemplarCache.set(markId, { status, items: items.slice(0, 16), families, seq });
-        if (activeMarkId === markId) renderMatrix();
-      })
-      .catch((error) => {
-        exemplarCache.set(markId, { status: "error", items: [], families, error, seq });
-        if (activeMarkId === markId) renderMatrix();
-      });
-  }
-
-  function renderThumbCells(items = [], status = "ready") {
-    const cells = Array.from({ length: 16 }, (_, index) => items[index] || null);
-    return cells
-      .map((item, index) => {
-        if (!item) {
-          const loadingClass = status === "loading" ? " is-loading" : "";
-          return `<div class="gw-field-book-thumb-cell is-empty${loadingClass}" aria-hidden="true"></div>`;
-        }
-        const label = `${item.label || "iNat observation"} (${item.family || "family exemplar"})`;
-        return `
-        <a class="gw-field-book-thumb-cell" href="${esc(item.href)}" target="_blank" rel="noopener noreferrer" title="${esc(label)}" aria-label="${esc(label)}">
-          <img src="${esc(item.url)}" alt="${esc(label)}" loading="lazy" referrerpolicy="no-referrer" />
-        </a>
-      `;
-      })
-      .join("");
-  }
-
-  function renderExemplarFallback(sheet, note) {
-    if (!sheet?.schematic) {
-      return `
-        <div class="gw-field-book-thumb-plate">
-          <div class="gw-field-book-thumb-grid">${renderThumbCells([], "empty")}</div>
-          <div class="gw-field-book-thumb-note">${esc(note)}</div>
-        </div>
-      `;
-    }
-    return `
-      <div class="gw-field-book-thumb-plate">
-        <div class="gw-field-book-schematic">${sheet.schematic}</div>
-        <div class="gw-field-book-thumb-note">${esc(note)}</div>
-      </div>
-    `;
-  }
-
-  function renderExemplarPlate(mark, sheet) {
-    const families = exemplarFamiliesForMark(mark, sheet);
-    if (!families.length)
-      return renderExemplarFallback(sheet, "No iNat exemplar families are mapped yet.");
-
-    const cached = exemplarCache.get(mark.id);
-    if (!cached || cached.status === "loading") {
-      return `
-        <div class="gw-field-book-thumb-plate" aria-label="iNaturalist exemplar thumbnails">
-          <div class="gw-field-book-thumb-grid">${renderThumbCells([], "loading")}</div>
-          <div class="gw-field-book-thumb-note">Loading iNat exemplars from ${esc(families.slice(0, 4).join(", "))}${families.length > 4 ? "..." : ""}</div>
-        </div>
-      `;
-    }
-
-    if (cached.status === "ready" && cached.items.length) {
-      return `
-        <div class="gw-field-book-thumb-plate" aria-label="iNaturalist exemplar thumbnails">
-          <div class="gw-field-book-thumb-grid">${renderThumbCells(cached.items, "ready")}</div>
-          <div class="gw-field-book-thumb-note">iNat exemplar observations from ${esc(cached.families.slice(0, 4).join(", "))}${cached.families.length > 4 ? "..." : ""}</div>
-        </div>
-      `;
-    }
-
-    if (cached.status === "ready") {
-      return renderExemplarFallback(
-        sheet,
-        "iNat returned no photo exemplars for the mapped families."
-      );
-    }
-
-    return renderExemplarFallback(
-      sheet,
-      "iNat thumbnails are unavailable right now; showing the schematic fallback."
-    );
+  function renderExamples(id) {
+    const examples = Object.entries(window.GridWildGenusAccounts || {})
+      .filter(([, example]) => example.fieldMarks.includes(id));
+    if (!examples.length) return "";
+    return `<div class="gw-field-book-guide-section"><strong>US examples</strong>
+      <div class="gw-field-book-guide-chiprow">${examples.map(([genus, example]) =>
+        `<button type="button" class="gw-field-book-btn" data-gw-example="${esc(genus)}">${esc(example.name)} · ${esc(genus)}</button>`
+      ).join("")}</div></div>`;
   }
 
   function renderGuideCard() {
@@ -1044,12 +808,11 @@
           </div>
           <button class="gw-field-book-guide-close" type="button" data-gw-field-card-close>Close</button>
         </div>
-        ${renderExemplarPlate(mark, sheet)}
+        ${renderDrawing(mark, sheet)}
         <div class="gw-field-book-guide-summary">${esc(sheet.summary || mark.explanation || "")}</div>
         ${renderInfoSection("Why It Matters", sheet.why)}
         ${renderInfoSection("Look For", sheet.lookFor)}
         ${renderInfoSection("Compare", sheet.compare)}
-        ${renderInfoSection("Use It", sheet.sayIt)}
         ${renderInfoSection("Careful", sheet.caution)}
         ${
           directions.length
@@ -1063,7 +826,7 @@
         `
             : ""
         }
-        <div class="gw-field-book-guide-foot">${esc(sheet.codexStatus || "Codex link pending")}</div>
+        ${renderExamples(mark.id)}
       </aside>
     `;
   }
@@ -1170,6 +933,8 @@
       renderMatrix();
     });
     $("gwFieldBookMatrix")?.addEventListener("click", (evt) => {
+      const example = evt.target.closest("[data-gw-example]");
+      if (example) return window.GridWildGenusCodex.open(example.dataset.gwExample);
       const closeBtn = evt.target?.closest?.("[data-gw-field-card-close]");
       if (closeBtn) {
         activeMarkId = "";
@@ -1179,9 +944,10 @@
 
       const markBtn = evt.target?.closest?.("[data-gw-fieldmark-id]");
       if (!markBtn) return;
+      const comparison = markBtn.closest(".gw-field-book-comparison");
       activeMarkId = markBtn.dataset.gwFieldmarkId || "";
-      loadExemplarsForMark(activeMarkId);
       renderMatrix();
+      if (comparison) panel.querySelector(".gw-field-book-comparison button")?.focus({ preventScroll: true });
     });
     $("gwFieldBookMatrix")?.addEventListener("change", (evt) => {
       const input = evt.target;
@@ -1214,11 +980,25 @@
     btn?.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
     btn?.classList.toggle("is-on", !panel.hidden);
     if (!panel.hidden) {
-      loadExemplarsForMark(activeMarkId);
       renderMatrix();
       focusInitialPanelTarget();
     }
   }
+
+  function openMark(id) {
+    const mark = window.GridWildFieldMarks?.get(id);
+    if (!mark) return;
+    makePanel();
+    query = "";
+    $("gwFieldBookSearch").value = "";
+    selectedLane = mark.lane;
+    selectedCategory = mark.category;
+    activeMarkId = mark.id;
+    togglePanel(true);
+    panel.querySelector("[data-gw-field-card-close]")?.focus({ preventScroll: true });
+  }
+
+  window.GridWildFieldBook = { openMark };
 
   function init() {
     injectStyles();

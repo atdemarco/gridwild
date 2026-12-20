@@ -664,6 +664,13 @@ window.GridWildAPI = {
     });
   },
 
+  async syncClassroomProgress(playerId, runs, goals = []) {
+    if (!playerId || playerId !== this.getPlayerId() || !this.getSessionToken()) {
+      throw new Error("Sign in to sync lessons.");
+    }
+    return postFunction("classroom-progress", { player_id: playerId, runs, goals });
+  },
+
   async getPlayerInfo(targetPlayerId) {
     return postFunction("get-player-info", {
       player_id: this.getPlayerId(),

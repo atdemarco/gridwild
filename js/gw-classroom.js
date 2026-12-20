@@ -39,7 +39,7 @@
 
   let activeRoot = null;
   let identifyEmbed = null;
-  let keyRoot = null;
+
 
   function esc(s) {
     return String(s ?? "")
@@ -55,8 +55,7 @@
     const style = document.createElement("style");
     style.id = "gwClassroomStyles";
     style.textContent = `
-      .gw-classroom-backdrop,
-      .gw-classroom-key-backdrop {
+      .gw-classroom-backdrop {
         position: fixed;
         inset: 0;
         z-index: 99999;
@@ -69,8 +68,7 @@
         color: #efe6d3;
       }
 
-      .gw-classroom-shell,
-      .gw-classroom-key-window {
+      .gw-classroom-shell {
         width: min(1220px, 97vw);
         max-height: 93vh;
         overflow: hidden;
@@ -84,13 +82,8 @@
         grid-template-rows: auto minmax(0, 1fr);
       }
 
-      .gw-classroom-key-window {
-        width: min(940px, 96vw);
-      }
-
       .gw-classroom-head,
-      .gw-classroom-toolbar,
-      .gw-classroom-key-head {
+      .gw-classroom-toolbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -119,7 +112,6 @@
       .gw-classroom-btn,
       .gw-classroom-tab,
       .gw-classroom-choice,
-      .gw-classroom-chip,
       .gw-classroom-result-btn {
         border: 1px solid rgba(215,183,116,0.28);
         border-radius: 8px;
@@ -194,8 +186,7 @@
       }
 
       .gw-classroom-tab.is-active,
-      .gw-classroom-btn.primary,
-      .gw-classroom-chip.is-selected {
+      .gw-classroom-btn.primary {
         color: #10251d;
         background: #91d2f4;
         border-color: rgba(255,255,255,0.52);
@@ -468,74 +459,6 @@
         font-weight: 950;
       }
 
-      .gw-classroom-key-body {
-        min-height: 0;
-        overflow: auto;
-        padding: 14px;
-      }
-
-      .gw-classroom-key-input {
-        width: 100%;
-        min-height: 42px;
-        box-sizing: border-box;
-        border-radius: 8px;
-        border: 1px solid rgba(145,210,244,0.30);
-        color: #efe6d3;
-        background: rgba(0,0,0,0.22);
-        padding: 9px 11px;
-        font: inherit;
-        font-size: 13px;
-        outline: none;
-      }
-
-      .gw-classroom-chip-grid {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 7px;
-        margin: 12px 0;
-      }
-
-      .gw-classroom-chip {
-        min-height: 30px;
-        padding: 6px 9px;
-        font-size: 11px;
-      }
-
-      .gw-classroom-results {
-        display: grid;
-        gap: 8px;
-      }
-
-      .gw-classroom-result {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 10px;
-        align-items: center;
-        border-radius: 8px;
-        border: 1px solid rgba(255,255,255,0.09);
-        background: rgba(255,255,255,0.045);
-        padding: 10px;
-      }
-
-      .gw-classroom-result-name {
-        color: #f0d18a;
-        font-weight: 950;
-      }
-
-      .gw-classroom-result-meta {
-        margin-top: 2px;
-        color: rgba(239,230,211,0.62);
-        font-size: 11px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      .gw-classroom-result-actions {
-        display: flex;
-        gap: 6px;
-      }
-
       @media (max-width: 820px) {
         .gw-classroom-choice-grid,
         .gw-classroom-learn-grid,
@@ -566,7 +489,7 @@
     identifyEmbed = null;
     activeRoot?.remove();
     activeRoot = null;
-    closeKeyWindow();
+    window.GridWildIdKey?.close();
   }
 
   async function ensureRecords() {
@@ -589,7 +512,6 @@
     } finally {
       state.loadingRecords = false;
       render();
-      renderKeyWindow();
     }
 
     return state.records;
@@ -679,6 +601,7 @@
           <button class="gw-classroom-tab ${state.mode === "practice" ? "is-active" : ""}" type="button" data-gw-classroom-mode="practice">Practice</button>
         </div>
         <div class="gw-classroom-actions">
+          ${window.GridWildGenusComparisons ? '<button class="gw-classroom-btn" type="button" data-gw-classroom-compare>Lookalikes</button>' : ""}
           <button class="gw-classroom-btn" type="button" data-gw-classroom-key>Key</button>
           <button class="gw-classroom-btn" type="button" data-gw-classroom-mode="choice">Start</button>
         </div>
@@ -703,7 +626,7 @@
         </div>
         <div class="gw-classroom-loop-controls">
           <button class="gw-classroom-btn" type="button" data-gw-classroom-prev>Prev</button>
-          <button class="gw-classroom-btn" type="button" data-gw-classroom-slide>Note</button>
+          ${rec?.lore?.length > 1 ? '<button class="gw-classroom-btn" type="button" data-gw-classroom-slide>Next note</button>' : ""}
           <button class="gw-classroom-btn" type="button" data-gw-classroom-next>Next</button>
           <button class="gw-classroom-btn primary" type="button" data-gw-classroom-open-codex ${rec ? "" : "disabled"}>Codex</button>
         </div>
@@ -962,6 +885,7 @@
 
     if (state.mode === "learn") {
       activeRoot.innerHTML = renderLearn();
+      window.GridWildGenusCodex?.activateCard?.(activeRoot, currentRecord());
     } else if (state.mode === "practice") {
       activeRoot.innerHTML = renderPractice();
     } else {
@@ -988,8 +912,14 @@
 
     root.querySelector("[data-gw-classroom-prev]")?.addEventListener("click", () => shiftGenus(-1));
     root.querySelector("[data-gw-classroom-next]")?.addEventListener("click", () => shiftGenus(1));
+    root.querySelectorAll("[data-gw-codex-mark]").forEach((btn) => {
+      btn.addEventListener("click", () => window.GridWildFieldBook.openMark(btn.dataset.gwCodexMark));
+    });
     root.querySelector("[data-gw-classroom-slide]")?.addEventListener("click", () => shiftSlide(1));
     root.querySelector("[data-gw-classroom-key]")?.addEventListener("click", openKeyWindow);
+    root.querySelector("[data-gw-classroom-compare]")?.addEventListener("click", () =>
+      window.GridWildGenusCodex.open(null, { comparisons: true })
+    );
     root.querySelector("[data-gw-classroom-open-codex]")?.addEventListener("click", () => {
       const rec = currentRecord();
       if (rec?.genus) window.GridWildGenusCodex?.open?.(rec.genus);
@@ -1064,23 +994,6 @@
     });
   }
 
-  function featureOptions() {
-    const marks =
-      window.GridWildFieldMarks?.list?.() ||
-      Object.entries(window.GridWildGenusCodex?.fieldMarks || {}).map(([key, value]) => ({
-        id: key,
-        label: value.label || key,
-        explanation: value.desc || ""
-      }));
-    return marks
-      .map((mark) => ({
-        key: mark.id,
-        label: mark.label || mark.id,
-        desc: mark.explanation || mark.desc || ""
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }
-
   function normalizeFeatureText(value) {
     return String(value || "")
       .toLowerCase()
@@ -1088,62 +1001,51 @@
       .trim();
   }
 
-  function featureGroupsFromQuery(query) {
+  function parseKeyQuery(query) {
     const clean = normalizeFeatureText(query);
-    if (!clean) return [];
-    return FEATURE_ALIASES.filter((alias) =>
-      alias.terms.some((term) => clean.includes(normalizeFeatureText(term)))
-    ).map((alias) => alias.keys);
-  }
-
-  function textTokens(query) {
-    const groups = featureGroupsFromQuery(query);
-    if (groups.length) return [];
-    return normalizeFeatureText(query)
-      .split(/\s+/)
-      .filter((token) => token.length > 2);
+    const groups = [];
+    if (!clean) return { groups, tokens: [] };
+    // Consume whole phrases before shorter aliases, e.g. "pores instead of gills".
+    const phrases = [
+      ...(window.GridWildFieldMarks?.list() || []).map((mark) => ({
+        term: normalizeFeatureText(mark.label), keys: [mark.id]
+      })),
+      ...FEATURE_ALIASES.flatMap(({ terms, keys }) =>
+        terms.map((term) => ({ term: normalizeFeatureText(term), keys })))
+    ].sort((a, b) => b.term.length - a.term.length);
+    let remaining = " " + clean + " ";
+    for (const { term, keys } of phrases) {
+      const phrase = " " + term + " ";
+      if (!remaining.includes(phrase)) continue;
+      groups.push(keys);
+      remaining = remaining.replace(phrase, " ");
+    }
+    return { groups, tokens: remaining.trim().split(/\s+/).filter(Boolean) };
   }
 
   function recordSearchText(rec) {
-    const marks = window.GridWildGenusCodex?.fieldMarks || {};
-    const markText = (rec?.fieldMarks || [])
-      .map((key) => `${marks[key]?.label || ""} ${marks[key]?.desc || ""}`)
-      .join(" ");
-    return normalizeFeatureText(
-      [
-        rec?.genus,
-        rec?.common,
-        rec?.family,
-        rec?.badge,
-        markText,
-        ...(rec?.lore || []),
-        ...(rec?.facts || [])
-      ].join(" ")
-    );
+    const labels = rec.fieldMarks.map((id) => window.GridWildFieldMarks?.get(id)?.label || id);
+    return normalizeFeatureText([
+      rec.genus, rec.common, rec.family, rec.example?.name, rec.example?.species, ...labels
+    ].join(" "));
   }
 
   function recordMatchesFeature(rec, key) {
-    if ((rec?.fieldMarks || []).includes(key)) return true;
-    const mark =
-      window.GridWildFieldMarks?.get?.(key) || window.GridWildGenusCodex?.fieldMarks?.[key];
-    if (!mark) return false;
-    const hay = recordSearchText(rec);
-    return normalizeFeatureText(`${mark.label} ${mark.explanation || mark.desc || ""}`)
-      .split(/\s+/)
-      .filter((token) => token.length > 3)
-      .some((token) => hay.includes(token));
+    const canonical = window.GridWildFieldMarks?.canonicalId || ((id) => id);
+    return rec.fieldMarks.some((id) => canonical(id) === canonical(key));
   }
 
-  function filterRecords() {
-    const records = state.records || [];
-    const selectedGroups = [...state.selectedFeatureKeys].map((key) => [key]);
-    const queryGroups = featureGroupsFromQuery(state.keyQuery);
+  function filterRecords({ records, selectedFeatureKeys, keyQuery } = state, limit = 24) {
+    const selectedGroups = [...selectedFeatureKeys].map((key) => [key]);
+    const { groups: queryGroups, tokens } = parseKeyQuery(keyQuery);
     const groups = [...selectedGroups, ...queryGroups];
-    const tokens = textTokens(state.keyQuery);
+
+    if (!groups.length && !tokens.length) {
+      return records.filter((rec) => rec.fieldMarks.length).slice(0, 18);
+    }
 
     const scored = records
       .map((rec) => {
-        const hay = recordSearchText(rec);
         let score = 0;
 
         const groupOk = groups.every((group) => {
@@ -1154,6 +1056,7 @@
 
         if (!groupOk) return null;
 
+        const hay = tokens.length ? recordSearchText(rec) : "";
         const tokenOk = tokens.every((token) => {
           const hit = hay.includes(token);
           if (hit) score += 3;
@@ -1167,156 +1070,22 @@
       .filter(Boolean)
       .sort((a, b) => b.score - a.score || String(a.rec.genus).localeCompare(String(b.rec.genus)));
 
-    if (!groups.length && !tokens.length) {
-      return records.filter((rec) => (rec.fieldMarks || []).length).slice(0, 18);
-    }
-
-    return scored.map((row) => row.rec).slice(0, 24);
+    return scored.map((row) => row.rec).slice(0, limit);
   }
 
-  function openKeyWindow() {
+  function openKeyWindow({ rows, preview } = {}) {
     injectStyles();
-    window.GridWildGenusCodex?.ensureStyles?.();
-    keyRoot?.remove();
-
-    keyRoot = document.createElement("div");
-    keyRoot.className = "gw-classroom-key-backdrop";
-    document.body.appendChild(keyRoot);
-    keyRoot.addEventListener("click", (evt) => {
-      if (evt.target === keyRoot) closeKeyWindow();
-    });
-
-    renderKeyWindow();
-    ensureRecords();
-  }
-
-  function closeKeyWindow() {
-    keyRoot?.remove();
-    keyRoot = null;
-  }
-
-  function renderKeyWindow() {
-    if (!keyRoot) return;
-    const options = featureOptions();
-    keyRoot.innerHTML = `
-      <div class="gw-classroom-key-window">
-        <div class="gw-classroom-key-head">
-          <div>
-            <div class="gw-classroom-kicker">Wildlab Key</div>
-            <div class="gw-classroom-title">Key</div>
-          </div>
-          <button class="gw-classroom-close" type="button" data-gw-classroom-key-close aria-label="Close Key">x</button>
-        </div>
-        <div class="gw-classroom-key-body">
-          <input
-            class="gw-classroom-key-input"
-            type="text"
-            value="${esc(state.keyQuery)}"
-            data-gw-classroom-key-input
-            placeholder="leaf edge, halteres, gills"
-          >
-          <div class="gw-classroom-chip-grid">
-            ${options
-              .map(
-                (option) => `
-              <button
-                class="gw-classroom-chip ${state.selectedFeatureKeys.has(option.key) ? "is-selected" : ""}"
-                type="button"
-                data-gw-classroom-feature="${esc(option.key)}"
-                title="${esc(option.desc)}"
-              >
-                ${esc(option.label)}
-              </button>
-            `
-              )
-              .join("")}
-          </div>
-          <div class="gw-classroom-results" data-gw-classroom-results>
-            ${renderKeyResults()}
-          </div>
-        </div>
-      </div>
-    `;
-    bindKeyWindow(keyRoot);
-  }
-
-  function renderKeyResults() {
-    if (state.loadingRecords) {
-      return `<div class="gw-classroom-muted">Loading codex...</div>`;
-    }
-    if (state.error) {
-      return `<div class="gw-classroom-muted">${esc(state.error)}</div>`;
-    }
-
-    const results = filterRecords();
-    if (!results.length) {
-      return `<div class="gw-classroom-muted">No possibles matched.</div>`;
-    }
-
-    return results
-      .map((rec) => {
-        const marks = (rec.fieldMarks || [])
-          .map((key) => window.GridWildGenusCodex?.fieldMarks?.[key]?.label || key)
-          .filter(Boolean)
-          .slice(0, 4)
-          .join(", ");
-
-        return `
-        <div class="gw-classroom-result">
-          <div>
-            <div class="gw-classroom-result-name">${esc(rec.genus)}</div>
-            <div class="gw-classroom-result-meta">${esc(rec.family || "family unknown")}${marks ? ` - ${esc(marks)}` : ""}</div>
-          </div>
-          <div class="gw-classroom-result-actions">
-            <button class="gw-classroom-result-btn" type="button" data-gw-classroom-study="${esc(rec.genus)}">Study</button>
-            <button class="gw-classroom-result-btn" type="button" data-gw-classroom-codex="${esc(rec.genus)}">Codex</button>
-          </div>
-        </div>
-      `;
-      })
-      .join("");
-  }
-
-  function refreshKeyResults(root) {
-    const results = root.querySelector("[data-gw-classroom-results]");
-    if (results) results.innerHTML = renderKeyResults();
-  }
-
-  function bindKeyWindow(root) {
-    root.querySelector("[data-gw-classroom-key-close]")?.addEventListener("click", closeKeyWindow);
-    root.querySelector("[data-gw-classroom-key-input]")?.addEventListener("input", (evt) => {
-      state.keyQuery = evt.target.value || "";
-      refreshKeyResults(root);
-    });
-
-    root.querySelectorAll("[data-gw-classroom-feature]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.dataset.gwClassroomFeature;
-        if (state.selectedFeatureKeys.has(key)) state.selectedFeatureKeys.delete(key);
-        else state.selectedFeatureKeys.add(key);
-        renderKeyWindow();
-      });
-    });
-
-    root.querySelectorAll("[data-gw-classroom-codex]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        window.GridWildGenusCodex?.open?.(btn.dataset.gwClassroomCodex);
-      });
-    });
-
-    root.querySelectorAll("[data-gw-classroom-study]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const genus = btn.dataset.gwClassroomStudy || "";
-        const idx = state.records.findIndex((rec) => rec.genus === genus);
-        if (idx >= 0) {
-          state.genusIndex = idx;
-          state.slideIndex = 0;
-          state.mode = "learn";
-          closeKeyWindow();
-          if (!activeRoot) open({ mode: "learn" });
-          else render();
-        }
-      });
+    return window.GridWildIdKey.open({
+      rows, preview, search: filterRecords,
+      async study(genus) {
+        await ensureRecords();
+        const idx = state.records.findIndex(rec => rec.genus === genus);
+        if (idx < 0) return;
+        state.genusIndex = idx;
+        state.slideIndex = 0;
+        if (!activeRoot) open({ mode: "learn" });
+        else setMode("learn");
+      }
     });
   }
 
@@ -1330,10 +1099,7 @@
 
   document.addEventListener("keydown", (evt) => {
     if (evt.key !== "Escape") return;
-    if (keyRoot?.isConnected) {
-      closeKeyWindow();
-      return;
-    }
+    if (window.GridWildIdKey?.current()) return;
     if (activeRoot?.isConnected) close();
   });
 
@@ -1348,7 +1114,8 @@
       records: state.records.length,
       genusIndex: state.genusIndex,
       keyQuery: state.keyQuery,
-      selectedFeatureKeys: [...state.selectedFeatureKeys]
+      selectedFeatureKeys: [...state.selectedFeatureKeys],
+      ...window.GridWildIdKey?.current()
     })
   };
 })();

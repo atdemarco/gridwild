@@ -208,6 +208,79 @@
       text-align: right;
     }
 
+    .gw-wildlist-picker {
+      width: min(420px, 94vw);
+      max-height: 90dvh;
+      padding: 0;
+      overscroll-behavior: contain;
+    }
+
+    .gw-wildlist-picker::backdrop {
+      background: rgba(8,12,10,0.76);
+    }
+
+    .gw-wildlist-picker form {
+      display: flex;
+      flex-direction: column;
+      max-height: calc(90dvh - 4px);
+      box-sizing: border-box;
+      padding: 16px;
+    }
+
+    .gw-wildlist-picker .gw-wildlist-library-sub {
+      overflow-wrap: anywhere;
+      margin-bottom: 14px;
+    }
+
+    .gw-wildlist-options {
+      display: grid;
+      gap: 8px;
+      max-height: 48dvh;
+      min-height: 64px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .gw-wildlist-picker :focus-visible {
+      outline: 2px solid #f0d18a;
+      outline-offset: -2px;
+      border-radius: 12px;
+    }
+
+    .gw-wildlist-options button {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      color: #f0d18a;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .gw-wildlist-options button:is(:hover, :focus-visible):enabled {
+      border-color: #f0d18a;
+    }
+
+    .gw-wildlist-options button:disabled {
+      cursor: default;
+      font-size: 12px;
+      color: #a6d69c;
+    }
+
+    .gw-wildlist-picker .gw-mini-btn,
+    .gw-wildlist-picker .gw-custom-wildlist-field input {
+      min-height: 44px;
+    }
+
+    .gw-wildlist-picker .gw-custom-wildlist-field input {
+      font-size: 16px;
+    }
+
+    .gw-wildlist-picker .gw-playlist-dialog-status:empty {
+      display: none;
+    }
+
     .gw-custom-wildlist-filter-bank {
       margin-top: 10px;
       padding: 10px;
@@ -2310,69 +2383,122 @@
     const obs = getRecentObs().find((o) => String(o.id) === String(obsId));
 
     if (!obs) {
-      alert("Observation not found in recent cache.");
+      showPlaylistToast("Observation not found in recent cache.");
       return;
     }
 
     const all = loadAll();
+    const contains = (list) =>
+      list.observationIds?.some((id) => String(id) === String(obs.id)) ||
+      list.snapshotObservations?.some((entry) => String(entry.id) === String(obs.id));
 
-    if (!all.length) {
-      const playlist = savePlaylist({
-        title: "Custom Wildlist",
-        description: "",
-        mode: "custom",
-        template: null,
-        observationIds: [obs.id],
-        snapshotObservations: [compactObs(obs)]
+    function add(list) {
+      const saved = savePlaylist({
+        ...list,
+        observationIds: [...(list.observationIds || []), obs.id],
+        snapshotObservations: [...(list.snapshotObservations || []), compactObs(obs)]
       });
 
       renderSummary();
-      alert(`Added to new Wildlist: ${playlist.title}`);
+      return saved;
+    }
+
+    const errorMessage = "Couldn’t save this Wildlist. Check your device storage and try again.";
+    if (!all.length) {
+      // Preserve the one-tap first Wildlist.
+      try {
+        const saved = add({ title: "Custom Wildlist" });
+        showPlaylistToast(`Added to new Wildlist: ${saved.title}`);
+      } catch {
+        openThemedNotice("Wildlist not saved", errorMessage);
+      }
       return;
     }
 
-    const labels = all.map(
-      (p, i) => `${i + 1}. ${p.title} (${(p.snapshotObservations || []).length} obs)`
-    );
+    ensureStyles();
+    const dialog = document.createElement("dialog");
+    dialog.className = "gw-playlist-modal gw-wildlist-picker";
+    dialog.setAttribute("aria-labelledby", "gwWildlistPickerTitle");
+    dialog.innerHTML = `
+      <form>
+        <div class="gw-wildlist-library-title" id="gwWildlistPickerTitle">Add to Wildlist</div>
+        <div class="gw-wildlist-library-sub">
+          ${esc([getWildlistObsName(obs), obs.observed_on].filter(Boolean).join(" · "))}
+        </div>
+        <div class="gw-wildlist-options">
+          ${all.map((list, index) => {
+            const added = contains(list);
+            const count = list.snapshotObservations?.length ?? list.observationIds?.length ?? 0;
+            return `
+              <button type="button" class="gw-wildlist-library-item" data-list-index="${index}" ${added ? "disabled" : ""}>
+                <span>
+                  <span class="gw-wildlist-library-name">${esc(list.title)}</span><br>
+                  <span class="gw-wildlist-library-meta">${count.toLocaleString()} observation${count === 1 ? "" : "s"}</span>
+                </span>
+                ${added ? "<span>✓ Already added</span>" : '<span aria-hidden="true">＋</span>'}
+              </button>`;
+          }).join("")}
+        </div>
+        <div hidden data-new-list>
+          <label class="gw-custom-wildlist-field">
+            <span>Wildlist title</span>
+            <input name="listTitle" placeholder="Custom Wildlist" autocomplete="off">
+          </label>
+        </div>
+        <div class="gw-playlist-dialog-status" role="status"></div>
+        <div class="gw-playlist-dialog-actions">
+          <button class="gw-mini-btn" type="button" data-cancel>Cancel</button>
+          <button class="gw-mini-btn gw-playlist-primary-btn" type="submit">New Wildlist</button>
+        </div>
+      </form>
+    `;
 
-    const choice = prompt(
-      ["Add to which Wildlist?", "", "0. Create new Wildlist", ...labels].join("\n")
-    );
-
-    if (choice === null) return;
-
-    let playlist = null;
-
-    if (choice === "0") {
-      const title = prompt("New Wildlist title:", "Custom Wildlist") || "Custom Wildlist";
-      playlist = savePlaylist({
-        title,
-        description: "",
-        mode: "custom",
-        template: null,
-        observationIds: [obs.id],
-        snapshotObservations: [compactObs(obs)]
-      });
-    } else {
-      const idx = Number(choice) - 1;
-      playlist = all[idx];
-
-      if (!playlist) return;
-
-      const ids = new Set((playlist.observationIds || []).map(String));
-      if (ids.has(String(obs.id))) {
-        alert("That observation is already in this Wildlist.");
-        return;
+    const form = dialog.querySelector("form");
+    const newList = form.querySelector("[data-new-list]");
+    const status = form.querySelector('[role="status"]');
+    function finish(list) {
+      try {
+        const saved = add(list);
+        dialog.close();
+        showPlaylistToast(`Added to ${saved.title}.`);
+      } catch {
+        status.textContent = errorMessage;
       }
-
-      playlist.observationIds = [...(playlist.observationIds || []), obs.id];
-      playlist.snapshotObservations = [...(playlist.snapshotObservations || []), compactObs(obs)];
-
-      playlist = savePlaylist(playlist);
     }
 
-    renderSummary();
-    alert(`Added to ${playlist.title}.`);
+    form.querySelectorAll("[data-list-index]").forEach((button) => {
+      button.onclick = () => {
+        // A second tab may have changed the list while the picker was open.
+        const list = getById(all[button.dataset.listIndex].id);
+        if (!list || contains(list)) {
+          button.disabled = true;
+          status.textContent = list ? "Already in this Wildlist." : "This Wildlist no longer exists.";
+          return;
+        }
+        finish(list);
+      };
+    });
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const title = form.elements.listTitle;
+      if (newList.hidden) {
+        form.querySelector(".gw-wildlist-options").remove();
+        form.querySelector("#gwWildlistPickerTitle").textContent = "New Wildlist";
+        status.textContent = "";
+        newList.hidden = false;
+        form.querySelector('[type="submit"]').textContent = "Create & add";
+        title.focus();
+        return;
+      }
+      finish({ title: title.value.trim() || "Custom Wildlist" });
+    };
+    form.querySelector("[data-cancel]").onclick = () => dialog.close();
+    dialog.onclick = (event) => {
+      if (event.target === dialog) dialog.close();
+    };
+    dialog.onclose = () => dialog.remove();
+    document.body.appendChild(dialog);
+    dialog.showModal();
   }
 
   function createFromObservations(observations, options = {}) {
