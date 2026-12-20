@@ -328,10 +328,14 @@ const authResponse = () =>
 
 function explorerPanel(fetch) {
   const b = browser("gw-inat-auth.js", fetch);
+  const stats = () => {
+    const card = {};
+    return { card, closest: () => card };
+  };
   const panels = {
-    gwUserProfileBody: {},
-    gwUserProgressBody: {},
-    gwUserExtraStats: {},
+    gwUserProgressBody: stats(),
+    gwUserExtraStats: stats(),
+    gwRecentINatActions: { style: {} },
     gwRecentINatList: {}
   };
   b.context.document.getElementById = (id) => panels[id] || null;
@@ -346,7 +350,32 @@ function explorerPanel(fetch) {
   return { ...b, panels };
 }
 
-test("guest and unlinked Explorer cards never look up a default or remembered naturalist", async () => {
+test("Me groups both accounts and offers iNaturalist linking only during a GridWild session", async () => {
+  const b = browser("gw-account.js", async () => authResponse());
+  b.run("gw-inat-auth.js");
+  const card = b.window.GridWildAccount.renderAccountCardHtml;
+  const guest = card();
+  assert.match(guest, />Accounts</);
+  assert.match(guest, /Log in to GridWild to link iNaturalist/);
+  assert.match(guest, /gwCreateGridWildAccountBtn/);
+  assert.match(guest, /gwLoginGridWildAccountBtn/);
+  assert.doesNotMatch(guest, /gw-connect-inat-btn/);
+
+  b.storage.set("gwAccount", JSON.stringify({ username: "fieldmouse" }));
+  b.storage.set("gwAccountSession", JSON.stringify({ token: "gridwild-session" }));
+  assert.match(card(), /gw-connect-inat-btn/);
+  await b.window.GridWildINatAuth.refresh();
+  const linked = card();
+  assert.match(linked, /@fieldmouse/);
+  assert.match(linked, /@naturalist/);
+  assert.match(linked, /Manage iNaturalist account/);
+
+  b.storage.delete("gwAccountSession");
+  assert.match(card(), /gwLoginGridWildAccountBtn/);
+  assert.doesNotMatch(card(), /@naturalist|gw-connect-inat-btn/);
+});
+
+test("guest and unlinked Me sheets hide iNaturalist stats without looking up a remembered naturalist", async () => {
   const calls = [];
   const b = explorerPanel(async (url) => {
     calls.push(String(url));
@@ -355,17 +384,18 @@ test("guest and unlinked Explorer cards never look up a default or remembered na
   b.setSession("");
   b.window.refreshGridWildMePanel();
   assert.deepEqual(calls, []);
-  assert.match(b.panels.gwUserProfileBody.innerHTML, /Guest Explorer/);
+  assert.equal(b.panels.gwUserProgressBody.card.hidden, true);
+  assert.equal(b.panels.gwRecentINatActions.style.display, "none");
   b.setSession("new-session");
   await b.window.GridWildINatAuth.refresh();
-  assert.match(b.panels.gwUserProfileBody.innerHTML, /@fieldmouse/);
+  assert.equal(b.panels.gwUserExtraStats.card.hidden, true);
   const recent = b.window.GridWildRecentINat;
   await assert.rejects(recent.refreshRecentObservations(), /connect|link/i);
   await assert.rejects(recent.getMoreObservations(), /connect|link/i);
   assert.deepEqual(calls, ["/.netlify/functions/inat-token"]);
 });
 
-test("a verified profile populates the Explorer card and a late reply cannot undo sign-out", async () => {
+test("a verified profile populates Field Progress and Collection and a late reply cannot undo sign-out", async () => {
   let deliver;
   const b = explorerPanel(async (url) => {
     if (String(url).endsWith("/inat-token")) return authResponse();
@@ -380,14 +410,18 @@ test("a verified profile populates the Explorer card and a late reply cannot und
   await b.window.GridWildINatAuth.refresh();
   deliver();
   await new Promise(setImmediate);
-  assert.match(b.panels.gwUserProfileBody.innerHTML, /naturalist/);
+  assert.equal(b.panels.gwUserProgressBody.card.hidden, false);
+  assert.match(b.panels.gwUserProgressBody.innerHTML, /Coverage score/);
+  assert.match(b.panels.gwUserExtraStats.innerHTML, /@naturalist/);
+  assert.equal(b.panels.gwRecentINatActions.style.display, "grid");
   assert.equal(b.window.__gwUser.profile.login, "naturalist");
   b.window.refreshGridWildMePanel();
   b.setSession("");
   b.listeners.get("gwAccountChanged")();
   deliver();
   await new Promise(setImmediate);
-  assert.match(b.panels.gwUserProfileBody.innerHTML, /Guest Explorer/);
+  assert.equal(b.panels.gwUserProgressBody.card.hidden, true);
+  assert.equal(b.panels.gwUserExtraStats.card.hidden, true);
   assert.doesNotMatch(b.panels.gwUserExtraStats.innerHTML, /@naturalist/);
   assert.equal(b.window.__gwUser.profile, null);
   assert.equal(b.window.__gwUser.username, "");

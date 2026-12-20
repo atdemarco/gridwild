@@ -240,7 +240,7 @@
         box-shadow: 0 6px 18px rgba(0,0,0,0.20);
       }
 
-      .gw-store-item.locked {
+      .gw-store-item.locked .gw-store-item-top {
         opacity: 0.62;
         filter: grayscale(0.55);
       }
@@ -344,6 +344,85 @@
       .gw-store-action:disabled {
         opacity: 0.55;
         cursor: not-allowed;
+      }
+
+      .gw-store-actions {
+        display: grid;
+        grid-template-columns: 1fr 1.35fr;
+        gap: 8px;
+      }
+
+      .gw-store-actions .gw-store-action {
+        min-height: 42px;
+        padding: 6px;
+      }
+
+      .gw-store-preview {
+        box-sizing: border-box;
+        width: min(388px, 94vw);
+        max-height: 92dvh;
+        padding: 0;
+        border-radius: 22px;
+        border: 2px solid rgba(215,183,116,0.65);
+        background: linear-gradient(#392f26, #191510);
+        color: #f4e8cf;
+        text-align: center;
+        box-shadow: 0 20px 64px #0009;
+        overscroll-behavior: contain;
+      }
+
+      .gw-store-preview::backdrop {
+        background: rgba(9,12,10,0.8);
+      }
+
+      .gw-store-preview-body {
+        padding: 14px;
+      }
+
+      .gw-store-preview-nav {
+        display: grid;
+        grid-template-columns: 42px 1fr 42px;
+        gap: 8px;
+        align-items: center;
+        min-height: 56px;
+      }
+
+      .gw-store-preview-nav button {
+        font: 26px/1 sans-serif;
+        padding: 0;
+      }
+
+      .gw-store-preview .gw-store-action {
+        min-height: 42px;
+        margin: 0;
+      }
+
+      .gw-store-preview-name {
+        font-size: 18px;
+        font-weight: 900;
+        color: #f0d18a;
+      }
+
+      .gw-store-preview img.gw-field-portrait {
+        display: block;
+        width: min(100%, 51dvh);
+        height: auto;
+        margin: 10px auto;
+        image-rendering: pixelated;
+        border-radius: 14px;
+        box-shadow: 0 0 0 1px #d7b77488;
+      }
+
+      .gw-store-preview-caption {
+        font-size: 13px;
+        font-weight: 800;
+        overflow-wrap: anywhere;
+      }
+
+      .gw-store-preview-controls {
+        display: flex;
+        gap: 8px;
+        margin-top: 14px;
       }
 
       .gw-store-foot {
@@ -474,16 +553,114 @@
           }
         </div>
 
-        <button
-          class="gw-store-action ${secondary ? "secondary" : ""}"
-          data-store-buy="${esc(item.id)}"
-          type="button"
-          ${disabled ? "disabled" : ""}
-        >
-          ${esc(buttonText)}
-        </button>
+        <div class="gw-store-actions">
+          <button class="gw-store-action secondary" type="button"
+            aria-label="Try on ${esc(item.name)}" data-store-preview="${esc(item.id)}">Try on</button>
+          <button
+            class="gw-store-action ${secondary ? "secondary" : ""}"
+            data-store-buy="${esc(item.id)}"
+            type="button"
+            ${disabled ? "disabled" : ""}
+          >
+            ${esc(buttonText)}
+          </button>
+        </div>
       </div>
     `;
+  }
+
+  function openPreview(root, trigger) {
+    const renderer = window.GridWildAvatarRenderer;
+    const items = filteredItems();
+    let index = items.findIndex((item) => item.id === trigger.dataset.storePreview);
+    if (!renderer || index < 0) return;
+
+    const current = renderer.getAvatarState();
+    const dialog = document.createElement("dialog");
+    dialog.className = "gw-store-preview";
+    dialog.setAttribute("aria-label", "Try on store items");
+    dialog.innerHTML = `
+      <div class="gw-store-preview-body">
+        <div class="gw-store-preview-nav">
+          <button class="gw-store-action secondary" type="button" aria-label="Previous item">‹</button>
+          <div aria-live="polite" aria-atomic="true">
+            <div class="gw-store-preview-name"></div>
+            <div class="gw-store-sub"></div>
+          </div>
+          <button class="gw-store-action secondary" type="button" aria-label="Next item">›</button>
+        </div>
+        <div class="gw-store-preview-look" aria-live="polite"></div>
+        <div class="gw-store-preview-controls">
+          <button class="gw-store-action secondary" type="button"></button>
+          <button class="gw-store-action" type="button" autofocus>Back to store</button>
+        </div>
+      </div>
+    `;
+    const [previous, next] = dialog.querySelectorAll(".gw-store-preview-nav button");
+    const [compare, back] = dialog.querySelectorAll(".gw-store-preview-controls button");
+    const look = dialog.querySelector(".gw-store-preview-look");
+    let showingCurrent = false;
+
+    function showLook() {
+      const item = items[index];
+      // Always start from the saved outfit, even when switching between slots.
+      const state = showingCurrent
+        ? current
+        : {
+            ...current,
+            equipped: { ...current.equipped, [item.slot || item.category]: item }
+          };
+      const title = state.equipped.title?.name?.replace(/^Title:\s*/i, "") || state.archetypeLabel;
+      look.innerHTML = `
+        ${renderer.renderHtml({ size: "large", state })}
+        <div class="gw-store-preview-caption">${showingCurrent ? "Current look" : esc(state.displayName)} · ${esc(title)}</div>
+      `;
+      compare.textContent = showingCurrent ? "Show preview" : "Show current";
+    }
+
+    function browse(step) {
+      index = (index + step + items.length) % items.length;
+      const item = items[index];
+      const equipped = current.equipped[item.slot || item.category]?.id === item.id;
+      const owned = owns(item.id);
+      const price = `${currencyIcon(item)}\u00a0${Number(item.price || 0).toLocaleString()}`;
+      const status = equipped ? "Equipped" : owned ? "Owned" : isLocked(item) ? "Locked" : "";
+      dialog.querySelector(".gw-store-preview-name").textContent = item.name;
+      dialog.querySelector(".gw-store-sub").textContent = [
+        rarityLabel(item.rarity),
+        status,
+        !owned && price
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      showingCurrent = false;
+      compare.disabled = equipped;
+      showLook();
+    }
+
+    previous.onclick = () => browse(-1);
+    next.onclick = () => browse(1);
+    dialog.onkeydown = (event) => {
+      if (event.key === "ArrowLeft") browse(-1);
+      if (event.key === "ArrowRight") browse(1);
+    };
+    compare.onclick = () => {
+      showingCurrent = !showingCurrent;
+      showLook();
+    };
+    back.onclick = () => dialog.close();
+    dialog.onclick = (event) => {
+      if (event.target === dialog) dialog.close();
+    };
+    dialog.onclose = () => {
+      dialog.remove();
+      const target = root.querySelectorAll("[data-store-preview]")[index];
+      target?.focus({ preventScroll: true });
+      target?.closest(".gw-store-item")?.scrollIntoView({ block: "nearest" });
+    };
+    browse(0);
+    root.appendChild(dialog);
+    dialog.showModal();
   }
 
   function renderInto(root) {
@@ -563,6 +740,10 @@
   }
 
   function bindInside(root) {
+    root.querySelectorAll("[data-store-preview]").forEach((btn) => {
+      btn.onclick = () => openPreview(root, btn);
+    });
+
     root.querySelectorAll(".gw-store-tab").forEach((btn) => {
       btn.onclick = () => {
         activeCategory = btn.dataset.storeCategory || "featured";

@@ -463,13 +463,6 @@
         line-height: 1.35;
       }
 
-      .gw-account-strip {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-
       .gw-account-toast {
         position: fixed;
         left: 50%;
@@ -669,48 +662,46 @@
 
   function renderAccountCardHtml() {
     const account = getAccount();
-
-    if (account?.username && isSignedIn()) {
-      return `
-        <div class="gw-card">
-          <div class="gw-account-strip">
-            <div>
-              <div class="gw-card-title">GridWild Account</div>
-              <div class="gw-muted" style="font-size:12px;margin-top:3px;">@${esc(account.username)}</div>
-            </div>
-            <button class="gw-mini-btn" id="gwOpenGridWildAccountBtn">Account</button>
-          </div>
-        </div>
-      `;
-    }
-
-    if (account?.username) {
-      return `
-        <div class="gw-card">
-          <div class="gw-account-strip">
-            <div>
-              <div class="gw-card-title">GridWild Account</div>
-              <div class="gw-muted" style="font-size:12px;margin-top:3px;">
-                @${esc(account.username)} needs a fresh login on this device.
-              </div>
-            </div>
-            <button class="gw-mini-btn" id="gwLoginGridWildAccountBtn">Log In</button>
-          </div>
-        </div>
-      `;
-    }
+    const signedIn = isSignedIn();
+    const linked = signedIn && window.GridWildINatAuth?.getUsername?.();
+    const gridWildStatus = account?.username
+      ? `@${esc(account.username)}${signedIn ? "" : " · Login expired"}`
+      : "Exploring as a guest.";
+    const inatStatus = !signedIn
+      ? "Log in to GridWild to link iNaturalist."
+      : linked
+        ? `@${esc(linked)}`
+        : "Link to submit observations.";
+    const inatAction = linked ? "Manage" : "Connect";
 
     return `
-      <div class="gw-card">
-        <div class="gw-card-title">GridWild Account</div>
-        <div class="gw-muted" style="font-size:12px;line-height:1.35;margin-bottom:10px;">
-          You are exploring as a guest. Create an account to keep this explorer across devices.
+      <section class="gw-card gw-accounts" aria-labelledby="gwAccountsTitle">
+        <div class="gw-card-title" id="gwAccountsTitle">Accounts</div>
+        <div class="gw-account-column">
+          <div>
+            <strong>GridWild</strong>
+            <div class="gw-muted">${gridWildStatus}</div>
+          </div>
+          ${account?.username ? "" : '<button class="gw-mini-btn" type="button" id="gwCreateGridWildAccountBtn">Create Account</button>'}
+          ${
+            signedIn
+              ? '<button class="gw-mini-btn" type="button" id="gwOpenGridWildAccountBtn" aria-label="Manage GridWild account">Manage</button>'
+              : '<button class="gw-mini-btn" type="button" id="gwLoginGridWildAccountBtn">Log In</button>'
+          }
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <button class="gw-mini-btn" id="gwCreateGridWildAccountBtn">Create Account</button>
-          <button class="gw-mini-btn" id="gwLoginGridWildAccountBtn">Log In</button>
+        <div class="gw-account-column">
+          <div>
+            <strong>iNaturalist</strong>
+            <div class="gw-muted" id="gwINatConnectionStatus">${inatStatus}</div>
+          </div>
+          ${
+            signedIn
+              ? `<button class="gw-mini-btn" type="button" id="gw-connect-inat-btn"
+            aria-label="${inatAction} iNaturalist account">${inatAction}</button>`
+              : ""
+          }
         </div>
-      </div>
+      </section>
     `;
   }
 

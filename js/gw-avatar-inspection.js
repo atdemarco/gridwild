@@ -144,14 +144,21 @@
       }
 
       .gw-avatar-preview-card {
-        min-height: 296px;
-        display: grid;
-        place-items: center;
-        padding: 14px;
+        overflow: hidden;
+        align-self: center;
+        border-color: rgba(215,183,116,0.56);
+      }
+
+      .gw-field-portrait {
+        display: block;
+        width: 100%;
+        height: auto;
+        image-rendering: pixelated;
       }
 
       .gw-avatar-identity-card {
         padding: 14px;
+        overflow-wrap: anywhere;
         display: grid;
         align-content: center;
       }
@@ -309,11 +316,14 @@
         }
 
         .gw-avatar-inspection-hero {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 8px;
         }
 
         .gw-avatar-preview-card {
-          min-height: 250px;
+          width: min(100%, 360px);
+          justify-self: center;
+          box-sizing: border-box;
         }
 
         .gw-avatar-display-name {
@@ -394,9 +404,7 @@
 
     const equipped = avatarState.equipped || {};
     const flair = getUnlockedFlair();
-    const title = equipped.title?.name
-      ? cleanTitle(equipped.title.name)
-      : avatarState.archetypeLabel;
+    const title = cleanTitle(equipped.title?.name);
 
     root.innerHTML = `
       <div class="gw-store-modal gw-avatar-inspection-modal" role="dialog" aria-modal="true" aria-labelledby="gwAvatarInspectionTitle">
@@ -416,7 +424,7 @@
             <div class="gw-avatar-identity-card">
               <div class="gw-avatar-display-name">${esc(avatarState.displayName)}</div>
               <div class="gw-avatar-inspection-kicker">
-                ${esc(title)} &middot; ${esc(avatarState.archetypeLabel)}
+                ${title ? esc(title) + " &middot; " : ""}${esc(avatarState.archetypeLabel)}
               </div>
               <div class="gw-avatar-inspection-desc">
                 ${esc(avatarState.color || "fern")} field style &middot; ${Number(flair.length || 0).toLocaleString()} visible flair
@@ -452,9 +460,7 @@
     const avatarState = avatarStateForPlayer(data);
     const equipped = avatarState.equipped || {};
     const stats = data.stats || {};
-    const title = equipped.title?.name
-      ? cleanTitle(equipped.title.name)
-      : avatarState.archetypeLabel;
+    const title = cleanTitle(equipped.title?.name);
     const niche = data.home_niche || null;
     const hasHomeNicheResult = Object.prototype.hasOwnProperty.call(data, "home_niche");
     const nicheName =
@@ -483,7 +489,7 @@
             <div class="gw-avatar-identity-card">
               <div class="gw-avatar-display-name">${esc(avatarState.displayName)}</div>
               <div class="gw-avatar-inspection-kicker">
-                ${esc(title)} &middot; ${esc(avatarState.archetypeLabel)}
+                ${title ? esc(title) + " &middot; " : ""}${esc(avatarState.archetypeLabel)}
               </div>
               <div class="gw-avatar-inspection-desc">
                 ${esc(avatarState.color || "fern")} field theme

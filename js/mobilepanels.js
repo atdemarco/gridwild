@@ -18,27 +18,28 @@
 
   function renderMeContent() {
     return `
-      ${window.GridWildAccount ? window.GridWildAccount.renderAccountCardHtml() : ""}
-      ${window.GridWildPresence ? window.GridWildPresence.renderSettingsCardHtml() : ""}
+      <div id="gwMeAccounts"></div>
 
-      <div class="gw-card">
-        <div class="gw-card-title">iNaturalist Account</div>
-        <div class="gw-muted" id="gwINatConnectionStatus">Connect your account to submit observations.</div>
-        <button class="gw-mini-btn" id="gw-connect-inat-btn" type="button" style="margin-top:8px;">Connect iNaturalist</button>
-      </div>
-
-      <div class="gw-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
-          <div class="gw-card-title">Explorer Card</div>
-            <button class="gw-mini-btn" id="gwUserSettingsBtn" title="Open GridWild account">
-              Account
-            </button>
-          </div>
-
-        <div id="gwUserProfileBody">
-          Loading explorer profile...
+      <div class="gw-card" id="gwPresenceCard">
+        <div class="gw-card-title">HUD Presence</div>
+        <div class="gw-layer-option">
+          <label>
+            <input id="gwPresenceVisibilityToggle" type="checkbox" ${window.GridWildPresence ? "" : "disabled"}>
+            <span>Show me on the HUD</span>
+          </label>
+          <button type="button" id="gwPresenceHelp" class="gw-layer-help" aria-haspopup="dialog"
+            aria-label="About HUD Presence" aria-controls="gwPresenceDialog"><span aria-hidden="true">?</span></button>
         </div>
-      </div>  
+        <dialog id="gwPresenceDialog" class="gw-layer-help-dialog" aria-labelledby="gwPresenceTitle"
+          aria-describedby="gwPresenceDescription gwPresenceStatusLine">
+          <form method="dialog">
+            <h2 id="gwPresenceTitle">HUD Presence</h2>
+            <p id="gwPresenceDescription">Show your avatar’s live location to nearby signed-in players.</p>
+            <p id="gwPresenceStatusLine" role="status">Live HUD presence is unavailable in this session.</p>
+            <button class="gw-mini-btn" type="submit" autofocus>Got it</button>
+          </form>
+        </dialog>
+      </div>
 
       <div class="gw-card">
       <div class="gw-card-title">GridWild Identity</div>
@@ -827,7 +828,7 @@
     window.addEventListener("gwEditorRecoveryChanged", renderDraftObservationsList);
     window.addEventListener("gwObservationOutboxChanged", renderDraftObservationsList);
     window.addEventListener("gwINatAuthChanged", () => {
-      bindINatOAuthButton();
+      renderAccounts();
       loadINatUserProfileIntoPanel();
       renderRecentINatList();
     });
@@ -1597,11 +1598,15 @@
       </form>`;
     dialog.querySelector("h2").textContent = button.dataset.layerName;
     dialog.querySelector("p").textContent = button.dataset.layerHelp;
-    dialog.addEventListener("click", (evt) => {
-      if (evt.target === dialog) dialog.close();
-    });
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
     document.body.appendChild(dialog);
+    openHelpDialog(dialog);
+  }
+
+  function openHelpDialog(dialog) {
+    dialog.onclick = (evt) => {
+      if (evt.target === dialog) dialog.close();
+    };
     dialog.showModal();
   }
 
@@ -1735,55 +1740,10 @@
     return safeNum(x).toLocaleString();
   }
 
-  function computeExplorerRank(profile) {
-    const obs = safeNum(profile?.observations_count);
-    const spp = safeNum(profile?.species_count);
-    const ids = safeNum(profile?.identifications_count);
-
-    const score = obs + spp * 8 + ids * 0.35;
-
-    if (score >= 120000) return "Mythic Surveyor";
-    if (score >= 60000) return "Master Naturalist";
-    if (score >= 25000) return "Senior Tracker";
-    if (score >= 10000) return "Field Ranger";
-    if (score >= 4000) return "Trail Scout";
-    if (score >= 1200) return "Apprentice Observer";
-    return "New Wanderer";
-  }
-
-  function computeExplorerLevel(profile) {
-    const obs = safeNum(profile?.observations_count);
-    const spp = safeNum(profile?.species_count);
-    const ids = safeNum(profile?.identifications_count);
-
-    const xp = obs + spp * 10 + Math.floor(ids * 0.25);
-    const level = Math.max(1, Math.floor(Math.sqrt(xp / 40)));
-    const xpIntoLevel = xp - 40 * Math.pow(level - 1, 2);
-    const xpForNext = Math.max(100, 40 * (Math.pow(level, 2) - Math.pow(level - 1, 2)));
-    const pct = Math.max(0, Math.min(100, (xpIntoLevel / xpForNext) * 100));
-
-    return { xp, level, xpIntoLevel, xpForNext, pct };
-  }
-
-  function estimateRarityScore(profile) {
-    const obs = safeNum(profile?.observations_count);
-    const spp = safeNum(profile?.species_count);
-    if (obs <= 0) return 0;
-    return (spp / obs) * 1000;
-  }
-
   function estimateCoverageScore(profile) {
     const obs = safeNum(profile?.observations_count);
     const ids = safeNum(profile?.identifications_count);
     return Math.round(Math.sqrt(obs) + Math.sqrt(ids));
-  }
-
-  function getIconUrl(user) {
-    return (
-      user?.icon_url ||
-      user?.user_icon_url ||
-      "https://static.inaturalist.org/attachments/users/icons/defaults/thumb.png"
-    );
   }
 
   async function fetchINatUserProfile(userId) {
@@ -1838,67 +1798,6 @@
       recentSpecies: taxonNames.size,
       dominantIconic: topIconic ? `${topIconic[0]} (${topIconic[1]})` : "—"
     };
-  }
-
-  function renderExplorerProfile(user) {
-    const rank = computeExplorerRank(user);
-    const lv = computeExplorerLevel(user);
-    const rarity = estimateRarityScore(user);
-
-    return `
-      <div style="display:flex;gap:12px;align-items:center;">
-        <img
-          src="${escapeHtmlLocal(getIconUrl(user))}"
-          alt="${escapeHtmlLocal(user.login)}"
-          style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.12);"
-        />
-
-        <div style="min-width:0;">
-          <div style="font-size:18px;font-weight:900;line-height:1.1;">${escapeHtmlLocal(user.login)}</div>
-          <div class="gw-muted" style="margin-top:2px;">${escapeHtmlLocal(user.name || rank)}</div>
-          <div style="margin-top:6px;font-size:11px;letter-spacing:0.5px;text-transform:uppercase;color:rgba(240,209,138,0.95);font-weight:800;">
-            ${rank}
-          </div>
-        </div>
-      </div>
-
-      <div style="margin-top:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:6px;">
-          <span class="gw-muted">Level ${lv.level}</span>
-          <span class="gw-muted">${formatNum(lv.xpIntoLevel)} / ${formatNum(lv.xpForNext)} XP</span>
-        </div>
-
-        <div style="height:12px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.06);">
-          <div style="
-            width:${lv.pct.toFixed(1)}%;
-            height:100%;
-            background:linear-gradient(90deg, rgba(140,110,54,0.95), rgba(240,209,138,0.98));
-          "></div>
-        </div>
-      </div>
-
-      <div class="gw-kpi-grid" style="margin-top:12px;">
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">Observations</div>
-          <div class="gw-kpi-v">${formatNum(user.observations_count)}</div>
-        </div>
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">Species</div>
-          <div class="gw-kpi-v">${formatNum(user.species_count)}</div>
-        </div>
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">IDs</div>
-          <div class="gw-kpi-v">${formatNum(user.identifications_count)}</div>
-        </div>
-
-        <div class="gw-kpi">
-          <div class="gw-kpi-k">Rarity score</div>
-          <div class="gw-kpi-v">${rarity.toFixed(1)}</div>
-        </div>
-      </div>
-    `;
   }
 
   function renderExplorerProgress(user, recentSummary) {
@@ -1981,10 +1880,10 @@
   async function loadINatUserProfileIntoPanel() {
     const request = ++explorerRequest;
     const linked = window.GridWildINatAuth?.getUser?.();
-    const profileEl = document.getElementById("gwUserProfileBody");
     const progressEl = document.getElementById("gwUserProgressBody");
     const extraEl = document.getElementById("gwUserExtraStats");
-    if (!profileEl) return;
+    const statsEl = progressEl || extraEl;
+    if (!statsEl) return;
 
     for (const stats of [progressEl, extraEl]) {
       const card = stats?.closest?.(".gw-card");
@@ -1993,11 +1892,6 @@
     const recentActions = document.getElementById("gwRecentINatActions");
     if (recentActions) recentActions.style.display = linked?.id ? "grid" : "none";
     if (!linked?.id) {
-      const account = window.GridWildAccount?.isSignedIn?.() && window.GridWildAccount.getAccount();
-      const name = account?.username ? "@" + account.username : "Guest Explorer";
-      profileEl.innerHTML = `
-        <div style="font-size:18px;font-weight:900;">${escapeHtmlLocal(name)}</div>
-        <div class="gw-muted" style="margin-top:4px;">Link iNaturalist to see your observations and species here.</div>`;
       if (progressEl) progressEl.textContent = "";
       if (extraEl) extraEl.textContent = "";
       return;
@@ -2006,7 +1900,6 @@
     const stillCurrent = () =>
       request === explorerRequest && window.GridWildINatAuth.getUser()?.id === linked.id;
 
-    profileEl.textContent = "Loading explorer profile...";
     if (progressEl) progressEl.innerHTML = "Loading progression...";
     if (extraEl) extraEl.innerHTML = "Loading collection stats...";
 
@@ -2020,68 +1913,33 @@
 
       const recentSummary = summarizeRecentObservations(recentObs);
 
-      if (profileEl) profileEl.innerHTML = renderExplorerProfile(user);
       if (progressEl) progressEl.innerHTML = renderExplorerProgress(user, recentSummary);
       if (extraEl) extraEl.innerHTML = renderExplorerCollection(user, recentSummary);
     } catch (err) {
       if (!stillCurrent()) return;
       console.warn("Failed to load iNat ME panel profile:", err);
 
-      if (profileEl) {
-        profileEl.innerHTML = `
-          <div class="gw-muted" style="margin-bottom:10px;">
-            Could not load iNaturalist profile for
-            <b>@${escapeHtmlLocal(linked.login)}</b>.
-          </div>
-
-          <button class="gw-mini-btn" id="gwRetryUserLoadBtn">
-            Retry
-          </button>
-        `;
-      }
-
-      if (progressEl) progressEl.innerHTML = "—";
-      if (extraEl) extraEl.innerHTML = "—";
-
-      setTimeout(() => {
-        const retryBtn = document.getElementById("gwRetryUserLoadBtn");
-        if (retryBtn) {
-          retryBtn.addEventListener("click", () => {
-            loadINatUserProfileIntoPanel();
-          });
-        }
-      }, 0);
+      if (extraEl) extraEl.textContent = "—";
+      statsEl.innerHTML = `
+        <div class="gw-muted" style="margin-bottom:10px;">
+          Could not load iNaturalist stats for <b>@${escapeHtmlLocal(linked.login)}</b>.
+        </div>
+        <button class="gw-mini-btn" type="button" id="gwRetryUserLoadBtn">Retry</button>
+      `;
+      $("gwRetryUserLoadBtn")?.addEventListener("click", loadINatUserProfileIntoPanel);
     }
   }
 
-  function bindUserSettingsButton() {
-    const btn = document.getElementById("gwUserSettingsBtn");
-    if (!btn) return;
-
-    btn.onclick = (evt) => {
-      evt.preventDefault();
-      evt.stopPropagation();
-      window.GridWildAccount?.openModal?.("signup");
-    };
-  }
-
-  function bindINatOAuthButton() {
-    const button = document.getElementById("gw-connect-inat-btn");
-    if (!button) return;
-    button.textContent = window.GridWildINatAuth?.isConnected?.()
-      ? `iNaturalist: @${window.GridWildINatAuth.getUsername()}`
-      : "Connect iNaturalist";
-    button.onclick = openINatAccountModal;
-    const status = document.getElementById("gwINatConnectionStatus");
-    if (status)
-      status.textContent = window.GridWildINatAuth?.isConnected?.()
-        ? "Your iNaturalist connection is saved with your GridWild account."
-        : "Connect your account to submit observations.";
+  function renderAccounts() {
+    const host = $("gwMeAccounts");
+    if (!host || !window.GridWildAccount) return;
+    host.innerHTML = window.GridWildAccount.renderAccountCardHtml();
+    window.GridWildAccount.bindButtons?.(host);
+    host.querySelector("#gw-connect-inat-btn")?.addEventListener("click", openINatAccountModal);
   }
 
   window.refreshGridWildMePanel = function refreshGridWildMePanel() {
-    bindUserSettingsButton();
-    bindINatOAuthButton();
+    renderAccounts();
     loadINatUserProfileIntoPanel();
     renderFogProgress();
     bindRecentINatButton();
@@ -2098,7 +1956,6 @@
     window.GridWildAvatarInspection?.bindButtons?.(document);
     window.GridWildInventory?.bindButtons?.(document);
     window.GridWildProfile?.bindButtons?.(document);
-    window.GridWildAccount?.bindButtons?.(document);
 
     window.GridWildParty?.bindSheetControls?.(document);
     window.GridWildParty?.refreshMapBeacon?.();
@@ -2636,7 +2493,12 @@
     const questBody = $("sheetQuestBody");
     const legendBody = $("sheetLegendBody");
 
-    if (meBody) meBody.innerHTML = renderMeContent();
+    if (meBody) {
+      meBody.innerHTML = renderMeContent();
+      renderAccounts();
+      window.GridWildPresence?.bindSettings?.(meBody);
+      $("gwPresenceHelp").onclick = () => openHelpDialog($("gwPresenceDialog"));
+    }
     if (infoBody) infoBody.innerHTML = renderFieldContent();
     if (communityBody) communityBody.innerHTML = renderCommunityContent();
     if (questBody) questBody.innerHTML = renderQuestContent();
@@ -2667,8 +2529,6 @@
       if (window.GridWildQuests && questBody) {
         window.GridWildQuests.bindQuestSheetControls(questBody);
       }
-      bindUserSettingsButton();
-      bindINatOAuthButton();
       loadINatUserProfileIntoPanel();
 
       bindRecentINatButton();
@@ -2716,8 +2576,6 @@
       window.GridWildAvatarInspection?.bindButtons?.(document);
       window.GridWildInventory?.bindButtons?.(document);
       window.GridWildProfile?.bindButtons?.(document);
-      window.GridWildAccount?.bindButtons?.(document);
-      window.GridWildPresence?.bindSettings?.(document);
       window.GridWildPlayerInteractions?.bindMessagesSection?.(document);
       if (isGridWildOnlineGameplayReady()) {
         window.GridWildPlayerInteractions?.refresh?.({ quiet: true });

@@ -1,15 +1,32 @@
+/* global userMarker, accuracyCircle, hud */
 function makeUserHeadingIcon(headingDeg = 0) {
   return L.divIcon({
     className: "gw-user-heading-icon",
     html: `
+      <div class="gw-user-heading-body">${window.GridWildAvatarRenderer?.renderHtml() || "🧍"}</div>
       <div class="gw-user-heading-wrap" style="transform: rotate(${headingDeg}deg);">
-        <div class="gw-user-heading-body">🧍</div>
         <div class="gw-user-heading-arrow">▲</div>
       </div>
     `,
     iconSize: [40, 40],
     iconAnchor: [20, 20]
   });
+}
+
+function refreshUserMarkerAvatar() {
+  const body = userMarker?.getElement()?.querySelector(".gw-user-heading-body");
+  if (body && window.GridWildAvatarRenderer) {
+    body.innerHTML = window.GridWildAvatarRenderer.renderHtml();
+  }
+}
+
+for (const name of [
+  "gwBootstrapReady",
+  "gwBootstrapDetailsReady",
+  "gwCharacterChanged",
+  "gwEconomyChanged"
+]) {
+  window.addEventListener(name, refreshUserMarkerAvatar);
 }
 
 function updateUserMarkerHeading(headingDeg = 0) {

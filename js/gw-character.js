@@ -94,15 +94,7 @@
 
     el.innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;">
-        <div style="
-        width:58px;height:58px;border-radius:18px;
-        display:flex;align-items:center;justify-content:center;
-        font-size:32px;
-        background:rgba(240,209,138,0.10);
-        border:1px solid rgba(240,209,138,0.24);
-        ">
-        ${esc(equipped.hat?.icon || c.icon || archetype.icon)}
-        </div>
+        ${window.GridWildAvatarRenderer?.renderHtml() || esc(c.icon || archetype.icon)}
 
         <div style="min-width:0;">
         <div style="font-size:18px;font-weight:950;line-height:1.1;">
@@ -264,9 +256,7 @@
       root.remove();
       renderSummary();
       window.GridWildPlayerUI?.refreshPlayerUI?.();
-
-      root.remove();
-      renderSummary();
+      window.refreshUserMarkerAvatar?.();
     };
   }
 

@@ -158,37 +158,6 @@
         text-overflow: ellipsis;
       }
 
-      .gw-presence-toggle-row {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr);
-        gap: 10px;
-        align-items: center;
-        margin-top: 8px;
-      }
-
-      .gw-presence-toggle-row input {
-        width: 20px;
-        height: 20px;
-        accent-color: #9ee6bd;
-      }
-
-      .gw-presence-toggle-title {
-        color: #f4e8cf;
-        font-size: 13px;
-        font-weight: 950;
-      }
-
-      .gw-presence-toggle-copy,
-      .gw-presence-status {
-        color: rgba(239,230,211,0.64);
-        font-size: 12px;
-        line-height: 1.35;
-      }
-
-      .gw-presence-status {
-        margin-top: 8px;
-      }
-
       @keyframes gwPresencePulse {
         from { opacity: 0.92; transform: scale(0.78); }
         to { opacity: 0; transform: scale(1.34); }
@@ -552,32 +521,6 @@
     pollNearby({ force: true });
   }
 
-  function renderSettingsCardHtml() {
-    injectStyles();
-
-    return `
-      <div class="gw-card" id="gwPresenceCard">
-        <div class="gw-card-title">HUD Presence</div>
-        <label class="gw-presence-toggle-row">
-          <input
-            id="gwPresenceVisibilityToggle"
-            type="checkbox"
-            ${publishVisibility === "visible" ? "checked" : ""}
-          >
-          <span>
-            <div class="gw-presence-toggle-title">Show me on HUD</div>
-            <div class="gw-presence-toggle-copy">
-              Share your live avatar location with nearby signed-in players.
-            </div>
-          </span>
-        </label>
-        <div class="gw-presence-status" id="gwPresenceStatusLine">
-          ${esc(statusText())}
-        </div>
-      </div>
-    `;
-  }
-
   function bindSettings(root = document) {
     const toggle = root.querySelector("#gwPresenceVisibilityToggle");
     if (!toggle || toggle.dataset.bound === "true") {
@@ -658,7 +601,6 @@
     isPublishingVisible,
     markOffline,
     pollNearby,
-    renderSettingsCardHtml,
     sendHeartbeat,
     setVisibility,
     startPolling,

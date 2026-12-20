@@ -267,7 +267,7 @@ function markGridWildAccountSessionInvalid(error) {
 
 function gridWildReloginError(error) {
   const relogin = new Error(
-    "GridWild login expired on this device. Open Me > GridWild Account and log in again."
+    "GridWild login expired on this device. Open Me > Accounts and log in again."
   );
   relogin.status = error?.status || 401;
   relogin.cause = error;
