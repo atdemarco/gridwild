@@ -110,6 +110,9 @@ async function ensureGridWildHerePanelLoaded() {
     // The character is optional. Here can still use its original marker offline.
     loadGridWildScript("js/gw-here-character.js").catch(() => null),
     loadGridWildScript("js/gw-here-svg.js"),
+    new URLSearchParams(window.location.search).get("here3d") === "webgl"
+      ? loadGridWildScript("js/gw-here-webgl.js").catch(() => null)
+      : null,
     loadGridWildScript("js/gw-here-panel.js")
   ]);
   return window.GridWildHerePanel || null;

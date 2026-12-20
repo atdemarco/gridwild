@@ -210,3 +210,61 @@ test("the explorer only appears at a player cell in the view", () => {
   input.player = null;
   assert.doesNotMatch(render(build(input), view), /Avatar in viewport/);
 });
+
+const { geometry, resolution } = require("../js/gw-here-webgl");
+
+test("WebGL keeps fractional precision at distant grid indices, including height and selection", () => {
+  const input = fixture();
+  const p = point(-700000, 800000);
+  const b = { minIx: p.ix, maxIx: p.ix, minIy: p.iy, maxIy: p.iy };
+  Object.assign(input, {
+    cameraCell: p,
+    renderBounds: b,
+    featureRenderBounds: b,
+    features: {},
+    cells: [{ ...p, key: "0,0" }],
+    elevation: { zAt: (x, y) => x - p.ix + 2 * (y - p.iy) },
+    heat: () => ({ fillColor: "hsl(120.0,100%,50%)", fillOpacity: 0.5 }),
+    fog: () => null,
+    readPrior: () => null
+  });
+  const mesh = geometry(build(input));
+  const cell = mesh.data.slice(mesh.ground * 12);
+  assert.equal(cell.length, 12);
+  assert.deepEqual(
+    Array.from(cell, (x) => +x.toFixed(3)),
+    [0.04, 0.04, 0.92, 1, 0.12, 1.04, 1.96, 2.88, 0, 0.5, 0, 0.5]
+  );
+  input.fog = () => ({ state: "unknown" });
+  input.selected = () => false;
+  const foggy = geometry(build(input)).data.slice(-12);
+  assert.equal(foggy[3], 0);
+  assert.ok(foggy[9] < cell[9] && foggy[11] > cell[11]);
+});
+
+test("GPU layers preserve the sky, camera, quest, buildings and character while omitting SVG terrain", () => {
+  const layer = {};
+  const world = build(fixture());
+  const view = { w: 220, h: 150, headingDeg: 90, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const overlay = render(world, view, layer);
+  assert.equal(layer.camera.sinHeading, 1);
+  assert.match(layer.background, /data-layer="sun"/);
+  for (const id of ["buildings", "quest-target-region", "patch-outline"])
+    assert.ok(overlay.includes('data-layer="' + id + '"'));
+  assert.match(overlay, /data-character="Chickadee"/);
+  assert.doesNotMatch(overlay, /data-layer="(terrain|ground-surface)"/);
+  assert.match(render(world, view), /data-layer="terrain"/);
+});
+
+test("the WebGL drawing buffer stays within phone limits in either orientation", () => {
+  assert.deepEqual(resolution(390, 844, 3), [585, 1266]);
+  assert.deepEqual(resolution(844, 390, 3), [1266, 585]);
+  for (const [w, h] of [
+    [2048, 1536],
+    [470, 4200],
+    [1280, 720]
+  ]) {
+    const [x, y] = resolution(w, h, 4);
+    assert.ok(x * y <= 1e6 && Math.max(x, y) <= 2048);
+  }
+});

@@ -1,6 +1,7 @@
 // Optional mobile Chrome benchmark. Run from the repo root with playwright-core on NODE_PATH.
 // node scripts/test-here-3d-browser.js [baseline-commit]
 // Append --compare-world to ignore only the replaced avatar when comparing to Phase 2.
+// Append --webgl for accelerated terrain against the specified SVG baseline.
 // The local walk simulator reads public map tiles and uses a disposable account.
 /* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
 const fs = require("node:fs");
@@ -11,6 +12,7 @@ const { createServer } = require("./walk-simulator/server");
 
 const file = "js/gw-here-panel.js";
 const baseline = process.argv[2];
+const webgl = process.argv.includes("--webgl");
 const current = fs.readFileSync(file, "utf8");
 const atBaseline = (path) =>
   execFileSync("git", ["show", baseline + ":" + path], { encoding: "utf8" });
@@ -25,6 +27,7 @@ function referenceProbe() {
     ? atBaseline("js/gw-field-portrait.js") + "\n" + atBaseline("js/gw-here-character.js")
     : "";
   const source = panel
+    .replaceAll("window.GridWildHereWebGL", "null")
     .replaceAll("window.GridWildHereWorld", "modules.GridWildHereWorld")
     .replaceAll("window.GridWildHereSvg", "modules.GridWildHereSvg");
   return `(() => {
@@ -51,7 +54,7 @@ function probe(source, name) {
         'const state = hereCelestialState(new Date("2026-06-01T17:00:00Z"));'
       ) +
     `
-    window.${name} = (yaw, pitch, zoom, motion, mode="immersive", hills=false) => {
+    window.${name} = (yaw, pitch, zoom, motion, mode="immersive", hills=false, cameraOnly=false) => {
       hereElevationCacheLoaded = true;
       if (hills !== (hereElevationCache.size > 0)) {
         hereElevationCache.clear();
@@ -71,7 +74,7 @@ function probe(source, name) {
       hereMap3dZoom = zoom;
       hereMap3dMotionUntil = motion ? Date.now() + 5000 : 0;
       const start = performance.now();
-      renderHereMapOnlyForCurrentView();
+      renderHereMapOnlyForCurrentView({ motion: cameraOnly, cameraOnly });
       return performance.now() - start;
     };
   })();`
@@ -92,6 +95,7 @@ async function main() {
     const page = await browser.newPage({
       isMobile: true,
       hasTouch: true,
+      deviceScaleFactor: webgl ? 3 : 1,
       viewport: { width: 390, height: 844 }
     });
     const errors = [];
@@ -110,7 +114,7 @@ async function main() {
         body: [current, probe(current, "drawCurrent"), referenceProbe()].join("\n")
       })
     );
-    await page.goto(addr, { waitUntil: "domcontentloaded" });
+    await page.goto(addr + (webgl ? "?here3d=webgl" : ""), { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
     await page.evaluate(() => GridWildHerePanel.open());
     await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
@@ -122,21 +126,20 @@ async function main() {
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
     // Exercise real pointer input and the normal puck restore path outside the timing loop.
-    const terrain = () =>
-      page
-        .locator('#gwHereImmersiveViewport [data-layer="terrain"] polygon')
-        .first()
-        .getAttribute("points");
-    const oldPoints = await terrain();
+    const moving = webgl ? "[data-character]" : '[data-layer="terrain"] polygon';
+    const attribute = webgl ? "data-yaw" : "points";
+    const target = "#gwHereImmersiveViewport " + moving;
+    const oldPoints = await page.locator(target).first().getAttribute(attribute);
     await page.mouse.move(155, 430);
     await page.mouse.down();
     await page.mouse.move(250, 410, { steps: 5 });
-    await page.waitForFunction((points) => {
-      const poly = document.querySelector(
-        '#gwHereImmersiveViewport [data-layer="terrain"] polygon'
-      );
-      return poly && poly.getAttribute("points") !== points;
-    }, oldPoints);
+    await page.waitForFunction(
+      ({ target, attribute, oldPoints }) => {
+        const el = document.querySelector(target);
+        return el && el.getAttribute(attribute) !== oldPoints;
+      },
+      { target, attribute, oldPoints }
+    );
     await page.mouse.up();
     await page.evaluate(() => GridWildHerePanel.setImmersed(false));
     await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMap.is-3d svg");
@@ -146,71 +149,114 @@ async function main() {
     for (const z of [19, 18, 17]) {
       await page.evaluate((z) => map.setZoom(z, { animate: false }), z);
       await page.waitForTimeout(2200);
-      const report = await page.evaluate(async (compareWorld) => {
-        const scene = document.querySelector("#gwHereImmersiveViewport");
-        const inset = document.getElementById("gwHereMap");
-        const ref = window.drawReference,
-          now = window.drawCurrent;
-        const samples = { before: [], after: [] };
-        const frame = () => new Promise((r) => requestAnimationFrame(r));
-        const median = (list) =>
-          list.length ? +list.sort((a, b) => a - b)[Math.floor(list.length / 2)].toFixed(1) : null;
-        const stats = {
-          zoom: map.getZoom(),
-          hidden: !!inset.closest("[hidden]"),
-          buildings: GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length
-        };
-        const snapshot = (el) => {
-          const html = el.innerHTML;
-          if (!compareWorld) return html;
-          const avatar = el.querySelector('[aria-label="Avatar in viewport"]');
-          if (!avatar) throw Error("Missing avatar");
-          return html.replace(avatar.outerHTML, "[avatar]");
-        };
-        const compare = (...args) => {
-          const el = args[4] && args[4] !== "immersive" ? inset : scene;
-          if (ref) ref(...args);
-          const before = ref && snapshot(el);
-          const thumbnail = inset.firstElementChild;
-          now(...args);
-          if (el === scene && thumbnail !== inset.firstElementChild)
-            throw Error("Hidden thumbnail was rebuilt");
-          if (!el.querySelector('[data-character] path')) throw Error("Missing explorer geometry");
-          const after = snapshot(el);
-          if (!el.querySelector("svg") || (ref && before !== after)) {
-            let i = 0;
-            while (i < before.length && before[i] === after[i]) i++;
-            throw Error(
-              "Scene mismatch at " +
-                JSON.stringify([stats.zoom, ...args]) +
-                " " +
-                JSON.stringify([before.slice(i - 40, i + 80), after.slice(i - 40, i + 80)])
-            );
-          }
-        };
-        compare(29, 39, 0.95, false, "inset");
-        compare(120, 57, 1.2, true, "expanded");
-        compare(0, 48, 1, false);
-        stats.terrain = scene.querySelectorAll('[data-layer="terrain"]').length;
-        stats.avatar = !!scene.querySelector('[aria-label="Avatar in viewport"]');
-        compare(83, 27, 0.84, true);
-        compare(233, 67, 1.45, false);
-        compare(137, 61, 1.25, false, "immersive", true);
-        if (!scene.textContent.includes("Copernicus DEM"))
-          throw Error("Expected simulated elevations");
-        for (let i = 0; i < 11; i++) {
-          await frame();
-          const args = [i * 3, 48, 1, true];
-          const passes = i % 2 ? ["before", "after"] : ["after", "before"];
-          for (const pass of passes) {
-            const draw = pass === "before" ? ref : now;
-            if (!draw) continue;
-            const ms = draw(...args);
-            if (i >= 2) samples[pass].push(ms);
-          }
-        }
-        return { ...stats, beforeMs: median(samples.before), currentMs: median(samples.after) };
-      }, process.argv.includes("--compare-world"));
+      const report = await page.evaluate(
+        async ({ compareWorld, webgl }) => {
+          const scene = document.querySelector("#gwHereImmersiveViewport");
+          const inset = document.getElementById("gwHereMap");
+          const ref = window.drawReference,
+            now = window.drawCurrent;
+          const samples = { before: [], after: [] };
+          const frame = () => new Promise((r) => requestAnimationFrame(r));
+          const median = (list) =>
+            list.length
+              ? +list.sort((a, b) => a - b)[Math.floor(list.length / 2)].toFixed(1)
+              : null;
+          const stats = {
+            zoom: map.getZoom(),
+            hidden: !!inset.closest("[hidden]"),
+            buildings: GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings
+              .length
+          };
+          const snapshot = (el) => {
+            if (webgl) {
+              return Array.from(
+                el.querySelectorAll(
+                  '[data-layer]:not([data-layer="terrain"]):not([data-layer="ground-surface"]), [data-character]'
+                ),
+                (node) => node.outerHTML
+              ).join("");
+            }
+            const html = el.innerHTML;
+            if (!compareWorld) return html;
+            const avatar = el.querySelector('[aria-label="Avatar in viewport"]');
+            if (!avatar) throw Error("Missing avatar");
+            return html.replace(avatar.outerHTML, "[avatar]");
+          };
+          const compare = (...args) => {
+            const el = args[4] && args[4] !== "immersive" ? inset : scene;
+            if (ref) ref(...args);
+            const before = ref && snapshot(el);
+            // WebGL moves its one canvas between hosts. The controls must survive.
+            const thumbnail = webgl ? inset.lastElementChild : inset.firstElementChild;
+            now(...args);
+            if (webgl) {
+              const canvas = el.querySelector(".gw-here-webgl canvas");
+              if (
+                !canvas ||
+                canvas.width * canvas.height > 1000000 ||
+                canvas.getContext("webgl2").getError()
+              )
+                throw Error("Missing, oversized or invalid WebGL surface");
+            }
+            if (
+              el === scene &&
+              thumbnail !== (webgl ? inset.lastElementChild : inset.firstElementChild)
+            )
+              throw Error("Hidden thumbnail was rebuilt");
+            if (!el.querySelector("[data-character] path"))
+              throw Error("Missing explorer geometry");
+            const after = snapshot(el);
+            if (!el.querySelector("svg") || (ref && before !== after)) {
+              let i = 0;
+              while (i < before.length && before[i] === after[i]) i++;
+              throw Error(
+                "Scene mismatch at " +
+                  JSON.stringify([stats.zoom, ...args]) +
+                  " " +
+                  JSON.stringify([before.slice(i - 40, i + 80), after.slice(i - 40, i + 80)])
+              );
+            }
+          };
+          compare(29, 39, 0.95, false, "inset");
+          compare(120, 57, 1.2, true, "expanded");
+          compare(0, 48, 1, false);
+          stats.terrain = webgl
+            ? Number(scene.querySelector("canvas").dataset.cells)
+            : scene.querySelectorAll('[data-layer="terrain"]').length;
+          stats.avatar = !!scene.querySelector('[aria-label="Avatar in viewport"]');
+          compare(83, 27, 0.84, true);
+          compare(233, 67, 1.45, false);
+          compare(137, 61, 1.25, false, "immersive", true);
+          if (!scene.textContent.includes("Copernicus DEM"))
+            throw Error("Expected simulated elevations");
+          if (webgl) {
+            // Time contiguous drags. Alternating the two renderers each frame
+            // would remove and reattach the canvas on every sample.
+            for (const pass of ["before", "after"]) {
+              const draw = pass === "before" ? ref : now;
+              draw(0, 48, 1, false);
+              for (let i = 0; i < 11; i++) {
+                await frame();
+                const ms = draw(i * 3, 48, 1, true, "immersive", false, true);
+                if (i >= 2) samples[pass].push(ms);
+              }
+            }
+          } else
+            for (let i = 0; i < 11; i++) {
+              await frame();
+              const args = [i * 3, 48, 1, true];
+              const passes = i % 2 ? ["before", "after"] : ["after", "before"];
+              for (const pass of passes) {
+                const draw = pass === "before" ? ref : now;
+                if (!draw) continue;
+                const ms = draw(...args);
+                if (i >= 2) samples[pass].push(ms);
+              }
+            }
+          return { ...stats, beforeMs: median(samples.before), currentMs: median(samples.after) };
+        },
+        { compareWorld: process.argv.includes("--compare-world"), webgl }
+      );
       console.log(report);
       assert.ok(report.hidden && report.avatar && report.terrain > 0);
     }
@@ -234,6 +280,19 @@ async function main() {
       window.dispatchEvent(new CustomEvent("gwCompassReady"));
     });
     await page.waitForSelector('#gwHereImmersiveViewport [data-character="Bat"][data-yaw="180"]');
+    if (webgl) {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector("#gwHereImmersiveViewport canvas");
+        return canvas && canvas.width > canvas.height;
+      });
+      await page.evaluate(() => {
+        const canvas = document.querySelector("#gwHereImmersiveViewport canvas");
+        canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+      });
+      await page.waitForSelector('#gwHereImmersiveViewport [data-layer="terrain"]');
+      assert.equal(await page.locator("#gwHereImmersiveViewport canvas").count(), 0);
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

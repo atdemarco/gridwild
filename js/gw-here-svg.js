@@ -299,7 +299,48 @@
     };
   }
 
-  function render(world, view) {
+  // Both backends use the same lens, land cover, selection and fog rules.
+  function terrainStyle(item, world) {
+    const slim = world.detail.isSlimCell(item);
+    const elevationModel = world.elevation;
+    const count = Number(item.metrics?.count) || 0;
+    const style = item.heat;
+    const osm = item.osm;
+    const fill = style.fillColor || "rgba(239,230,211,0.14)";
+    const alpha = Math.max(
+      style.heatVisible ? 0.18 : 0.06,
+      Math.min(0.92, Number(style.fillOpacity || 0.2))
+    );
+    const selected = item.selected;
+    const fog = item.fog;
+    const fogAlpha =
+      fog && (fog === "unknown" || fog === "expired") ? 0.34 : fog === "surveyed" ? 0.12 : 0;
+    const landTint = slim
+      ? ""
+      : {
+          building: "rgba(126,92,64,0.20)",
+          wood: "rgba(71,139,83,0.24)",
+          park: "rgba(88,157,84,0.18)",
+          grass: "rgba(126,174,83,0.16)",
+          water: "rgba(60,138,178,0.28)",
+          wetland: "rgba(66,151,137,0.18)",
+          scrub: "rgba(116,151,79,0.15)",
+          cultivated: "rgba(158,139,71,0.13)",
+          cemetery: "rgba(125,139,114,0.14)"
+        }[osm?.landuseClass] || "";
+    const elevationM =
+      !slim && elevationModel.hasElevation
+        ? elevationModel.metersAt(item.ix + 0.5, item.iy + 0.5)
+        : null;
+    const elevationDeltaM =
+      Number.isFinite(elevationM) && Number.isFinite(elevationModel.baseM)
+        ? elevationM - elevationModel.baseM
+        : 0;
+    const highlight = !slim && style.heatVisible && count > 0;
+    return { fill, alpha, selected, fogAlpha, landTint, elevationDeltaM, count, highlight };
+  }
+
+  function render(world, view, terrainLayer = null) {
     const { w, h, headingDeg, pitchDeg, zoom, fovDeg } = view;
     const {
       renderBounds,
@@ -1539,66 +1580,48 @@
         .join("");
     }
 
-    const terrain = sorted
-      .map((item) => {
-        const poly = terrainCellPolygon(item.ix, item.iy);
-        if (!isVisiblePoly(poly)) return "";
-        const slim = isSlimCell(item);
-        const count = Number(item.metrics?.count) || 0;
-        const style = item.heat;
-        const osm = item.osm;
-        const fill = style.fillColor || "rgba(239,230,211,0.14)";
-        const alpha = Math.max(
-          style.heatVisible ? 0.18 : 0.06,
-          Math.min(0.92, Number(style.fillOpacity || 0.2))
-        );
-        const selected = item.selected;
-        const fog = item.fog;
-        const fogAlpha =
-          fog && (fog === "unknown" || fog === "expired") ? 0.34 : fog === "surveyed" ? 0.12 : 0;
-        const landTint = slim
-          ? ""
-          : {
-              building: "rgba(126,92,64,0.20)",
-              wood: "rgba(71,139,83,0.24)",
-              park: "rgba(88,157,84,0.18)",
-              grass: "rgba(126,174,83,0.16)",
-              water: "rgba(60,138,178,0.28)",
-              wetland: "rgba(66,151,137,0.18)",
-              scrub: "rgba(116,151,79,0.15)",
-              cultivated: "rgba(158,139,71,0.13)",
-              cemetery: "rgba(125,139,114,0.14)"
-            }[osm?.landuseClass] || "";
-        const elevationM =
-          !slim && elevationModel.hasElevation
-            ? elevationModel.metersAt(item.ix + 0.5, item.iy + 0.5)
-            : null;
-        const elevationDeltaM =
-          Number.isFinite(elevationM) && Number.isFinite(elevationModel.baseM)
-            ? elevationM - elevationModel.baseM
-            : 0;
-        const elevationTint = slim
-          ? ""
-          : elevationDeltaM > 25
-            ? `<polygon points="${pointsAttr(poly)}" fill="rgba(255,232,176,${clamp(elevationDeltaM / 1800, 0, 0.14).toFixed(3)})"></polygon>`
-            : elevationDeltaM < -18
-              ? `<polygon points="${pointsAttr(poly)}" fill="rgba(48,96,126,${clamp(Math.abs(elevationDeltaM) / 900, 0, 0.12).toFixed(3)})"></polygon>`
-              : "";
+    const terrain = terrainLayer
+      ? ""
+      : sorted
+          .map((item) => {
+            const poly = terrainCellPolygon(item.ix, item.iy);
+            if (!isVisiblePoly(poly)) return "";
+            const { fill, alpha, selected, fogAlpha, landTint, elevationDeltaM, count, highlight } =
+              terrainStyle(item, world);
+            const elevationTint =
+              elevationDeltaM > 25
+                ? `<polygon points="${pointsAttr(poly)}" fill="rgba(255,232,176,${clamp(elevationDeltaM / 1800, 0, 0.14).toFixed(3)})"></polygon>`
+                : elevationDeltaM < -18
+                  ? `<polygon points="${pointsAttr(poly)}" fill="rgba(48,96,126,${clamp(Math.abs(elevationDeltaM) / 900, 0, 0.12).toFixed(3)})"></polygon>`
+                  : "";
 
-        return `
+            return `
         <g data-layer="terrain">
           <polygon points="${pointsAttr(poly)}" fill="${colorWithAlpha(fill, alpha)}" stroke="${selected ? "#ffe7a3" : "rgba(255,255,255,0.14)"}" stroke-width="${selected ? 1.2 : 0.35}"></polygon>
           ${elevationTint}
           ${landTint ? `<polygon points="${pointsAttr(poly)}" fill="${landTint}"></polygon>` : ""}
-          ${!slim && style.heatVisible && count > 0 ? `<polygon points="${pointsAttr(terrainCellPolygon(item.ix, item.iy, 0.04, Math.sqrt(count / maxCount) * 0.18))}" fill="rgba(255,255,255,0.05)"></polygon>` : ""}
+          ${highlight ? `<polygon points="${pointsAttr(terrainCellPolygon(item.ix, item.iy, 0.04, Math.sqrt(count / maxCount) * 0.18))}" fill="rgba(255,255,255,0.05)"></polygon>` : ""}
           ${fogAlpha ? `<polygon points="${pointsAttr(poly)}" fill="rgba(9,12,14,${fogAlpha})"></polygon>` : ""}
         </g>
       `;
-      })
-      .join("");
+          })
+          .join("");
 
-    const groundSurface = renderGroundSurface();
+    const groundSurface = terrainLayer ? "" : renderGroundSurface();
     const elevationRidges = renderElevationRidges();
+    if (terrainLayer) {
+      terrainLayer.background = `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">
+        <defs>${sky.defs}</defs>${sky.markup}${elevationRidges}</svg>`;
+      terrainLayer.camera = {
+        sinHeading,
+        cosHeading,
+        sinPitch,
+        cosPitch,
+        targetScreenY,
+        focal,
+        cameraDepth
+      };
+    }
     const habitatPolygons = renderHabitatPolygons();
     const waterFeatures = renderWaterFeatures();
     const groundDetails = lightweightMotion ? "" : renderGroundDetails();
@@ -1675,7 +1698,7 @@
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Here 3D viewport">
         <title>Here 3D viewport with ${sky.title}</title>
         <defs>
-          ${sky.defs}
+          ${terrainLayer ? "" : sky.defs}
           <radialGradient id="gwHereViewportVignette" cx="50%" cy="54%" r="66%">
             <stop offset="58%" stop-color="rgba(6,8,8,0)"></stop>
             <stop offset="100%" stop-color="rgba(6,8,8,0.82)"></stop>
@@ -1687,8 +1710,8 @@
             <stop offset="1" stop-color="rgba(158,42,45,0.08)"></stop>
           </linearGradient>
         </defs>
-        ${sky.markup}
-        ${elevationRidges}
+        ${terrainLayer ? "" : sky.markup}
+        ${terrainLayer ? "" : elevationRidges}
         ${groundSurface}
         ${terrain}
         ${habitatPolygons}
@@ -1712,7 +1735,7 @@
       </svg>
     `;
   }
-  const backend = { render };
+  const backend = { render, terrainStyle };
   if (typeof module !== "undefined" && module.exports) module.exports = backend;
   else window.GridWildHereSvg = backend;
 })();

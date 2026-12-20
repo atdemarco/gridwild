@@ -8,7 +8,8 @@ without Leaflet, browser storage, a network or a DOM.
 
 1. `js/gw-here-panel.js` reads the HUD selection, player, compass, layer settings,
    feature snapshots, elevation cache and camera controls. It manages data requests,
-   gestures, redraws and the DOM. `buildHereScene` returns `{ world, view }`.
+   gestures, redraws and the DOM. `buildHereScene` returns the world, view,
+   compass heading and HUD field of view.
 2. `GridWildHereWorld.build(input)` in `js/gw-here-world.js` prepares the bounded
    grid, heat, fog, footprints, water, habitats, tree candidates, roads, paths,
    places, patches, niches and connected quest regions. The panel supplies the
@@ -16,7 +17,7 @@ without Leaflet, browser storage, a network or a DOM.
 3. `GridWildHereSvg.render(world, view)` in `js/gw-here-svg.js` returns SVG markup.
    It handles projection, screen visibility, draw limits, depth order, sky colors,
    labels and escaping. To try another renderer, use the same scene at
-   `renderHereViewport3d` and keep the SVG renderer as a fallback.
+   `drawHereViewport3d` and keep the SVG renderer as a fallback.
 
 ## Conventions
 
@@ -50,6 +51,26 @@ limit redraw work. One outfit is retained at a time. North is a valid heading.
 With no reading the default angle shows the face. The old marker remains the
 fallback if the optional character script or portrait data is unavailable.
 
+## Optional mobile WebGL prototype
+
+Open `/?here3d=webgl` and turn on 3D in Here. Opening the plain URL uses the
+default SVG renderer. The query parameter is local to the page and does not
+change account or device preferences. The optional module uses native WebGL 2.
+No extra package, CDN request, background render loop or separate tile set is needed.
+
+`js/gw-here-webgl.js` draws a coarse terrain mesh and the grid in two instanced
+draw calls. Each instance uses 48 bytes with camera-relative coordinates, four
+height samples, selection and premultiplied color. The heat highlight is blended
+into the cell, so borders and translucent surfaces can look slightly different.
+SVG supplies the sky behind the canvas and the water, habitats, roads, buildings,
+trees, labels, character and game overlays in front. Both use the same camera.
+
+One low-power context follows the active viewport. The drawing buffer is limited
+to 1.5× CSS resolution, one million pixels and 2,048 pixels per side. Camera-only
+gestures reuse the current world and vertex buffer. Settling, changing the map or
+receiving new data rebuilds the scene. Turning 3D off or closing Here releases the
+context. Missing WebGL support or context loss returns the page to SVG until reload.
+
 ## Checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or
@@ -60,5 +81,13 @@ Omit the flag for exact comparisons against a baseline with the same characters.
 The benchmark also checks live appearance and compass changes and times redraws.
 Its timings include the DOM update and exclude the subsequent browser paint.
 
-On a clean working tree, `git switch codex/here-3d-world-model` returns to
-Phase 2. Switch back with `git switch codex/here-3d-characters` and reload.
+Use `node scripts/test-here-3d-browser.js c2e06735b` for default SVG parity.
+Append `--webgl` to test at device scale factor 3, compare the retained SVG
+layers and time consecutive camera movements. It also checks rotation and forced
+context loss. Desktop emulation cannot establish phone frame rate or energy use.
+Before changing the default, check a physical phone in portrait and landscape,
+pinch and orbit at several zooms, switch modes, background and resume, and
+compare sustained frame times, thermal behavior and battery drain against SVG.
+
+On a clean working tree, `git switch codex/here-3d-characters` returns to
+Phase 3. Switch back with `git switch codex/here-3d-webgl` and reload.

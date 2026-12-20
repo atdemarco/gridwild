@@ -480,6 +480,14 @@
         pointer-events: none;
       }
 
+      .gw-here-webgl, .gw-here-webgl > * {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
       .gw-here-map.is-expanded {
         position: fixed;
         top: max(72px, calc(env(safe-area-inset-top) + 72px));
@@ -2474,7 +2482,6 @@
     const cells = api.cellsForBounds(renderBounds, { includeBounds: false });
     const selectedBounds = selectionBounds(selectedContext);
     const selectedKeys = selectionKeySet(selectedContext);
-    const { w, h } = here3dFrameSize(immersive);
     const gridSizeM = Number(api.gridSizeM) || 1;
     const renderLatLngBounds = api.boundsToLatLngBounds?.(renderBounds) || null;
     const featureRenderBounds = here3dFeatureBoundsFor(renderBounds, featureTier, {
@@ -2491,17 +2498,6 @@
     const headingDeg = (Number.isFinite(heading) ? heading : 0) + hereMap3dYawOffsetDeg;
     const headingRad = (headingDeg * Math.PI) / 180;
     const state = hereCelestialState();
-    const pitchDeg = clamp(
-      hereMap3dPitchDeg,
-      HERE_3D_CAMERA.minPitchDeg,
-      HERE_3D_CAMERA.maxPitchDeg
-    );
-    const manualZoom = clamp(hereMap3dZoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
-    const zoom = clamp(
-      manualZoom / hudFov.scale,
-      HERE_3D_CAMERA.minEffectiveZoom,
-      HERE_3D_CAMERA.maxZoom
-    );
     const elevationModel = buildHereElevationModel(
       renderBounds,
       headingRad,
@@ -2576,13 +2572,77 @@
     });
     return {
       world,
-      view: { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg }
+      heading: Number.isFinite(heading) ? heading : 0,
+      hudFov,
+      view: hereCameraView(headingDeg, hudFov, immersive)
     };
   }
 
-  function renderHereViewport3d(bounds, selectedContext, options = {}) {
-    const scene = buildHereScene(bounds, selectedContext, options);
-    return scene ? window.GridWildHereSvg.render(scene.world, scene.view) : "";
+  function hereCameraView(headingDeg, hudFov, immersive) {
+    const { w, h } = here3dFrameSize(immersive);
+    const pitchDeg = clamp(
+      hereMap3dPitchDeg,
+      HERE_3D_CAMERA.minPitchDeg,
+      HERE_3D_CAMERA.maxPitchDeg
+    );
+    const manualZoom = clamp(hereMap3dZoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
+    const zoom = clamp(
+      manualZoom / hudFov.scale,
+      HERE_3D_CAMERA.minEffectiveZoom,
+      HERE_3D_CAMERA.maxZoom
+    );
+    return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg };
+  }
+
+  // The optional backend owns one context across inset, expanded and immersed views.
+  let terrainRenderer = null;
+  let terrainScene = null;
+  let terrainDisabled = false;
+
+  function releaseHereTerrain() {
+    terrainRenderer?.dispose();
+    terrainRenderer = null;
+    terrainScene = null;
+  }
+
+  function disableHereTerrain() {
+    terrainDisabled = true;
+    releaseHereTerrain();
+    scheduleHereMapOnlyRefresh();
+  }
+
+  function drawHereViewport3d(host, bounds, selection, immersive, cameraOnly) {
+    const controls = immersive ? "" : renderMapModeToggle() + renderHere3dControls();
+    const backend = !terrainDisabled && window.GridWildHereWebGL;
+    let scene;
+    // Only camera gesture frames may reuse a world. A new map position, data
+    // refresh, mode change or settled view always rebuilds it.
+    if (backend && cameraOnly && terrainScene?.host === host && terrainScene.large === hereUsesLarge3dFrame()) {
+      const { world, heading, hudFov } = terrainScene;
+      const view = hereCameraView(heading + hereMap3dYawOffsetDeg, hudFov, immersive);
+      const elevation = world.elevation.hasElevation
+        ? { ...world.elevation, ridgeBands: collectHereElevationSamples(
+            world.renderBounds, view.headingDeg * Math.PI / 180, world.cameraCell
+          ).ridgeBands }
+        : world.elevation;
+      scene = { world: { ...world, elevation, detail: { ...world.detail, lightweightMotion: true } }, view };
+    } else {
+      scene = buildHereScene(bounds, selection, { immersive });
+      terrainScene = backend && scene ? { ...scene, host, large: hereUsesLarge3dFrame() } : null;
+    }
+    if (backend && scene) {
+      try {
+        terrainRenderer ||= backend.create(disableHereTerrain);
+        if (terrainRenderer) {
+          terrainRenderer.draw(host, scene, controls);
+          return;
+        }
+      } catch (error) {
+        console.warn("Here switched to SVG", error);
+      }
+      disableHereTerrain();
+    }
+    host.innerHTML = (scene ? window.GridWildHereSvg.render(scene.world, scene.view) : "") + controls;
   }
 
   function renderMapModeToggle() {
@@ -2625,23 +2685,20 @@
     `;
   }
 
-  function renderHereMap(bounds, selectedContext) {
-    const view = hereInsetShows3d()
-      ? renderHereViewport3d(bounds, selectedContext)
-      : hereMap3dImmersed
-        ? renderHudMirror(bounds, selectedContext)
-        : renderMiniMap(bounds, selectedContext);
-    return `${view}${renderMapModeToggle()}${renderHere3dControls()}`;
-  }
-
-  function drawHereMaps(mapEl, bounds, selection) {
-    // The 3D puck hides the whole panel. Keep its last inset until it reopens,
-    // but still draw the mirror if immersion is used without a puck.
+  function drawHereMaps(mapEl, bounds, selection, cameraOnly = false) {
+    // The 3D puck hides the whole panel. Keep its last inset until it reopens.
     if (!hereMap3dImmersed || !mapEl.closest("[hidden]")) {
       syncHereMapClasses(mapEl);
-      mapEl.innerHTML = renderHereMap(bounds, selection);
+      if (hereInsetShows3d()) {
+        drawHereViewport3d(mapEl, bounds, selection, false, cameraOnly);
+      } else {
+        const mirror = hereMap3dImmersed
+          ? renderHudMirror(bounds, selection)
+          : renderMiniMap(bounds, selection);
+        mapEl.innerHTML = mirror + renderMapModeToggle() + renderHere3dControls();
+      }
     }
-    syncHereImmersiveViewport(bounds, selection);
+    syncHereImmersiveViewport(bounds, selection, cameraOnly);
   }
 
   function taxonDisplayName(name) {
@@ -3581,7 +3638,7 @@
     if (options.refresh !== false) scheduleRefresh(10);
   }
 
-  function syncHereImmersiveViewport(bounds = null, selectedContext = null) {
+  function syncHereImmersiveViewport(bounds = null, selectedContext = null, cameraOnly = false) {
     const viewport = ensureImmersiveViewport();
     const active = Boolean(herePanelOpen && hereMap3dEnabled && hereMap3dImmersed && bounds);
     viewport.hidden = !active;
@@ -3593,7 +3650,7 @@
       return;
     }
 
-    viewport.innerHTML = renderHereViewport3d(bounds, selectedContext, { immersive: true });
+    drawHereViewport3d(viewport, bounds, selectedContext, true, cameraOnly);
   }
 
   function setHerePanelOpen(open, options = {}) {
@@ -3601,6 +3658,7 @@
       setHereMap3dImmersed(false, { refresh: false });
     }
     herePanelOpen = open === true;
+    if (!herePanelOpen) releaseHereTerrain();
     syncHerePanelState();
     if (herePanelOpen && options.refresh !== false) {
       scheduleRefresh(10);
@@ -4020,7 +4078,7 @@
     if (hereCameraFrame !== null) return;
     hereCameraFrame = requestAnimationFrame(() => {
       hereCameraFrame = null;
-      renderHereMapOnlyForCurrentView({ motion: true });
+      renderHereMapOnlyForCurrentView({ motion: true, cameraOnly: true });
     });
   }
 
@@ -4454,6 +4512,7 @@
         evt.stopPropagation();
         hereMap3dEnabled = mapModeToggle.checked === true;
         if (!hereMap3dEnabled) {
+          releaseHereTerrain();
           hereMap3dExpanded = false;
           setHereMap3dImmersed(false, { refresh: false });
         }
@@ -4564,7 +4623,7 @@
     if (!bounds) return;
 
     if (options.motion !== true) requestHere3dOsmCoverage(bounds, selection);
-    drawHereMaps(mapEl, bounds, selection);
+    drawHereMaps(mapEl, bounds, selection, options.cameraOnly === true);
   }
 
   function scheduleHereMapOnlyRefresh(delay = 10) {
@@ -5213,7 +5272,7 @@
       setHerePyriteProgress(evt.detail || {})
     );
     window.addEventListener("resize", () => {
-      if (hereMap3dImmersed) scheduleRefresh(20);
+      if (hereMap3dImmersed || terrainRenderer) scheduleRefresh(20);
     });
     if (!hereSkyRefreshTimer) {
       hereSkyRefreshTimer = setInterval(() => {
