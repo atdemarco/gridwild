@@ -273,6 +273,9 @@
       }
     ];
 
+    if (context?.fromHere3d) {
+      items.unshift({ id: "field-note", icon: "✎", label: "Field note", sub: "Save a note at this point" });
+    }
     if (!hasActiveParty()) {
       items.push({
         id: "party-one",
@@ -352,6 +355,12 @@
     `;
 
     document.body.appendChild(menuRoot);
+    if (context.fromHere3d) {
+      menuRoot.style.maxHeight = "calc(100dvh - 24px)";
+      menuRoot.style.overflowY = "auto";
+      menuRoot.style.overscrollBehavior = "contain";
+      menuRoot.style.top = Math.max(10, Math.min(pos.y, window.innerHeight - menuRoot.offsetHeight - 14)) + "px";
+    }
     menuRoot.querySelectorAll("[data-gw-hud-action]").forEach((button) => {
       button.addEventListener("click", () => {
         const action = button.dataset.gwHudAction;
@@ -1014,6 +1023,7 @@
     bind,
     close: closeMenu,
     openMenu,
+    openFieldNote: openFieldNoteModal,
     showPatchHere
   };
 

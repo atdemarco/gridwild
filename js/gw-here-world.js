@@ -550,6 +550,7 @@
         const tags = feature.tags || {};
         rows.push({
           id: feature.id,
+          sourceFeature: feature,
           points,
           name: osmFeatureName(tags),
           cls: kind === "trail" ? "trail" : highwayClass(tags),

@@ -351,54 +351,17 @@
     return 5.8 + span * 0.04 + Math.max(0, 1 - zoom) * 1.35;
   }
 
-  function render(world, view, terrainLayer = null) {
+  // Use one camera for terrain, overlays and on-demand hit testing.
+  function projection(world, view) {
     const { w, h, headingDeg, pitchDeg, zoom, fovDeg } = view;
-    const {
-      renderBounds,
-      featureRenderBounds,
-      gridSizeM,
-      centerCell,
-      cameraCell,
-      cells,
-      maxCount,
-      patches: patchRows,
-      elevation: elevationModel
-    } = world;
-    const {
-      featureTier,
-      largeFrame: largeFeatureFrame,
-      expanded,
-      lightweightMotion,
-      distanceFromCamera,
-      isSlimCell,
-      cull3dDetailPoint,
-      cull3dDetailCell
-    } = world.detail;
+    const { renderBounds, cameraCell, detail: { largeFrame: largeFeatureFrame } } = world;
     const focus = view.walk?.focus || cameraCell;
-    // Existing marker, occlusion and quest tether calculations add half a cell.
-    const point = view.walk?.point;
-    const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
     const headingRad = (headingDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
     const fovRad = (fovDeg * Math.PI) / 180;
-    const art = landscape.create(world.look, world.sky, headingDeg);
-    const sky = renderHereSky(w, h, headingDeg, world.sky, art);
-    const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
-    const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
-    const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
     const targetScreenY = h * (largeFeatureFrame ? 0.62 : 0.66);
     const focal = ((w * 0.5) / Math.tan(fovRad / 2)) * zoom;
     const cameraDepth = cameraDistance(renderBounds, zoom);
-
-    function inBounds(cellInfo) {
-      return (
-        cellInfo &&
-        cellInfo.ix >= renderBounds.minIx &&
-        cellInfo.ix <= renderBounds.maxIx &&
-        cellInfo.iy >= renderBounds.minIy &&
-        cellInfo.iy <= renderBounds.maxIy
-      );
-    }
 
     const sinHeading = Math.sin(headingRad);
     const cosHeading = Math.cos(headingRad);
@@ -430,6 +393,52 @@
         depth: cam.depth,
         forward: cam.forward
       };
+    }
+
+    return { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project };
+  }
+
+  function render(world, view, terrainLayer = null) {
+    const { w, h, headingDeg } = view;
+    const {
+      renderBounds,
+      featureRenderBounds,
+      gridSizeM,
+      centerCell,
+      cameraCell,
+      cells,
+      maxCount,
+      patches: patchRows,
+      elevation: elevationModel
+    } = world;
+    const {
+      featureTier,
+      largeFrame: largeFeatureFrame,
+      expanded,
+      lightweightMotion,
+      distanceFromCamera,
+      isSlimCell,
+      cull3dDetailPoint,
+      cull3dDetailCell
+    } = world.detail;
+    const { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project } = projection(world, view);
+    const hit = (kind, index) => view.interactive ? ' data-pick="' + kind + ':' + index + '"' : "";
+    // Existing marker, occlusion and quest tether calculations add half a cell.
+    const point = view.walk?.point;
+    const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
+    const art = landscape.create(world.look, world.sky, headingDeg);
+    const sky = renderHereSky(w, h, headingDeg, world.sky, art);
+    const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
+    const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
+    const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
+    function inBounds(cellInfo) {
+      return (
+        cellInfo &&
+        cellInfo.ix >= renderBounds.minIx &&
+        cellInfo.ix <= renderBounds.maxIx &&
+        cellInfo.iy >= renderBounds.minIy &&
+        cellInfo.iy <= renderBounds.maxIy
+      );
     }
 
     function terrainZAt(ix, iy, lift = 0) {
@@ -691,7 +700,7 @@
 
       for (const group of groups) {
         let usedFeatures = 0;
-        for (const feature of group.features || []) {
+        for (const [index, feature] of group.features.entries()) {
           if (usedFeatures >= maxFeatures) break;
           if (drawnSegments >= maxSegments) break;
           const { name: labelName, points, cls, isBridge, isTunnel } = feature;
@@ -756,6 +765,7 @@
             ) {
               roadLabelCandidates.push({
                 key: feature.id || `${group.kind}:${labelName}`,
+                ref: hit(group.kind, index),
                 name: labelName,
                 cls,
                 a: raisedA,
@@ -784,7 +794,7 @@
             segments.push({
               depth: depthSum / Math.max(1, depthCount),
               markup: `
-                <g data-layer="osm-${cls}">
+                <g data-layer="osm-${cls}"${hit(group.kind, index)}>
                   <path d="${dGround}" fill="none" stroke="rgba(0,0,0,0.26)" stroke-width="${(width + 2.2).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
                   ${isTunnel ? `<path d="${dRaised}" fill="none" stroke="rgba(8,10,10,0.60)" stroke-width="${(width + 4.4).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}" stroke-dasharray="2.4 2.2"></path>` : ""}
                   <path d="${dRaised}" fill="none" stroke="rgba(255,231,163,0.18)" stroke-width="${(width + 3.1).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
@@ -927,7 +937,8 @@
       );
       const rows = [];
       let detailBudget = largeFeatureFrame ? 36 : 12;
-      for (const { ring, center, lift, winding, name, seed, roofShape } of world.buildings) {
+      for (const [index, building] of world.buildings.entries()) {
+        const { ring, center, lift, winding, name, seed, roofShape } = building;
         if (rows.length >= maxRendered) break;
         const base = ring.map((point) => terrainPoint(point, 0.025));
         // Level the eaves on sloped ground and keep them above the highest corner.
@@ -1033,7 +1044,7 @@
         rows.push({
           depth,
           shadow,
-          markup: `<g data-layer="buildings" aria-label="${esc(name)}" opacity="${fade ? 0.24 : 0.96}">
+          markup: `<g data-layer="buildings"${hit("building", index)} aria-label="${esc(name)}" opacity="${fade ? 0.24 : 0.96}">
           ${walls
             .sort((a, b) => b.depth - a.depth)
             .map((row) => row.markup)
@@ -1407,7 +1418,7 @@
           const d = `M${start.x.toFixed(1)} ${start.y.toFixed(1)} L${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
 
           return `
-            <g data-layer="osm-road-label" aria-label="${esc(candidate.name)}">
+            <g data-layer="osm-road-label"${candidate.ref} aria-label="${esc(candidate.name)}">
               <path id="${pathId}" d="${d}" fill="none" stroke="none"></path>
               <text dy="-1.2" text-anchor="middle" font-size="${fontSize}" font-weight="850" fill="${fill}" stroke="${stroke}" stroke-width="1.35" paint-order="stroke">
                 <textPath href="#${pathId}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath>
@@ -1496,9 +1507,10 @@
       if (!patchRows.length) return "";
 
       return patchRows
-        .map((row) => {
+        .map((row, index) => {
           const theme = patch3dTheme(row.patch);
           const home = row.patch?.is_home_patch === true;
+          const raised = !!row.patch?.id && row.patch.id === view.interactive?.raisedId;
           const segments = [];
 
           row.rings.forEach((ring) => {
@@ -1513,12 +1525,12 @@
           });
 
           if (!segments.length) return "";
-          const glowWidth = home ? 5.6 : 4.4;
-          const lineWidth = home ? 1.6 : 1.15;
-          const dash = home ? "" : ` stroke-dasharray="3.5 2.8"`;
+          const glowWidth = raised ? 7 : home ? 5.6 : 4.4;
+          const lineWidth = raised ? 2.4 : home ? 1.6 : 1.15;
+          const dash = home || raised ? "" : ` stroke-dasharray="3.5 2.8"`;
 
           return `
-            <g data-layer="patch-outline" aria-label="${esc(row.title)}">
+            <g data-layer="patch-outline"${hit("patch", index)} aria-label="${esc(row.title)}">
               <path d="${segments.join(" ")}" fill="none" stroke="${theme.glow}" stroke-width="${glowWidth}" stroke-linecap="round" stroke-linejoin="round"></path>
               <path d="${segments.join(" ")}" fill="none" stroke="${theme.line}" stroke-width="${lineWidth}" stroke-linecap="round" stroke-linejoin="round"${dash}></path>
             </g>
@@ -1622,7 +1634,7 @@
       };
 
       return `
-        <g data-layer="patch-label" aria-label="${esc(`${title} ${stats}`)}">
+        <g data-layer="patch-label"${hit("patch", patchRows.indexOf(row))} aria-label="${esc(`${title} ${stats}`)}">
           <text x="${textPoint.x.toFixed(1)}" y="${(textPoint.y - 0.8).toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${textPoint.x.toFixed(1)} ${textPoint.y.toFixed(1)})" text-anchor="middle" font-size="5.3" font-weight="950" fill="${theme.text}" stroke="rgba(6,8,8,0.78)" stroke-width="1.8" paint-order="stroke">${esc(titleText)}</text>
           <text x="${textPoint.x.toFixed(1)}" y="${(textPoint.y + 5.3).toFixed(1)}" transform="rotate(${angle.toFixed(1)} ${textPoint.x.toFixed(1)} ${textPoint.y.toFixed(1)})" text-anchor="middle" font-size="4.1" font-weight="800" fill="rgba(239,230,211,0.68)" stroke="rgba(6,8,8,0.66)" stroke-width="1.35" paint-order="stroke">${esc(statsText)}</text>
           <path d="M${overA.x.toFixed(1)} ${overA.y.toFixed(1)} L${overB.x.toFixed(1)} ${overB.y.toFixed(1)}" fill="none" stroke="${theme.glow}" stroke-width="4.4" stroke-linecap="round" opacity="0.34"></path>
@@ -1761,6 +1773,11 @@
         })()
       : "";
 
+    const picked = view.interactive?.cell;
+    const inspection = picked
+      ? `<polygon data-layer="inspected-cell" points="${pointsAttr(terrainCellPolygon(picked.ix, picked.iy, 0.02, 0.08))}" stroke="#fff2a5" stroke-width="1.5" fill="#ffd85c" fill-opacity=".26"/>`
+      : "";
+
     const centerMarker = !view.walk?.following && inBounds(centerCell)
       ? (() => {
           const cx = centerCell.ix + 0.5;
@@ -1804,7 +1821,7 @@
         ${placeLabels}
         ${patchLabels}
         ${questMarker}
-        ${centerMarker}
+        ${centerMarker}${inspection}
         ${userAvatar}
         <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
         ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">Copernicus DEM</text>` : ""}
@@ -1812,7 +1829,7 @@
       </svg>
     `;
   }
-  const backend = { render, terrainStyle, cameraDepth: cameraDistance };
+  const backend = { render, terrainStyle, cameraDepth: cameraDistance, projection };
   if (typeof module !== "undefined" && module.exports) module.exports = backend;
   else window.GridWildHereSvg = backend;
 })();

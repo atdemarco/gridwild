@@ -20,6 +20,12 @@
   const hereLook = new URLSearchParams(window.location.search).get("look");
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
+  const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
+    ? null : window.GridWildHereInteractions?.create({
+        redraw: () => scheduleHereMapOnlyRefresh(10),
+        openGenus: openHereGenusCodex,
+        aggregate: aggregateGeneraFromRows
+      });
   const HERE_ELEVATION_STORAGE_KEY = "gw_here_elevation_cache_v1";
   const HERE_ELEVATION_ENDPOINT = "/.netlify/functions/get-elevation";
   const HERE_ELEVATION_SAMPLE_CELLS = 24;
@@ -340,6 +346,50 @@
         height: 100%;
         pointer-events: none;
       }
+
+      body.gw-here-3d-immersed #gwPaths { z-index: 99994; }
+      #gwHereInspect {
+        position: fixed;
+        z-index: 99994;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(350px, calc(100vw - 28px));
+        top: calc(env(safe-area-inset-top, 0px) + 66px);
+        max-height: min(48dvh, 320px);
+        overflow: auto;
+        overscroll-behavior: contain;
+        box-sizing: border-box;
+        padding: 12px 14px;
+        background: radial-gradient(ellipse at left top,#42403199,transparent 78%),#231e19fa;
+        color: #fff2da;
+        border: 1px solid #d4b471b0;
+        box-shadow: 0 8px 28px #130c0870, inset 0 1px #fff0c214;
+        border-radius: 18px;
+        font-size: 13px;
+      }
+      #gwHereInspect :is(.head,.tools,.links,.square) {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #gwHereInspect .head > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      #gwHereInspect strong { display: block; font-size: 17px; line-height: 1.2; margin-top: 3px; }
+      #gwHereInspect small { color: #e5c88f; font-size: 10px; letter-spacing: .075em; text-transform: uppercase; font-weight: 750; }
+      #gwHereInspect .square { flex-wrap: wrap; gap: 4px 10px; margin-top: 9px; border-top: 1px solid #ffdf9b33; padding-top: 9px; }
+      #gwHereInspect button {
+        font: inherit; font-weight: 700; color: #ffe6b0; background: #f7d89a0e;
+        border: 1px solid #f5d59a55; border-radius: 12px; padding: 6px 9px;
+        cursor: pointer; min-height: 38px;
+      }
+      #gwHereInspect button:active { filter: brightness(1.25); }
+      #gwHereInspect .close { font-size: 19px; width: 38px; border-radius: 50%; }
+      #gwHereInspect .tools { margin-top: 10px; flex-wrap: wrap; }
+      #gwHereInspect .tools button { flex: 1 0 auto; }
+      #gwHereInspect .primary { background: #ebcb8e; color: #261d14; }
+      #gwHereInspect .links { flex-wrap: wrap; margin-top: 6px; }
+      #gwHereInspect .links:empty { display: none; }
+      #gwHereInspect .genus { color: #aee2c4; border-color: #96e8bb47; font-style: italic; overflow-wrap: anywhere; }
+      #gwHereInspect .links { max-height: 102px; overflow-y: auto; }
 
       body.gw-here-3d-immersed .gw-map-scale-hatch {
         opacity: 0;
@@ -1279,6 +1329,7 @@
     viewport.addEventListener("pointermove", moveHere3dDrag);
     viewport.addEventListener("pointerup", endHere3dDrag);
     viewport.addEventListener("pointercancel", endHere3dDrag);
+    if (interactions) viewport.addEventListener("contextmenu", (event) => event.preventDefault());
     viewport.addEventListener("wheel", handleHere3dWheel, { passive: false });
     return viewport;
   }
@@ -1705,7 +1756,9 @@
     const hudBounds = options.latLngBounds || hudLatLngBounds();
     const seen = new Set();
 
-    return (window.GridWildPatches?.getPatches?.() || [])
+    const saved = window.GridWildPatches?.getPatches?.() || [];
+    const raised = hereMap3dImmersed && interactions?.raised();
+    return (raised ? [raised, ...saved] : saved)
       .filter((patch) => patch?.id && !seen.has(String(patch.id)) && seen.add(String(patch.id)))
       .map((patch) => {
         const latLngRings = patchRings(patch);
@@ -2715,6 +2768,7 @@
       scene.view.walk = walk;
       walkSession.view = scene.view;
     }
+    if (immersive && interactions && scene) scene.view.interactive = interactions.frame(host, scene);
     if (backend && scene) {
       try {
         terrainRenderer ||= backend.create(disableHereTerrain);
@@ -3708,6 +3762,7 @@
     const next = immersed === true && hereMap3dEnabled;
     if (next) hereMap3dExpanded = false;
     if (!next) {
+      interactions?.stop();
       stopWalkCamera();
       terrainScene = null;
       hereMap3dDrag = null;
@@ -4091,21 +4146,23 @@
     };
   }
 
-  function openHereGenusCodex(genus, discover = false) {
+  function openHereGenusCodex(genus, discover = false, context = null) {
     const clean = String(genus || "").trim();
     if (!clean || clean === "Unknown") return;
 
-    const token = ++hereCodexOpeningToken;
-    const { rows, preview } = hereGuideContext();
-    setHereCodexOpeningGenus(clean);
+    // The independent 3D card can open before the Here pie or list has loaded.
+    const token = context ? null : ++hereCodexOpeningToken;
+    const { rows, preview } = context || hereGuideContext();
+    if (!context) setHereCodexOpeningGenus(clean);
 
     const codexPromise =
       typeof window.GridWildGenusCodex?.open === "function"
         ? Promise.resolve(window.GridWildGenusCodex)
         : ensureGenusCodexScript();
 
-    codexPromise
+    return codexPromise
       .then((codex) => {
+        if (context?.current && !context.current()) return null;
         if (typeof codex?.open === "function") {
           return codex.open(discover ? null : clean, { rows, preview, discover });
         } else {
@@ -4118,7 +4175,7 @@
         toast("Codex is not available yet");
       })
       .finally(() => {
-        clearHereCodexOpeningGenus(token);
+        if (!context) clearHereCodexOpeningGenus(token);
       });
   }
 
@@ -4492,12 +4549,14 @@
     });
     mapEl.setPointerCapture?.(evt.pointerId);
     beginHere3dGesture(mapEl);
+    if (hereMap3dImmersed) interactions?.down(evt, hereMap3dPointers.size);
     markHere3dMotion();
   }
 
   function moveHere3dDrag(evt) {
     if (!hereMap3dDrag || !hereMap3dPointers.has(evt.pointerId)) return;
     evt.preventDefault();
+    if (hereMap3dImmersed && interactions?.move(evt)) return;
     hereMap3dPointers.set(evt.pointerId, {
       pointerId: evt.pointerId,
       x: evt.clientX,
@@ -4548,6 +4607,7 @@
 
   function endHere3dDrag(evt) {
     if (!hereMap3dPointers.has(evt.pointerId)) return;
+    if (hereMap3dImmersed) interactions?.up(evt);
     const mapEl = hereMap3dDrag?.mapEl || here3dViewportForEvent(evt);
     try {
       mapEl?.releasePointerCapture?.(evt.pointerId);
@@ -5395,6 +5455,12 @@
     window.addEventListener("gridwild:heatchange", () => scheduleRefresh(10));
     window.addEventListener("gridwild:patchviewchange", () => scheduleRefresh(10));
     window.addEventListener("gwPatchesChanged", () => scheduleRefresh(40));
+    window.addEventListener("gwPatchPreviewsChanged", () => {
+      if (hereMap3dImmersed && interactions) scheduleHereMapOnlyRefresh(30);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (hereMap3dImmersed && event.key === "Escape") interactions?.close();
+    });
     for (const event of [
       "gwBootstrapReady",
       "gwBootstrapDetailsReady",
@@ -5425,7 +5491,10 @@
       scheduleHereMapOnlyRefresh();
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) stopWalkCamera();
+      if (document.hidden) {
+        interactions?.cancel();
+        stopWalkCamera();
+      }
       else if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
     });
     window.addEventListener("gwOsmFeaturesUpdated", () => scheduleRefresh(40));

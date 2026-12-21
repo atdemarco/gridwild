@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const { anchor, build } = require("../js/gw-here-world");
 const { render } = require("../js/gw-here-svg");
 const walk = require("../js/gw-here-walk");
+const { groundAt } = require("../js/gw-here-interactions");
+const { projection } = require("../js/gw-here-svg");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
@@ -121,7 +123,10 @@ test("nearby houses get the available building slots before distant blocks", () 
   });
   input.featureTier.buildingScale = 0.01;
   const world = build(input);
-  assert.deepEqual(world.buildings.map((b) => b.id), [1, 2]);
+  assert.deepEqual(
+    world.buildings.map((b) => b.id),
+    [1, 2]
+  );
   const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
   assert.equal(render(world, view).match(/data-layer="buildings"/g).length, 1);
 });
@@ -274,7 +279,8 @@ test("GPU layers preserve the sky, camera, quest, buildings and character while 
 test("distant ground and cached heat extend independently of camera and local detail", () => {
   const input = fixture();
   const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
-  const before = {}, after = {};
+  const before = {},
+    after = {};
   render(build(input), view, before);
   input.groundBounds = { minIx: -100, maxIx: 100, minIy: -100, maxIy: 100 };
   input.cells.push({ ix: 0, iy: 8, key: "0,8", metrics: { count: 3 } });
@@ -458,4 +464,49 @@ test("walking moves both cameras together without changing gameplay cells or reb
   assert.notEqual(render(world, view, layer).replace('data-step="-1"', 'data-step="1"'), left);
   assert.deepEqual(world.player.cell, point(0, 0));
   assert.deepEqual(geometry(world).data, initial);
+});
+
+test("3D taps recover the original location with yaw, zoom, fractional walking and slopes", () => {
+  const world = build(fixture());
+  world.cells = [point(-5, -5), point(5, 5)];
+  world.elevation.zAt = (x, y) => x * 0.06 - y * 0.08;
+  for (const [headingDeg, pitchDeg, zoom] of [
+    [0, 48, 1],
+    [280, 24, 0.55],
+    [129, 73, 2.5]
+  ]) {
+    const view = {
+      w: 260,
+      h: 560,
+      headingDeg,
+      pitchDeg,
+      zoom,
+      fovDeg: 52,
+      walk: { focus: point(-0.2, 0.19) }
+    };
+    const { project } = projection(world, view);
+    for (const [x, y] of [
+      [-0.2, 0.19],
+      [-1.86, 1.5],
+      [0.1, -0.8],
+      [2.65, 1.74]
+    ]) {
+      const hit = groundAt(world, project, project(x, y, world.elevation.zAt(x, y)));
+      assert.ok(Math.abs(hit.ix - x) < 1e-7 && Math.abs(hit.iy - y) < 1e-7);
+    }
+    assert.equal(groundAt(world, project, { x: 130, y: -10000 }), null);
+  }
+});
+
+test("3D hit identifiers and inspection markers are opt-in and shared by both renderers", () => {
+  const world = build(fixture());
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  assert.doesNotMatch(render(world, view), /data-pick=|inspected-cell/);
+  view.interactive = { cell: point(-1, 0) };
+  for (const layer of [null, {}]) {
+    const svg = render(world, view, layer);
+    for (const kind of ["building", "road", "patch"])
+      assert.ok(svg.includes('data-pick="' + kind + ':0"'));
+    assert.match(svg, /data-layer="inspected-cell"/);
+  }
 });

@@ -2247,7 +2247,7 @@
     const patch = patchAtLatLng(point);
     if (patch) {
       setVisible(true);
-      selectPatch(patch);
+      selectPatch(patch, options);
       if (!getPatch(patch.id)) highlightPatchRows([patch]);
       return [patch];
     }
@@ -2263,7 +2263,7 @@
     const exactPatch = rows.find((row) => pointInRings(point, patchRings(row))) || rows[0] || null;
     if (!exactPatch) return [];
 
-    selectPatch(exactPatch);
+    selectPatch(exactPatch, options);
     highlightPatchRows([exactPatch]);
     return [exactPatch];
   }
@@ -2857,21 +2857,21 @@
     return findGroupedPatchRow(patch.group_parent_id) || getPatch(patch.group_parent_id) || patch;
   }
 
-  function selectPatch(patch) {
+  function selectPatch(patch, { preserveHereView = false } = {}) {
     if (!patch?.id) return;
     const target = patchSelectionTarget(patch);
     const runId = ++state.peekRunId;
     selectPatchHudLabel(target?.id || patch.id);
-    raiseHereForSelectedPatch(target || patch);
+    if (!preserveHereView) raiseHereForSelectedPatch(target || patch);
     const seed = patchTileGroups.get(target?.geometry);
     if (seed && !getPatch(target.id)) {
-      expandRaisedPatch(target, seed, runId).catch((err) =>
+      expandRaisedPatch(target, seed, runId, preserveHereView).catch((err) =>
         console.warn("Could not extend the local patch outline:", err)
       );
     }
   }
 
-  async function expandRaisedPatch(patch, seed, runId) {
+  async function expandRaisedPatch(patch, seed, runId, preserveHereView) {
     const layer = window.GridWildOsmFeaturesLayer;
     if (!layer?.readPatchTile) return;
     const current = () =>
@@ -2903,7 +2903,7 @@
       return other?.features.every((f) => members.has(f.id)) ? [] : [row];
     });
     highlightPatchRows(rows);
-    raiseHereForSelectedPatch(expanded);
+    if (!preserveHereView) raiseHereForSelectedPatch(expanded);
   }
 
   function selectPatchHudLabel(patchId) {

@@ -138,6 +138,33 @@ Use `?walk3d=off` to compare against the previous camera on either renderer.
 On a clean working tree, switch to `codex/here-3d-landscape` to return to
 commit `2fdfa8983` or to `codex/here-3d-walking` to resume Phase 6.
 
+## Full-screen inspection
+
+Tap a building, road, trail, patch outline or label to inspect the visible
+feature. The same card shows records for the ground under the tap. Tap a
+name there to open the field guide for that square. Enable Paths in Layer
+Controls for Path details on eligible lines. Street paths also require the
+streets option.
+
+Double-tap the ground to highlight a patch while continuing to follow GPS.
+Details opens the existing patch dialog. This uses saved patches and local
+map features without starting iNaturalist project searches. Hold for Field
+Actions. Field note makes a draft at the projected point. The regular camera
+continues to use the normal photo and GPS flow.
+
+`gw-here-interactions.js` uses the displayed scene and shared projection on
+demand. Both renderers use the SVG overlay for feature hits. The controller
+checks for movement and extra fingers before recognizing a tap or hold, and
+ignores late metadata after selection changes. It installs no animation loop
+or sensor listeners. The inset keeps its existing gestures.
+
+Use `?interact3d=off` to disable inspection while keeping the walking camera.
+With Chrome and `playwright-core` available, run
+`node scripts/test-here-3d-browser.js --interactive` and repeat with
+`--webgl` to check both renderers. On a clean tree, switch to
+`codex/here-3d-walking` (commit `93c82b872`) for the Phase 6 checkpoint
+or `codex/here-3d-interactions` to resume Phase 7.
+
 ## Landscape checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or

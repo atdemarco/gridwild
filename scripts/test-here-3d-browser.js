@@ -6,6 +6,7 @@
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
+// --interactive checks full-screen picking and actions with the same simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
 /* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
 const fs = require("node:fs");
@@ -17,6 +18,7 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
+const interactive = process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
 const coverage = process.argv.includes("--coverage");
 const landscape = coverage || process.argv.includes("--landscape");
@@ -129,7 +131,10 @@ async function main() {
     );
     const params = new URLSearchParams();
     if (webgl) params.set("here3d", "webgl");
-    if (!walking) params.set("walk3d", "off");
+    if (!walking && !interactive) {
+      params.set("walk3d", "off");
+      params.set("interact3d", "off");
+    }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
     await page.evaluate(() => GridWildHerePanel.open());
@@ -148,6 +153,11 @@ async function main() {
     );
     if (walking) {
       await require("./walk-simulator/test-here")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (interactive) {
+      await require("./walk-simulator/test-interactions")(page, webgl);
       assert.deepEqual(errors, []);
       return;
     }

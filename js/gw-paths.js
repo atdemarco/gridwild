@@ -212,6 +212,25 @@
   function cancelTap() {
     clearTimeout(tapTimer);
   }
+
+  // Resolve only on inspection, using the same access rules and segments
+  // as the HUD. A projected screen tap cannot be passed to Leaflet's hit test.
+  function pathAtFeature(feature, point) {
+    if (!options.enabled || !feature || !point) return null;
+    refresh();
+    const id = feature.basemap_id ? "protomaps:" + feature.basemap_id : String(feature.id || "");
+    let matches = id ? lines.filter((line) => line.sourceFeatureIds.includes(id)) : [];
+    if (!matches.length) matches = model.build([feature], options);
+    let best = null, distance = Infinity;
+    for (const line of matches) {
+      const { distanceM } = model.project(point, line);
+      if (distanceM < distance) {
+        best = line;
+        distance = distanceM;
+      }
+    }
+    return best;
+  }
   function show() {
     panel.hidden = false;
     place();
@@ -610,5 +629,9 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !panel.hidden) clear();
   });
-  window.GridWildPaths = { options, configure, clear, tryPatchTap: (event) => tap(event, true) };
+  window.GridWildPaths = {
+    options, configure, clear, pathAtFeature,
+    openPath: (line) => { if (options.enabled && line) select(line); },
+    tryPatchTap: (event) => tap(event, true)
+  };
 })();
