@@ -71,11 +71,12 @@ gestures reuse the current world and vertex buffer. Settling, changing the map o
 receiving new data rebuilds the scene. Turning 3D off or closing Here releases the
 context. Missing WebGL support or context loss returns the page to SVG until reload.
 
-## Landscape studies
+## Landscape style
 
-Preview the same map with `?look=diorama`, `?look=woodland` or `?look=atlas`.
-Add `&here3d=webgl` for accelerated terrain. The URLs select a look for that
-page only. `gw-here-landscape.js` owns the lighting, terrain colors, materials
+Illustrated Atlas is the default for both SVG and WebGL. Use `?here3d=webgl`
+for accelerated terrain. The optional `look` parameter selects `diorama`,
+`woodland` or `atlas` for the current page only.
+`gw-here-landscape.js` owns the lighting, terrain colors, materials
 and reusable tree silhouettes for both backends. The sun and moon come from
 the existing sky calculation. Camera movement changes their screen direction.
 

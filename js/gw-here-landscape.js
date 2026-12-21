@@ -55,7 +55,7 @@
   const clamp = (t) => Math.max(0, Math.min(t, 1));
   const css = (rgb) => "rgb(" + rgb.join(",") + ")";
   function create(look, sky, heading = 0) {
-    const style = Object.hasOwn(styles, look) ? look : "diorama";
+    const style = Object.hasOwn(styles, look) ? look : "atlas";
     const theme = styles[style];
     const atlas = style === "atlas",
       soft = style === "woodland";

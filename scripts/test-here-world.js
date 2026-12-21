@@ -341,5 +341,15 @@ test("all three looks preserve GPU cell data, grid, quest and avatar in daylight
       scenes.add(svg);
     }
   assert.equal(scenes.size, 6);
-  assert.equal(art.create("unknown", input.sky).style, "diorama");
+});
+
+test("Here defaults to Illustrated Atlas in SVG and WebGL without a valid preview override", () => {
+  const input = fixture();
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const atlas = build({ ...input, look: "atlas" });
+  for (const look of [null, undefined, "", "unknown"]) {
+    const world = build({ ...input, look });
+    assert.equal(render(world, view), render(atlas, view));
+    assert.deepEqual(geometry(world).data, geometry(atlas).data);
+  }
 });
