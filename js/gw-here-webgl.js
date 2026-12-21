@@ -16,6 +16,7 @@
     layout(location=1) in vec4 heights;
     layout(location=2) in vec4 rgba;
     uniform vec4 rotation; // sin/cos of heading and pitch
+    uniform vec2 offset;   // fractional camera movement relative to retained grid
     uniform vec4 camera;   // x/y focal scales, horizon, camera distance
     out vec2 uv;
     flat out vec4 fill;
@@ -23,7 +24,7 @@
     void main() {
       int i = gl_VertexID;
       uv = vec2(float(i & 1), float(i >> 1));
-      vec2 p = tile.xy + tile.z * uv;
+      vec2 p = tile.xy + tile.z * uv + offset;
       float z = heights[i];
       float rightward = dot(p,vec2(rotation.y,-rotation.x));
       float forward = dot(p,rotation.xy);
@@ -203,6 +204,7 @@
     const program = programFor(gl);
     const buffer = gl.createBuffer();
     const rotation = gl.getUniformLocation(program, "rotation");
+    const offset = gl.getUniformLocation(program, "offset");
     const camera = gl.getUniformLocation(program, "camera");
     const pixels = gl.getUniformLocation(program, "pixels");
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -261,6 +263,7 @@
         vh = Math.round(h * scale);
       gl.viewport((width - vw) >> 1, (height - vh) >> 1, vw, vh);
       gl.uniform4f(rotation, sinHeading, cosHeading, sinPitch, cosPitch);
+      gl.uniform2f(offset, layer.camera.offsetX, layer.camera.offsetY);
       gl.uniform4f(
         camera,
         (1.44 * focal) / w,

@@ -346,6 +346,11 @@
     return { fill, alpha, selected, fogAlpha, landTint, elevationDeltaM, count, highlight };
   }
 
+  function cameraDistance(bounds, zoom) {
+    const span = Math.max(bounds.maxIx - bounds.minIx, bounds.maxIy - bounds.minIy) + 1;
+    return 5.8 + span * 0.04 + Math.max(0, 1 - zoom) * 1.35;
+  }
+
   function render(world, view, terrainLayer = null) {
     const { w, h, headingDeg, pitchDeg, zoom, fovDeg } = view;
     const {
@@ -369,7 +374,10 @@
       cull3dDetailPoint,
       cull3dDetailCell
     } = world.detail;
-    const userCell = world.player?.cell;
+    const focus = view.walk?.focus || cameraCell;
+    // Existing marker, occlusion and quest tether calculations add half a cell.
+    const point = view.walk?.point;
+    const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
     const headingRad = (headingDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
     const fovRad = (fovDeg * Math.PI) / 180;
@@ -378,12 +386,9 @@
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
     const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
-    const widthCells = renderBounds.maxIx - renderBounds.minIx + 1;
-    const heightCells = renderBounds.maxIy - renderBounds.minIy + 1;
     const targetScreenY = h * (largeFeatureFrame ? 0.62 : 0.66);
     const focal = ((w * 0.5) / Math.tan(fovRad / 2)) * zoom;
-    const cameraDepth =
-      5.8 + Math.max(widthCells, heightCells) * 0.04 + Math.max(0, 1 - zoom) * 1.35;
+    const cameraDepth = cameraDistance(renderBounds, zoom);
 
     function inBounds(cellInfo) {
       return (
@@ -401,8 +406,8 @@
     const cosPitch = Math.cos(pitchRad);
 
     function worldToCamera(ix, iy, z = 0) {
-      const dx = ix - cameraCell.ix;
-      const dy = iy - cameraCell.iy;
+      const dx = ix - focus.ix;
+      const dy = iy - focus.iy;
       const right = dx * cosHeading - dy * sinHeading;
       const forward = dx * sinHeading + dy * cosHeading;
       const depth = cameraDepth + forward * cosPitch * 0.62 - z * sinPitch * 0.5;
@@ -1681,6 +1686,8 @@
       terrainLayer.background = `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">
         <defs>${sky.defs}</defs>${sky.markup}${elevationRidges}</svg>`;
       terrainLayer.camera = {
+        offsetX: cameraCell.ix - focus.ix,
+        offsetY: cameraCell.iy - focus.iy,
         sinHeading,
         cosHeading,
         sinPitch,
@@ -1727,7 +1734,8 @@
           const ux = userCell.ix + 0.5;
           const uy = userCell.iy + 0.5;
           const ground = project(ux, uy, terrainZAt(ux, uy, 0.02));
-          const figure = character?.render(world.player, view, ground, largeFeatureFrame);
+          const player = view.walk ? { ...world.player, heading: view.walk.heading } : world.player;
+          const figure = character?.render(player, view, ground, largeFeatureFrame);
           if (figure) return `\n        ${figure}\n      `;
           const size = largeFeatureFrame ? 20 : 18;
           const x = ground.x;
@@ -1753,7 +1761,7 @@
         })()
       : "";
 
-    const centerMarker = inBounds(centerCell)
+    const centerMarker = !view.walk?.following && inBounds(centerCell)
       ? (() => {
           const cx = centerCell.ix + 0.5;
           const cy = centerCell.iy + 0.5;
@@ -1804,7 +1812,7 @@
       </svg>
     `;
   }
-  const backend = { render, terrainStyle };
+  const backend = { render, terrainStyle, cameraDepth: cameraDistance };
   if (typeof module !== "undefined" && module.exports) module.exports = backend;
   else window.GridWildHereSvg = backend;
 })();

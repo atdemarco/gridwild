@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { anchor, build } = require("../js/gw-here-world");
 const { render } = require("../js/gw-here-svg");
+const walk = require("../js/gw-here-walk");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
@@ -385,4 +386,76 @@ test("Here defaults to Illustrated Atlas in SVG and WebGL without a valid previe
     assert.equal(render(world, view), render(atlas, view));
     assert.deepEqual(geometry(world).data, geometry(atlas).data);
   }
+});
+
+test("walking smooths fractional grid movement, filters drift and snaps after sleep or relocation", () => {
+  const motion = walk.create();
+  motion.fix(point(0, 0), 5, 5, 0);
+  assert.equal(motion.sample(0).heading, null);
+  assert.equal(motion.fix(point(0.1, 0), 5, 5, 100), false);
+  assert.equal(motion.fix(point(4, 0), 100, 5, 250), false);
+  assert.deepEqual(motion.sample(300).point, point(0, 0));
+  motion.fix(point(0.5, 0), 5, 5, 500);
+  const halfway = motion.sample(775);
+  assert.equal(halfway.point.ix, 0.25);
+  assert.equal(halfway.moving, true);
+  assert.equal(motion.sample(1100).yaw, 90);
+  assert.equal(motion.sample(1100).active, false);
+  motion.fix(point(50, 50), 5, 5, 1200);
+  assert.deepEqual(motion.sample(1200).point, point(50, 50));
+  assert.equal(motion.sample(1200).active, false);
+  motion.fix(point(52, 50), 5, 5, 11000);
+  assert.equal(motion.sample(11000).active, false);
+  motion.fix(point(53, 50), 5, 5, 12000, true);
+  assert.equal(motion.sample(12000, true).point.ix, 53);
+  assert.equal(motion.sample(12000, true).step, 0);
+});
+
+test("north crossing takes the short path and orbit returns only after walking", () => {
+  const motion = walk.create();
+  motion.heading(355, 0, true);
+  motion.heading(5, 0);
+  assert.equal(motion.sample(80).yaw, 0);
+  motion.heading(0, 200, true);
+  motion.fix(point(0, 0), 5, 5, 200);
+  motion.look(90);
+  motion.release(300);
+  assert.equal(motion.sample(6000).yaw, 90);
+  motion.fix(point(0.2, 0), 5, 5, 6000);
+  motion.fix(point(0.4, 0), 5, 5, 7000);
+  assert.equal(motion.sample(7400).yaw, 90);
+  motion.fix(point(0.6, 0), 5, 5, 8000);
+  assert.equal(motion.sample(8425).yaw, 45);
+  assert.equal(motion.sample(9000).yaw, 0);
+  motion.look(225);
+  motion.recenter();
+  assert.equal(motion.sample(10500).yaw, 0);
+});
+
+test("two-finger gestures distinguish zoom from camera-relative exploration", () => {
+  assert.equal(walk.gesture(2, 1, 3), null);
+  assert.equal(walk.gesture(4, 0, -35), "zoom");
+  assert.equal(walk.gesture(25, 0, 1), "pan");
+  const view = { headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const west = walk.pan(view, 6, 50, 0, 390);
+  assert.ok(west.ix < 0 && west.iy === 0);
+  const north = walk.pan({ ...view, headingDeg: 90 }, 6, 50, 0, 390);
+  assert.ok(Math.abs(north.ix) < 1e-8 && north.iy > 0);
+});
+
+test("walking moves both cameras together without changing gameplay cells or rebuilding geometry", () => {
+  const world = build(fixture());
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const initial = geometry(world).data;
+  const layer = {};
+  const focus = point(0.25, 0.75);
+  view.walk = { focus, point: focus, heading: 0, following: true, step: 1 };
+  const left = render(world, view, layer);
+  assert.equal(layer.camera.offsetX, -0.25);
+  assert.equal(layer.camera.offsetY, -0.75);
+  assert.match(left, /data-step="1"/);
+  view.walk.step = -1;
+  assert.notEqual(render(world, view, layer).replace('data-step="-1"', 'data-step="1"'), left);
+  assert.deepEqual(world.player.cell, point(0, 0));
+  assert.deepEqual(geometry(world).data, initial);
 });

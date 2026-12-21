@@ -7,7 +7,7 @@
       ? require("./gw-field-portrait")
       : window.GridWildFieldPortrait;
 
-  function build(player) {
+  function build(player, step = 0) {
     const { archetype, animal, colors, patch } = portrait.characterArt(
       player.archetype,
       player.color,
@@ -46,12 +46,15 @@
     // Boots, rolled cuffs, jacket and scarf.
     for (const s of [-1, 1]) {
       const x = 6 * s;
-      box(x - 4, -4, 0, 8, 12, 2, "d");
-      box(x - 4, -4, 2, 8, 12, 3, "B");
-      box(x - 4, -4, 5, 8, 9, 4, "b");
-      box(x - 3, 5, 6, 6, 1, 1, "w");
-      box(x - 4, -4, 9, 8, 8, 5, "d");
-      box(x - 4, -4, 10, 8, 8, 2, "s");
+      const stride = step * s;
+      const lift = stride < 0 ? 3 : 0;
+      const boot = stride * 4;
+      box(x - 4, boot - 4, lift, 8, 12, 2, "d");
+      box(x - 4, boot - 4, lift + 2, 8, 12, 3, "B");
+      box(x - 4, boot - 4, lift + 5, 8, 9, 4, "b");
+      box(x - 3, boot + 5, lift + 6, 6, 1, 1, "w");
+      box(x - 4, stride * 2 - 4, 9, 8, 8, 5, "d");
+      box(x - 4, stride * 2 - 4, 10, 8, 8, 2, "s");
       box(12 * s - 3, -3, 15, 6, 8, 11, "T");
       box(12 * s - 3, -2, 17, 6, 7, 8, "t");
       box(12 * s - 3, -1, 15, 6, 7, 2, "L");
@@ -370,7 +373,8 @@
   // Keep only the current outfit and recent angles. Moving the camera and
   // receiving map data can otherwise rebuild the same pose many times.
   const poses = new Map();
-  let activeKey, model;
+  const models = new Map();
+  let activeKey;
   function render(player, view, ground, large) {
     if (!portrait?.characterArt) return "";
     const key = JSON.stringify([
@@ -380,7 +384,7 @@
       player.equipment?.hat
     ]);
     if (key !== activeKey) {
-      model = build(player);
+      models.clear();
       activeKey = key;
       poses.clear();
     }
@@ -390,7 +394,10 @@
     const delta = facing - view.headingDeg - 180;
     const yaw = (((Math.round(delta / 5) * 5) % 360) + 360) % 360;
     const pitch = Math.max(5, Math.min(40, Math.round((view.pitchDeg * 0.45) / 5) * 5));
-    const pose = yaw + ":" + pitch;
+    const step = view.walk?.step || 0;
+    if (!models.has(step)) models.set(step, build(player, step));
+    const model = models.get(step);
+    const pose = yaw + ":" + pitch + ":" + step;
     if (!poses.has(pose)) {
       if (poses.size >= 48) poses.delete(poses.keys().next().value);
       poses.set(pose, project(model, yaw, pitch));
@@ -398,7 +405,8 @@
     const scale = ((large ? 42 : 23) / 55) * Math.min(1.25, Math.max(0.8, Math.sqrt(view.zoom)));
     const x = ground.x.toFixed(2),
       y = ground.y.toFixed(2);
-    return `<g aria-label="Avatar in viewport" data-character="${model.name}" data-yaw="${yaw}"
+    const stride = view.walk ? ` data-step="${step}"` : "";
+    return `<g aria-label="Avatar in viewport" data-character="${model.name}" data-yaw="${yaw}"${stride}
         transform="translate(${x} ${y}) scale(${scale.toFixed(3)})" pointer-events="none">
       <title>${model.name} explorer</title>
       <ellipse rx="17" ry="5" fill="#100d19" opacity="0.48"/>

@@ -18,6 +18,8 @@
 
   const HERE_MAP_3D_STORAGE_KEY = "gw_here_map_3d_enabled";
   const hereLook = new URLSearchParams(window.location.search).get("look");
+  const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
+    ? null : window.GridWildHereWalk;
   const HERE_ELEVATION_STORAGE_KEY = "gw_here_elevation_cache_v1";
   const HERE_ELEVATION_ENDPOINT = "/.netlify/functions/get-elevation";
   const HERE_ELEVATION_SAMPLE_CELLS = 24;
@@ -2497,7 +2499,7 @@
       renderBounds, selectedContext, centerCell, userCell
     );
     const heading = window.GridWildCompass?.getState?.()?.heading;
-    const headingDeg = (Number.isFinite(heading) ? heading : 0) + hereMap3dYawOffsetDeg;
+    const headingDeg = options.walk?.yaw ?? ((Number.isFinite(heading) ? heading : 0) + hereMap3dYawOffsetDeg);
     const headingRad = (headingDeg * Math.PI) / 180;
     const state = hereCelestialState();
     const elevationModel = buildHereElevationModel(
@@ -2606,6 +2608,68 @@
   let terrainScene = null;
   let terrainDisabled = false;
 
+  // Only the full-screen, unselected view owns a walking session. GPS and
+  // compass providers are shared with the HUD. No polling or idle render loop.
+  let walkSession = null;
+  let walkFrame = null;
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+
+  function stopWalkCamera() {
+    if (walkFrame !== null) cancelAnimationFrame(walkFrame);
+    walkFrame = null;
+    walkSession = null;
+  }
+
+  function queueWalkFrame() {
+    if (walkFrame !== null || !walkSession || document.hidden) return;
+    walkFrame = requestAnimationFrame(function draw(now) {
+      walkFrame = null;
+      if (!walkSession || !hereMap3dImmersed || document.hidden) return;
+      const interval = terrainRenderer ? 40 : walkSession.view?.zoom < 0.65 ? 140 : 80;
+      if (now - walkSession.lastPaint < interval) {
+        queueWalkFrame();
+        return;
+      }
+      renderHereMapOnlyForCurrentView({ motion: true, cameraOnly: true });
+    });
+  }
+
+  function walkPose(enabled) {
+    if (!enabled || !walkModule || document.hidden) {
+      stopWalkCamera();
+      return null;
+    }
+    const now = performance.now();
+    const locked = window.__gwState?.lockToLocation === true;
+    if (!walkSession) {
+      const motion = walkModule.create();
+      motion.heading(window.GridWildCompass?.getState?.()?.heading, now, true);
+      walkSession = { motion, locked, lastPaint: now };
+    }
+    const session = walkSession;
+    const { motion } = session;
+    if (locked !== session.locked) {
+      if (locked) motion.recenter();
+      else motion.look(session.view?.headingDeg ?? 0);
+      session.locked = locked;
+    }
+    const fix = window.__gwLastUserLocation;
+    const size = gridApi().gridSizeM;
+    if (fix && session.fix !== fix) {
+      session.fix = fix;
+      const meters = size * Math.cos(degToRad(fix.lat));
+      motion.fix(latLngToGridPoint(fix, size), fix.accuracyMeters, meters, now, reducedMotion?.matches);
+    }
+    const pose = motion.sample(now, reducedMotion?.matches);
+    session.lastPaint = now;
+    if (pose.active) queueWalkFrame();
+    const following = locked && !!pose.point;
+    const focus = following ? pose.point : latLngToGridPoint(hereLeafletMap().getCenter(), size);
+    if (!focus) return null;
+    if (!locked && !session.view) motion.look(pose.yaw);
+    return { ...pose, following, focus };
+  }
+
   function releaseHereTerrain() {
     terrainRenderer?.dispose();
     terrainRenderer = null;
@@ -2621,21 +2685,35 @@
   function drawHereViewport3d(host, bounds, selection, immersive, cameraOnly) {
     const controls = immersive ? "" : renderMapModeToggle() + renderHere3dControls();
     const backend = !terrainDisabled && window.GridWildHereWebGL;
+    const walk = walkPose(immersive && !selection);
+    if (walk?.following) {
+      // Re-anchor the local scene at cell boundaries only. A bad raw GPS
+      // fix must not pull the render bounds away from the filtered explorer.
+      const ix = Math.floor(walk.point.ix), iy = Math.floor(walk.point.iy);
+      bounds = { minIx: ix - HERE_RADIUS_CELLS, maxIx: ix + HERE_RADIUS_CELLS,
+        minIy: iy - HERE_RADIUS_CELLS, maxIy: iy + HERE_RADIUS_CELLS };
+    }
     let scene;
-    // Only camera gesture frames may reuse a world. A new map position, data
-    // refresh, mode change or settled view always rebuilds it.
-    if (backend && cameraOnly && terrainScene?.host === host && terrainScene.large === hereUsesLarge3dFrame()) {
+    const sameFrame = terrainScene?.minIx === bounds.minIx && terrainScene?.minIy === bounds.minIy;
+    if ((backend || walk) && cameraOnly && sameFrame && terrainScene?.host === host &&
+        terrainScene.large === hereUsesLarge3dFrame() && terrainScene.selection === selection) {
       const { world, heading, hudFov } = terrainScene;
-      const view = hereCameraView(heading + hereMap3dYawOffsetDeg, hudFov, immersive);
+      const view = hereCameraView(walk?.yaw ?? (heading + hereMap3dYawOffsetDeg), hudFov, immersive);
       const elevation = world.elevation.hasElevation
         ? { ...world.elevation, ridgeBands: collectHereElevationSamples(
             world.renderBounds, view.headingDeg * Math.PI / 180, world.cameraCell
           ).ridgeBands }
         : world.elevation;
-      scene = { world: { ...world, elevation, detail: { ...world.detail, lightweightMotion: true } }, view };
+      const detail = { ...world.detail, lightweightMotion: !walk || walk.active || here3dUsesLightweightMotion() };
+      scene = { world: { ...world, elevation, detail }, view };
     } else {
-      scene = buildHereScene(bounds, selection, { immersive });
-      terrainScene = backend && scene ? { ...scene, host, large: hereUsesLarge3dFrame() } : null;
+      scene = buildHereScene(bounds, selection, { immersive, walk });
+      terrainScene = (backend || walk) && scene ? { ...scene, host, large: hereUsesLarge3dFrame(),
+        minIx: bounds.minIx, minIy: bounds.minIy, selection } : null;
+    }
+    if (walk && scene) {
+      scene.view.walk = walk;
+      walkSession.view = scene.view;
     }
     if (backend && scene) {
       try {
@@ -3630,6 +3708,8 @@
     const next = immersed === true && hereMap3dEnabled;
     if (next) hereMap3dExpanded = false;
     if (!next) {
+      stopWalkCamera();
+      terrainScene = null;
       hereMap3dDrag = null;
       hereInsetPanDrag = null;
       hereInsetPointers.clear();
@@ -4350,7 +4430,8 @@
       startMidX: metrics.midX,
       startMidY: metrics.midY,
       startDistance: metrics.distance,
-      startYaw: hereMap3dYawOffsetDeg,
+      view: walkSession?.view,
+      startYaw: walkSession?.view?.headingDeg ?? hereMap3dYawOffsetDeg,
       startPitch: hereMap3dPitchDeg,
       startZoom: hereMap3dZoom
     };
@@ -4358,6 +4439,42 @@
 
   function here3dViewportForEvent(evt) {
     return evt.target.closest?.("#gwHereMap.is-3d, #gwHereImmersiveViewport.is-3d") || null;
+  }
+
+  function panHereWalk(drag, dx, dy, settle = false) {
+    const leafletMap = hereLeafletMap();
+    const crs = leafletMap?.options?.crs;
+    const origin = drag.view.walk.focus;
+    if (!crs?.unproject || !origin) return;
+    const now = performance.now();
+    if (!settle && drag.panAt && now - drag.panAt < 70) return;
+    drag.panAt = now;
+    const delta = walkModule.pan(drag.view, drag.depth, dx, dy, drag.mapEl.clientWidth);
+    const size = gridApi().gridSizeM;
+    const center = crs.unproject(window.L.point((origin.ix + delta.ix) * size, (origin.iy + delta.iy) * size));
+    leafletMap.setView(center, leafletMap.getZoom(), { animate: false });
+    setHere3dView({});
+  }
+
+  function moveHereWalkPair(drag, settle = false) {
+    if (drag !== hereMap3dDrag || !walkSession) return;
+    drag.pairFrame = null;
+    const metrics = here3dGestureMetrics();
+    if (!metrics || metrics.pointCount < 2) return;
+    const dx = metrics.midX - drag.startMidX;
+    const dy = metrics.midY - drag.startMidY;
+    if (!drag.intent) {
+      drag.intent = walkModule.gesture(dx, dy, metrics.distance - drag.startDistance);
+      if (drag.intent === "pan") {
+        drag.depth = window.GridWildHereSvg.cameraDepth(terrainScene.world.renderBounds, drag.view.zoom);
+        walkSession.motion.look(drag.startYaw);
+        hereLeafletMap()?.stop?.();
+        window.disableLocationLock?.();
+      }
+    }
+    if (drag.intent === "zoom")
+      setHere3dView({ zoom: drag.startZoom * metrics.distance / drag.startDistance });
+    if (drag.intent === "pan") panHereWalk(drag, dx, dy, settle);
   }
 
   function startHere3dDrag(evt) {
@@ -4392,6 +4509,12 @@
 
     if (hereMap3dDrag.mode === "pinch" && metrics.pointCount >= 2) {
       const zoomFactor = metrics.distance / Math.max(1, hereMap3dDrag.startDistance);
+      const drag = hereMap3dDrag;
+      if (walkSession && drag.view?.walk) {
+        // Read both pointers after the browser has delivered this frame's moves.
+        drag.pairFrame ??= requestAnimationFrame(() => moveHereWalkPair(drag));
+        return;
+      }
       setHere3dView({
         yaw:
           hereMap3dDrag.startYaw +
@@ -4409,10 +4532,14 @@
       return;
     }
 
+    const yaw = hereMap3dDrag.startYaw +
+      (metrics.x - hereMap3dDrag.startX) * HERE_3D_CAMERA.yawDragDegPerPx;
+    if (walkSession) {
+      walkSession.motion.look(yaw);
+      hereMap3dDrag.orbit = true;
+    }
     setHere3dView({
-      yaw:
-        hereMap3dDrag.startYaw +
-        (metrics.x - hereMap3dDrag.startX) * HERE_3D_CAMERA.yawDragDegPerPx,
+      ...(walkSession ? {} : { yaw }),
       pitch:
         hereMap3dDrag.startPitch +
         (metrics.y - hereMap3dDrag.startY) * HERE_3D_CAMERA.pitchDragDegPerPx
@@ -4428,6 +4555,13 @@
       // Pointer capture may already be released by the browser.
     }
 
+    const drag = hereMap3dDrag;
+    if (walkSession && drag?.view?.walk && drag.mode === "pinch") {
+      if (drag.pairFrame != null) cancelAnimationFrame(drag.pairFrame);
+      if (evt.type !== "pointercancel") moveHereWalkPair(drag, true);
+    }
+    if (walkSession && drag?.orbit && window.__gwState?.lockToLocation)
+      walkSession.motion.release(performance.now());
     hereMap3dPointers.delete(evt.pointerId);
     if (hereMap3dPointers.size) {
       beginHere3dGesture(mapEl);
@@ -4650,6 +4784,7 @@
   function scheduleHereMapMotionRefresh() {
     if (!herePanelOpen || !hereMap3dEnabled) return;
     if (window.GridWildSelectionTool?.getSelection?.()) return;
+    if (walkSession && (window.__gwState?.lockToLocation || hereMap3dDrag?.intent === "pan")) return;
 
     markHere3dMotion(260);
     if (!hereMap3dImmersed) return;
@@ -5264,14 +5399,35 @@
       "gwBootstrapReady",
       "gwBootstrapDetailsReady",
       "gwCharacterChanged",
-      "gwEconomyChanged",
-      "gwCompassReady",
-      "gwUserLocationUpdated"
+      "gwEconomyChanged"
     ]) {
       window.addEventListener(event, () => {
         if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
       });
     }
+    window.addEventListener("gwUserLocationUpdated", () => {
+      if (walkSession) queueWalkFrame();
+      else if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
+    });
+    function walkHeading(value) {
+      if (!walkSession) return;
+      walkSession.motion.heading(value, performance.now(), reducedMotion?.matches);
+      queueWalkFrame();
+    }
+    window.addEventListener("gwHereHeading", (event) => walkHeading(event.detail));
+    window.addEventListener("gwCompassReady", () => {
+      if (walkSession) walkHeading(window.GridWildCompass?.getState?.()?.heading);
+      else if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
+    });
+    document.getElementById("recenterFab")?.addEventListener("click", () => {
+      if (!walkSession) return;
+      walkSession.motion.recenter();
+      scheduleHereMapOnlyRefresh();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stopWalkCamera();
+      else if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
+    });
     window.addEventListener("gwOsmFeaturesUpdated", () => scheduleRefresh(40));
     window.addEventListener("gwRecentINatUpdated", () => scheduleRefresh(80));
     window.addEventListener("gwRecentINatProgress", (evt) =>

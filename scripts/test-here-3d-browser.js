@@ -5,6 +5,7 @@
 // --landscape compares the same backend across art revisions, checking
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
+// --walking exercises full-screen GPS, compass and touch with the simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
 /* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
 const fs = require("node:fs");
@@ -14,7 +15,8 @@ const { chromium } = require("playwright-core");
 const { createServer } = require("./walk-simulator/server");
 
 const file = "js/gw-here-panel.js";
-const baseline = process.argv[2];
+const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+const walking = process.argv.includes("--walking");
 const webgl = process.argv.includes("--webgl");
 const coverage = process.argv.includes("--coverage");
 const landscape = coverage || process.argv.includes("--landscape");
@@ -125,7 +127,10 @@ async function main() {
         body: [current, probe(current, "drawCurrent"), referenceProbe()].join("\n")
       })
     );
-    await page.goto(addr + (webgl ? "?here3d=webgl" : ""), { waitUntil: "domcontentloaded" });
+    const params = new URLSearchParams();
+    if (webgl) params.set("here3d", "webgl");
+    if (!walking) params.set("walk3d", "off");
+    await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
     await page.evaluate(() => GridWildHerePanel.open());
     await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
@@ -141,6 +146,11 @@ async function main() {
     await page.waitForFunction(
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
+    if (walking) {
+      await require("./walk-simulator/test-here")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     // Exercise real pointer input and the normal puck restore path outside the timing loop.
     const moving = webgl ? "[data-character]" : '[data-layer="terrain"] polygon';
     const attribute = webgl ? "data-yaw" : "points";
@@ -288,6 +298,7 @@ async function main() {
             // would remove and reattach the canvas on every sample.
             for (const pass of ["before", "after"]) {
               const draw = pass === "before" ? ref : now;
+              if (!draw) continue;
               draw(0, 48, 1, false);
               for (let i = 0; i < 11; i++) {
                 await frame();

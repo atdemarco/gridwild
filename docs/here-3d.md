@@ -106,7 +106,39 @@ The widest full-screen view draws up to 36 nearby footprints when Buildings
 is enabled. The inset is cleared on entry to full-screen mode so its hidden
 SVG definitions cannot intercept sky gradients and other fragment references.
 
-## Checks and rollback
+## Full-screen walking
+
+Open Here, turn on 3D and enter full-screen with GPS lock enabled. Walking
+applies to the unselected full-screen view. The inset and selections retain
+their inspection camera. Drag with one finger to orbit and tilt, or pinch to
+zoom. After about three seconds of walking, the camera eases back behind the
+explorer over 850 ms. A two-finger drag pans the map and releases location
+lock. Tap the existing GPS control to follow again.
+
+`gw-here-walk.js` filters positions in fractional grid coordinates, accounting
+for latitude when converting movement to meters. It rejects fixes with reported
+uncertainty above 40 m and ignores small displacements relative to accuracy.
+It interpolates accepted fixes without predicting future positions. Large
+jumps and long gaps reset movement. The camera follows compass updates by
+the shorter arc through north. Without a heading the explorer starts in the
+three-quarter pose and turns with sustained travel. The visual position never
+changes observation coordinates, fog credit, geofences or quest eligibility.
+
+The two renderers share the same walking pose. WebGL translates the existing
+terrain buffer with a uniform. Cached voxel poses alternate which boot is
+planted, then settle to a static standing pose. The animation stops at rest,
+when the page is hidden, or on exit. Reduced motion skips interpolation and
+animated steps. No new GPS watch is installed.
+
+For a local preview run `npm run dev:walk` and open `http://localhost:8891/`.
+Hold W or an arrow key to walk. Use `?here3d=webgl` to try accelerated terrain.
+Run `node scripts/test-here-3d-browser.js --walking` with Chrome and
+`playwright-core` on the module path, optionally adding `--webgl`.
+Use `?walk3d=off` to compare against the previous camera on either renderer.
+On a clean working tree, switch to `codex/here-3d-landscape` to return to
+commit `2fdfa8983` or to `codex/here-3d-walking` to resume Phase 6.
+
+## Landscape checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or
 `npm test` for the full suite. With Chrome and `playwright-core` available,

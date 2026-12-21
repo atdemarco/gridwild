@@ -846,6 +846,8 @@ function applyCompassHeading(headingDeg, source = "unknown") {
   updateUserMarkerHeading(lastHeading);
   applyMapRotation(lastHeading, { source });
   if (lastAcceptedHeading === null) window.dispatchEvent(new CustomEvent("gwCompassReady"));
+  if (window.GridWildHerePanel?.isImmersed?.())
+    window.dispatchEvent(new CustomEvent("gwHereHeading", { detail: lastHeading }));
 }
 
 function headingFromDeviceOrientation(event) {
