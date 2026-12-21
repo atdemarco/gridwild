@@ -2676,7 +2676,7 @@
   }
 
   function drawHereMaps(mapEl, bounds, selection, cameraOnly = false) {
-    // The 3D puck hides the whole panel. Keep its last inset until it reopens.
+    // The puck hides the whole panel. Rebuild the inset only when it reopens.
     if (!hereMap3dImmersed || !mapEl.closest("[hidden]")) {
       syncHereMapClasses(mapEl);
       if (hereInsetShows3d()) {
@@ -3619,8 +3619,11 @@
       hereMap3dPointers.clear();
     }
     hereMap3dImmersed = next;
-    if (next) showHere3dPuck();
-    else {
+    if (next) {
+      // SVG fragment IDs are document-wide. A hidden inset can steal the
+      // immersive sky gradient, tree symbols and road label paths.
+      if (showHere3dPuck()) document.getElementById("gwHereMap")?.replaceChildren();
+    } else {
       hideHere3dPuck({ suppressDismiss: true });
       syncHereImmersiveViewport();
     }

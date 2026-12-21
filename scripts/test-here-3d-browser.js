@@ -131,6 +131,11 @@ async function main() {
     await page.waitForSelector("[data-here-3d-immerse]", { state: "attached" });
     await page.evaluate(() => document.querySelector("[data-here-3d-immerse]").click());
     await page.waitForSelector("#gwHereImmersiveViewport svg");
+    const checkSky = async () => {
+      assert.equal(await page.locator("#gwHereSkyGradient").count(), 1);
+      assert.equal(await page.locator("#gwHereImmersiveViewport #gwHereSkyGradient").count(), 1);
+    };
+    await checkSky();
     await page.waitForFunction(
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
@@ -155,6 +160,7 @@ async function main() {
     await page.evaluate(() => document.querySelector("[data-here-3d-reset]").click());
     await page.evaluate(() => GridWildHerePanel.setImmersed(true));
     await page.waitForSelector("#gwHereImmersiveViewport svg");
+    await checkSky();
     for (const z of [19, 18, 17]) {
       await page.evaluate((z) => map.setZoom(z, { animate: false }), z);
       await page.waitForTimeout(2200);
