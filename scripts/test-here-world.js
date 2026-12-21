@@ -111,6 +111,20 @@ test("cached geometry follows replaced tile points and grid projection changes",
   assert.deepEqual(original.buildings[0].ring[0], point(-1, -1));
 });
 
+test("nearby houses get the available building slots before distant blocks", () => {
+  const input = fixture();
+  input.features.buildings.unshift({
+    id: 2,
+    tags: { building: "yes" },
+    points: square(1).map(({ ix, iy }) => point(ix, iy + 4))
+  });
+  input.featureTier.buildingScale = 0.01;
+  const world = build(input);
+  assert.deepEqual(world.buildings.map((b) => b.id), [1, 2]);
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  assert.equal(render(world, view).match(/data-layer="buildings"/g).length, 1);
+});
+
 test("quest regions deduplicate, clip to loaded cells and keep disjoint groups separate", () => {
   const input = fixture();
   assert.equal(build(input).questRegions[0].cells.length, 9);
@@ -254,6 +268,25 @@ test("GPU layers preserve the sky, camera, quest, buildings and character while 
   assert.match(overlay, /data-character="Chickadee"/);
   assert.doesNotMatch(overlay, /data-layer="(terrain|ground-surface)"/);
   assert.match(render(world, view), /data-layer="terrain"/);
+});
+
+test("distant ground and cached heat extend independently of camera and local detail", () => {
+  const input = fixture();
+  const view = { w: 220, h: 150, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  const before = {}, after = {};
+  render(build(input), view, before);
+  input.groundBounds = { minIx: -100, maxIx: 100, minIy: -100, maxIy: 100 };
+  input.cells.push({ ix: 0, iy: 8, key: "0,8", metrics: { count: 3 } });
+  const world = build(input);
+  render(world, view, after);
+  assert.deepEqual(after.camera, before.camera);
+  assert.equal(world.cells[1].heat.heatVisible, true);
+  assert.equal(world.cells[1].osm, null);
+  assert.equal(world.cells[1].tree, null);
+  const mesh = geometry(world);
+  assert.ok(mesh.data[0] <= -100 && mesh.ground <= 1024);
+  assert.equal(mesh.data.length / 12 - mesh.ground, 2);
+  assert.equal(render(world, view).match(/data-layer="terrain"/g).length, 2);
 });
 
 test("the WebGL drawing buffer stays within phone limits in either orientation", () => {

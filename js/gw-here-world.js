@@ -505,6 +505,7 @@
         rows.push({
           id: feature.id,
           name: osmFeatureName(feature.tags) || "OSM building",
+          distance: distanceFromCamera(center.ix, center.iy),
           heightM,
           roofShape: feature.tags?.["roof:shape"],
           seed: stableHash(feature.id ?? `${center.ix},${center.iy}`),
@@ -514,7 +515,9 @@
           winding: Math.sign(areaSigned) || 1
         });
       }
-      return rows;
+      // The renderer spends its budget on visible footprints in this order.
+      // Tile iteration order can put an entire distant block ahead of the player.
+      return rows.sort((a, b) => a.distance - b.distance);
     }
 
     function surfaces(features, limit, pointLimit, padding) {
@@ -674,7 +677,17 @@
     let maxCount = 1;
     const cells = input.cells.map((item) => {
       const { ix, iy, key, metrics } = item;
-      const osm = priors && !cull3dDetailCell(item) ? input.readPrior(ix, iy) : null;
+      // The extra heat ring should not multiply per-cell searches or plant
+      // fallback trees over distant heat. Keep those within the original frame.
+      const osm =
+        priors &&
+        ix >= renderBounds.minIx &&
+        ix <= renderBounds.maxIx &&
+        iy >= renderBounds.minIy &&
+        iy <= renderBounds.maxIy &&
+        !cull3dDetailCell(item)
+          ? input.readPrior(ix, iy)
+          : null;
       const land = osm?.landuseClass;
       const seed = land ? stableHash(key) : 0;
       const tree =
@@ -699,6 +712,7 @@
     return {
       renderBounds,
       featureRenderBounds,
+      groundBounds: input.groundBounds || featureRenderBounds,
       gridSizeM,
       cameraCell,
       centerCell: input.centerCell,

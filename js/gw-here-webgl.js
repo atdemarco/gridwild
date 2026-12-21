@@ -83,7 +83,7 @@
   // Subtract the camera anchor before converting large grid indices to float32.
   function geometry(world) {
     const art = landscape.create(world.look, world.sky);
-    const { cells, featureRenderBounds: b, cameraCell: origin, elevation, detail } = world;
+    const { cells, groundBounds: b, cameraCell: origin, elevation, detail } = world;
     const span = Math.max(b.maxIx - b.minIx, b.maxIy - b.minIy) + 1;
     const step = Math.max(2, Math.ceil(span / 28));
     const data = new Float32Array((cells.length + 32 * 32) * stride);

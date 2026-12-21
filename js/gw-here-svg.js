@@ -844,7 +844,7 @@
 
     function renderGroundSurface() {
       // Cover the buffered roads and buildings without extending heat beyond the data.
-      const area = featureRenderBounds;
+      const area = world.groundBounds;
       const maxDim = Math.max(area.maxIx - area.minIx, area.maxIy - area.minIy) + 1;
       const step = Math.max(2, Math.ceil(maxDim / 28));
       const pad = step;
@@ -1645,7 +1645,15 @@
       : sorted
           .map((item) => {
             const poly = terrainCellPolygon(item.ix, item.iy);
-            if (!isVisiblePoly(poly)) return "";
+            // Cells need only a stroke margin, unlike buildings and labels.
+            // Reject complete offscreen quads, keeping ones crossing an edge.
+            if (
+              poly.every((p) => p.x < -2) ||
+              poly.every((p) => p.x > w + 2) ||
+              poly.every((p) => p.y < -2) ||
+              poly.every((p) => p.y > h + 2)
+            )
+              return "";
             const { fill, alpha, selected, fogAlpha, landTint, elevationDeltaM, count, highlight } =
               terrainStyle(item, world);
             const elevationTint =

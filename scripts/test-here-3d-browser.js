@@ -4,6 +4,7 @@
 // Append --webgl for accelerated terrain against the specified SVG baseline.
 // --landscape compares the same backend across art revisions, checking
 // unchanged map overlays on flat terrain and avatar identity on slopes.
+// --coverage compares the explorer's projection while mapped extents change.
 // The local walk simulator reads public map tiles and uses a disposable account.
 /* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
 const fs = require("node:fs");
@@ -15,7 +16,8 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv[2];
 const webgl = process.argv.includes("--webgl");
-const landscape = process.argv.includes("--landscape");
+const coverage = process.argv.includes("--coverage");
+const landscape = coverage || process.argv.includes("--landscape");
 const current = fs.readFileSync(file, "utf8");
 const atBaseline = (path) =>
   execFileSync("git", ["show", baseline + ":" + path], { encoding: "utf8" });
@@ -165,7 +167,7 @@ async function main() {
       await page.evaluate((z) => map.setZoom(z, { animate: false }), z);
       await page.waitForTimeout(2200);
       const report = await page.evaluate(
-        async ({ compareWorld, webgl, landscape }) => {
+        async ({ compareWorld, webgl, landscape, coverage }) => {
           const scene = document.querySelector("#gwHereImmersiveViewport");
           const inset = document.getElementById("gwHereMap");
           const ref = window.drawReference,
@@ -183,6 +185,7 @@ async function main() {
               .length
           };
           const snapshot = (el, hills) => {
+            if (coverage) return el.querySelector("[data-character]").outerHTML;
             if (landscape) {
               const player = el.querySelector("[data-character]");
               if (!player) throw Error("Missing character");
@@ -261,6 +264,20 @@ async function main() {
             ? Number(scene.querySelector("canvas").dataset.cells)
             : scene.querySelectorAll('[data-layer="terrain"]').length;
           stats.avatar = !!scene.querySelector('[aria-label="Avatar in viewport"]');
+          stats.drawnBuildings = scene.querySelectorAll('[data-layer="buildings"]').length;
+          if (stats.zoom === 17 && (!stats.drawnBuildings || stats.drawnBuildings > 36))
+            throw Error("Expected a limited set of nearby buildings in the wide view");
+          if (stats.zoom === 19) {
+            now(0, 48, 0.55, false);
+            const pulledBack = webgl
+              ? Number(scene.querySelector("canvas").dataset.cells)
+              : scene.querySelectorAll('[data-layer="terrain"]').length;
+            if (
+              pulledBack <= stats.terrain ||
+              (webgl && (stats.terrain !== 961 || pulledBack !== 2601))
+            )
+              throw Error("3D zoom did not extend the close heat grid");
+          }
           compare(83, 27, 0.84, true);
           compare(233, 67, 1.45, false);
           compare(137, 61, 1.25, false, "immersive", true);
@@ -292,7 +309,7 @@ async function main() {
             }
           return { ...stats, beforeMs: median(samples.before), currentMs: median(samples.after) };
         },
-        { compareWorld: process.argv.includes("--compare-world"), webgl, landscape }
+        { compareWorld: process.argv.includes("--compare-world"), webgl, landscape, coverage }
       );
       console.log(report);
       assert.ok(report.hidden && report.avatar && report.terrain > 0);

@@ -174,7 +174,7 @@
       maxSpanCells: HERE_3D_CAMERA.maxAutoViewCells,
       fetchProfile: "detail",
       includeCellPriors: false,
-      showBuildings: false,
+      showBuildings: true,
       showBarriers: false,
       showGroundDetails: false,
       showLinear: true,
@@ -189,7 +189,7 @@
       maxWaterPoints: 64,
       maxLinearFeatures: 110,
       maxLinearSegments: 180,
-      buildingScale: 0,
+      buildingScale: 0.28,
       treeScale: 0.55,
       maxOsmCells: HERE_3D_OSM_MAX_REQUEST_CELLS
     }
@@ -2082,6 +2082,15 @@
     return hudFov.expanded ? squareBoundsAround(bounds, hudFov.spanCells) : bounds;
   }
 
+  // Sample a wider ring from the HUD's local data without changing the camera,
+  // the Here report/selection, or the area requested from the map services.
+  function here3dHeatBounds(frame, selection, hudFov) {
+    if (selection) return frame;
+    const span = Math.max(31, hudFov.spanCells);
+    const zoomOut = clamp((1 - hereMap3dZoom) / (1 - HERE_3D_CAMERA.minZoom), 0, 1);
+    return squareBoundsAround(frame, span + zoomOut * 20);
+  }
+
   function loadHereElevationCache() {
     if (hereElevationCacheLoaded) return;
     hereElevationCacheLoaded = true;
@@ -2468,14 +2477,18 @@
     });
     const lightweightMotion = options.lightweightMotion === true || here3dUsesLightweightMotion();
     const renderBounds = here3dRenderBoundsFor(bounds, selectedContext, hudFov);
-    const cells = api.cellsForBounds(renderBounds, { includeBounds: false });
+    const heatBounds = here3dHeatBounds(renderBounds, selectedContext, hudFov);
+    const cells = api.cellsForBounds(heatBounds, { includeBounds: false });
     const selectedBounds = selectionBounds(selectedContext);
     const selectedKeys = selectionKeySet(selectedContext);
     const gridSizeM = Number(api.gridSizeM) || 1;
     const renderLatLngBounds = api.boundsToLatLngBounds?.(renderBounds) || null;
-    const featureRenderBounds = here3dFeatureBoundsFor(renderBounds, featureTier, {
-      largeFrame: largeFeatureFrame
-    });
+    const featureRenderBounds = largeFeatureFrame
+      ? here3dFeatureBoundsFor(renderBounds, featureTier, { largeFrame: true })
+      : heatBounds;
+    // The distant apron uses only coarse terrain. Keep mesh density bounded
+    // independently of the size of the heat grid and the feature request.
+    const groundBounds = expandCellBounds(featureRenderBounds, 24);
     const featureLatLngBounds =
       api.boundsToLatLngBounds?.(featureRenderBounds) || renderLatLngBounds;
     const userCell = api.currentUserCell?.();
@@ -2512,10 +2525,14 @@
     );
     const flags = window.__gwState || {};
     const heatStats = buildHereHeatZStats(cells);
-    const nearby = api.boundsToLatLngBounds?.(expandCellBounds(featureRenderBounds, 2));
+    const buildingBounds = featureTier.id === "wide"
+      ? squareBoundsAround(renderBounds, 51)
+      : featureRenderBounds;
+    const nearby = api.boundsToLatLngBounds?.(expandCellBounds(buildingBounds, 2));
     const world = window.GridWildHereWorld.build({
       renderBounds,
       featureRenderBounds,
+      groundBounds,
       gridSizeM,
       cameraCell,
       centerCell,

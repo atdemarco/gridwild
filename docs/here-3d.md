@@ -92,15 +92,33 @@ Windows and cast building shadows are omitted during gestures. Nearby details
 are budgeted and foreground obstructions fade around the avatar. No additional
 map requests or persistent rendering loop are required.
 
+## Viewing distance
+
+The camera and Here report retain their original bounds. Outside an explicit
+selection the 3D heat grid reads at least 31 × 31 cells from the HUD's local
+data. Pulling the camera back adds up to 20 cells across, capped at 101 × 101.
+WebGL reuses its grid during a pinch and updates coverage when the gesture
+settles. The ground extends another 24 cells past the feature area on each
+side using a coarse mesh. Empty ground does not imply an absence of sightings.
+
+Buildings are drawn nearest first for budgeting, then painted back to front.
+The widest full-screen view draws up to 36 nearby footprints when Buildings
+is enabled. The inset is cleared on entry to full-screen mode so its hidden
+SVG definitions cannot intercept sky gradients and other fragment references.
+
 ## Checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or
 `npm test` for the full suite. With Chrome and `playwright-core` available,
-run `node scripts/test-here-3d-browser.js 272428c13 --landscape` for comparison
-against Phase 4. It compares avatar identity and yaw on simulated slopes, and
+run `node scripts/test-here-3d-browser.js HEAD --landscape` for comparison
+against the last commit when changing materials. It compares avatar identity
+and yaw on simulated slopes, and
 unchanged road geometry, water, patch outlines, quest and player overlays on
 flat ground. Omit `--landscape` for exact comparisons with a matching art revision.
 Timings include the DOM update and exclude the subsequent browser paint.
+Use `node scripts/test-here-3d-browser.js aab868a4e --coverage` to compare
+explorer placement with the previous extent and check wide buildings, heat
+coverage and the sky when entering and restoring full-screen mode.
 Append `--webgl` to test at device scale factor 3 and time consecutive camera
 movements on the GPU terrain backend. It also checks rotation and forced
 context loss. Desktop emulation cannot establish phone frame rate or energy use.
