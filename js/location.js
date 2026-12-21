@@ -75,6 +75,11 @@ function timeLocationVerbose(label, fn, detail = null) {
 
 function setUserLocation(lat, lng, accuracyMeters) {
   return timeLocationVerbose("setUserLocation", () => {
+    if (window.GridWildHeading?.locate(lat, lng) && compassReading?.magnetic &&
+        Date.now() - compassSourceSeenAt[compassReading.source] <= COMPASS_SOURCE_ACTIVE_MS) {
+      // A direction event can arrive before the first physical fix.
+      applyCompassHeading(compassReading, true);
+    }
     window.__gwLastUserLocation = {
       lat: Number(lat),
       lng: Number(lng),
@@ -136,6 +141,11 @@ let compassDeniedToastShown = false;
 let compassPreferredSource = null;
 let lastCompassAcceptedAt = 0;
 let compassSourceSeenAt = {};
+let compassReading = null;
+let gpsCourse = null;
+let gpsCourseAt = 0;
+let relativeIgnored = false;
+let compassSettleTimer = null;
 
 const COMPASS_HEADING_SMOOTHING = 0.18;
 const COMPASS_HEADING_DEADBAND_DEG = 2.5;
@@ -812,26 +822,39 @@ function shouldPreferCompassSource(source, now = Date.now()) {
   return false;
 }
 
-function applyCompassHeading(headingDeg, source = "unknown") {
-  if (!Number.isFinite(headingDeg)) return;
+// Some devices stop emitting after a turn. Finish smoothing once the
+// sensor goes quiet, including readings inside the 80 ms throttle.
+function scheduleCompassSettle() {
+  if (compassSettleTimer !== null) return;
+  compassSettleTimer = setTimeout(() => {
+    compassSettleTimer = null;
+    if (compassReading && headingDeltaDeg(lastHeading, compassReading.heading) >= COMPASS_HEADING_DEADBAND_DEG)
+      applyCompassHeading(compassReading, true);
+  }, 300);
+}
 
+function applyCompassHeading(reading, rebase = false) {
+  const { source } = reading;
   const now = Date.now();
-  markCompassSourceSeen(source, now);
+  const stale = !compassSourceSeenAt[source] || now - compassSourceSeenAt[source] > COMPASS_SOURCE_ACTIVE_MS;
+  if (!rebase) markCompassSourceSeen(source, now);
   if (!shouldPreferCompassSource(source, now)) {
-    logCompassSourceDecision(source, headingDeg, "ignored", "preferred-source-active");
+    logCompassSourceDecision(source, reading.raw, "ignored", "preferred-source-active");
     return;
   }
 
-  const normalizedHeading = normalizeHeading(headingDeg);
+  compassReading = window.GridWildHeading.resolve(reading);
+  const normalizedHeading = compassReading.heading;
   const lastAcceptedHeading = Number.isFinite(lastHeading) ? lastHeading : null;
-
-  if (lastAcceptedHeading !== null) {
+  const immediate = rebase || stale || source !== compassPreferredSource || lastAcceptedHeading === null;
+  if (!immediate) {
     const delta = headingDeltaDeg(normalizedHeading, lastAcceptedHeading);
     if (delta < COMPASS_HEADING_DEADBAND_DEG) {
       logCompassSourceDecision(source, normalizedHeading, "ignored", "deadband");
       return;
     }
     if (now - lastCompassAcceptedAt < COMPASS_HEADING_MIN_UPDATE_MS) {
+      scheduleCompassSettle();
       logCompassSourceDecision(source, normalizedHeading, "ignored", "min-update-interval");
       return;
     }
@@ -839,7 +862,12 @@ function applyCompassHeading(headingDeg, source = "unknown") {
 
   compassPreferredSource = source;
   lastCompassAcceptedAt = now;
-  lastHeading = smoothHeading(normalizedHeading);
+  lastHeading = immediate ? normalizedHeading : smoothHeading(normalizedHeading);
+  if (compassSettleTimer !== null) clearTimeout(compassSettleTimer);
+  compassSettleTimer = null;
+  if (!immediate && headingDeltaDeg(lastHeading, normalizedHeading) >= COMPASS_HEADING_DEADBAND_DEG) {
+    scheduleCompassSettle();
+  }
   window.__gwCompassHeading = lastHeading;
   window.__gwCompassSource = source;
   logCompassSourceDecision(source, normalizedHeading, "accepted", "heading-update");
@@ -850,41 +878,21 @@ function applyCompassHeading(headingDeg, source = "unknown") {
     window.dispatchEvent(new CustomEvent("gwHereHeading", { detail: lastHeading }));
 }
 
-function headingFromDeviceOrientation(event) {
-  // Some browsers emit an empty event with null readings. Only a real
-  // zero is north. Number(null) would turn an unavailable sensor into one.
-  const webkitHeading = event.webkitCompassHeading;
-  if (Number.isFinite(webkitHeading)) {
-    return {
-      heading: normalizeHeading(webkitHeading),
-      source: "webkitCompassHeading"
-    };
-  }
-
-  const alpha = event.alpha;
-  if (!Number.isFinite(alpha)) return null;
-
-  return {
-    heading: normalizeHeading(360 - alpha),
-    source: event.type || "deviceorientation"
-  };
-}
-
 function handleDeviceOrientation(event) {
-  const reading = headingFromDeviceOrientation(event);
-  if (!reading) return;
-
-  applyCompassHeading(reading.heading, reading.source);
+  const reading = window.GridWildHeading?.orientation(event);
+  if (reading) applyCompassHeading(reading);
+  else if (Number.isFinite(event.alpha) && !event.absolute) relativeIgnored = true;
 }
 
 function updateHeadingFromGps(headingDeg, speed) {
-  if (compassListenersAttached) return;
-  if (!Number.isFinite(headingDeg)) return;
-
-  const metersPerSecond = Number(speed);
-  if (Number.isFinite(metersPerSecond) && metersPerSecond < 0.5) return;
-
-  applyCompassHeading(headingDeg, "gps");
+  const moving = !Number.isFinite(speed) || speed >= 0.5;
+  gpsCourse = moving && Number.isFinite(headingDeg) && headingDeg >= 0 && headingDeg < 360
+    ? headingDeg : null;
+  gpsCourseAt = Date.now();
+  // Travel is already referenced to true north. An attached listener alone
+  // does not guarantee a usable compass. Source priority handles live sensors.
+  if (gpsCourse !== null && window.GridWildHeading)
+    applyCompassHeading({ raw: gpsCourse, source: "gps", magnetic: false });
 }
 
 function attachCompassListeners() {
@@ -897,6 +905,13 @@ function attachCompassListeners() {
 }
 
 function stopCompassTracking() {
+  clearTimeout(compassSettleTimer);
+  compassSettleTimer = null;
+  compassReading = compassPreferredSource = lastHeading = gpsCourse = null;
+  compassSourceSeenAt = {};
+  relativeIgnored = false;
+  window.__gwCompassHeading = window.__gwCompassSource = null;
+  window.GridWildHeading?.reset();
   if (!compassListenersAttached) return;
 
   window.removeEventListener("deviceorientationabsolute", handleDeviceOrientation, true);
@@ -1061,6 +1076,9 @@ function getCompassState() {
     active: compassListenersAttached,
     permission: compassPermissionState,
     heading: lastHeading,
+    reading: compassReading && { ...compassReading },
+    gpsCourse: Date.now() - gpsCourseAt <= 10000 ? gpsCourse : null,
+    relativeIgnored,
     source: window.__gwCompassSource || null,
     mode: compassOrientationMode(),
     targetMode: targetCompassOrientationMode(),

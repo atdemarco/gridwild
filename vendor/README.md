@@ -3,6 +3,12 @@
 These files are checked in so GridWild can boot and render maps without relying
 on public JavaScript CDNs during demos or production traffic.
 
+- `wmm2025.js` uses [geomagnetism 0.2.0](https://github.com/naturalatlas/geomagnetism)
+  (Apache-2.0, included license) and only the [WMM2025](https://www.ncei.noaa.gov/products/world-magnetic-model)
+  coefficients. Replace before January 2030. To regenerate from the project root,
+  run `npm install --prefix .netlify/compass-tools --ignore-scripts --no-audit --no-fund --no-save geomagnetism@0.2.0 esbuild@0.25.12`
+  then `node scripts/build-compass-model.js`. The regular build needs neither package.
+
 - `leaflet/`: Leaflet 1.9.4 CSS, JavaScript, and default marker images from
   `https://unpkg.com/leaflet@1.9.4/dist/`.
 - `protomaps-leaflet/`: Protomaps Leaflet browser bundle from

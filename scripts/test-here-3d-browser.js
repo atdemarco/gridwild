@@ -6,6 +6,7 @@
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
+// --compass checks Android readings in the shared HUD and Here camera.
 // --interactive checks full-screen picking and actions with the same simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
 /* global window, document, map, CustomEvent, requestAnimationFrame, GridWildHerePanel, GridWildOsmFeaturesLayer */
@@ -18,6 +19,7 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
+const compass = process.argv.includes("--compass");
 const interactive = process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
 const coverage = process.argv.includes("--coverage");
@@ -108,6 +110,7 @@ async function main() {
       headless: true
     });
     const page = await browser.newPage({
+      ...(compass ? { userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36" } : {}),
       isMobile: true,
       hasTouch: true,
       deviceScaleFactor: webgl ? 3 : 1,
@@ -130,8 +133,9 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
-    if (!walking && !interactive) {
+    if (!walking && !interactive && !compass) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
@@ -148,6 +152,11 @@ async function main() {
       assert.equal(await page.locator("#gwHereImmersiveViewport #gwHereSkyGradient").count(), 1);
     };
     await checkSky();
+    if (compass) {
+      await require("./walk-simulator/test-compass")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.waitForFunction(
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
