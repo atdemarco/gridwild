@@ -564,10 +564,14 @@
     }
 
     function renderQuestTarget3d(regions) {
-      if (!regions.length) return "";
-
-      const primary = regions[0];
-      const tether = renderQuestTargetTether(primary);
+      const navigation = view.navigation;
+      const target = navigation?.destination;
+      if (!regions.length && !target) return "";
+      const primary = target
+        ? { cx: target.ix, cy: target.iy, cells: regions.find((region) =>
+            region.keySet.has(questCellKey(Math.floor(target.ix), Math.floor(target.iy))))?.cells || [] }
+        : regions[0];
+      const tether = navigation ? "" : renderQuestTargetTether(primary);
       const groundMarkup = regions
         .map((region, regionIndex) => {
           const fillOpacity = regionIndex === 0 ? 0.18 : 0.12;
@@ -591,6 +595,9 @@
         })
         .join("");
 
+      const area = world.groundBounds;
+      if (navigation && (!target || target.ix < area.minIx || target.ix > area.maxIx + 1 ||
+          target.iy < area.minIy || target.iy > area.maxIy + 1)) return groundMarkup;
       const baseZ = terrainZAt(primary.cx, primary.cy, 0.34);
       const beamHeight = clamp(5.2 + Math.sqrt(primary.cells.length) * 0.55, 6.4, 14.5);
       const base = project(primary.cx, primary.cy, baseZ);
@@ -600,7 +607,7 @@
         7,
         largeFeatureFrame ? 24 : 16
       );
-      const label =
+      const label = navigation ? "Quest destination" :
         primary.cells.length === 1
           ? "1 target cell"
           : `${primary.cells.length} connected target cells`;
@@ -1819,6 +1826,7 @@
         ${patchOutlines}
         ${distance?.roads || ""}${osmLines}
         ${niches}
+        ${view.navigation?.render(project) || ""}
         ${buildings}
         ${trees}
         ${roadLabels}

@@ -6,6 +6,7 @@
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
+// --quests checks the navigation HUD, route fallback and simulated arrival.
 // --distance exercises the settings slider and bounded full-screen tile requests.
 // --life compares the fine HUD and Here after a live change to Dominant Life.
 // --compass checks Android readings in the shared HUD and Here camera.
@@ -21,6 +22,7 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
+const quests = process.argv.includes("--quests");
 const compass = process.argv.includes("--compass");
 const interactive = process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
@@ -137,7 +139,7 @@ async function main() {
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
-    if (!walking && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (!walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
@@ -257,6 +259,11 @@ async function main() {
       assert.equal(await page.evaluate(() => window.localStorage.getItem("gw_here_render_distance")), "0");
       assert.deepEqual(errors, []);
       console.log({ webgl, standard, far, horizon });
+      return;
+    }
+    if (quests) {
+      await require("./walk-simulator/test-navigation")(page, webgl);
+      assert.deepEqual(errors, []);
       return;
     }
     if (walking) {

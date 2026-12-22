@@ -156,6 +156,32 @@ The widest full-screen view draws up to 36 nearby footprints when Buildings
 is enabled. The inset is cleared on entry to full-screen mode so its hidden
 SVG definitions cannot intercept sky gradients and other fragment references.
 
+## Quest navigation in full-screen 3D
+
+For a location-based quest, tap the compact top banner to open Quest Status.
+The arrow points from your GPS position toward the quest destination relative
+to the camera heading. The distance is straight-line distance to that point,
+including when a route is shown. The arrow does not give turn instructions.
+The solid line follows the existing Smart Quest Route. The dashed fallback
+shows a bearing only and can cross obstacles. Panning and orbiting never
+change the GPS position used for arrival.
+
+At the target, use **Observe** for the usual photo capture flow or **Identify**
+for an identification quest. Entering a target does not claim evidence or
+complete the quest. The normal quest HUD returns on leaving full screen.
+Anywhere quests, the inset and explicit selections retain their original HUD.
+
+The optional `gw-here-navigation.js` module reads the quest layer's selected
+target, arrival test and cached route. It never requests directions. Route
+points and patch outlines are clipped to local terrain and sampled with
+budgets of 192 and 320 vertices, respectively. Both rendering backends use
+the same projected SVG paths. Add `?quests3d=off` to disable this extension.
+
+In the localhost walking simulator, expand **Simulated GPS** and select
+**Demo quest**. Walk north with W or ↑ into the 9×9 target, then use
+**End demo quest** to clear it. Run `node scripts/test-here-3d-browser.js --quests`
+with and without `--webgl` to exercise a mocked route and arrival actions.
+
 ## Full-screen walking
 
 Open Here, turn on 3D and enter full-screen with GPS lock enabled. Walking

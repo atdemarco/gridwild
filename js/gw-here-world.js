@@ -302,6 +302,7 @@
     }
     function questTargetCellsFor3d(target) {
       if (!target || target.mode === "anywhere") return [];
+      const area = input.questBounds || renderBounds;
 
       const rawCells =
         target.mode === "target_set"
@@ -335,10 +336,10 @@
         const iy = Math.floor(Number(cell?.iy));
         if (!Number.isFinite(ix) || !Number.isFinite(iy)) continue;
         if (
-          ix < renderBounds.minIx ||
-          ix > renderBounds.maxIx ||
-          iy < renderBounds.minIy ||
-          iy > renderBounds.maxIy
+          ix < area.minIx ||
+          ix > area.maxIx ||
+          iy < area.minIy ||
+          iy > area.maxIy
         ) {
           continue;
         }

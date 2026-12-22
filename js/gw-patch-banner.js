@@ -74,7 +74,7 @@
 
   // Watch the actual HUD dimensions. The quest chip and party HUD mount on demand.
   const topItems =
-    ".gw-topbar-left, .gw-topbar-right, #gwConnectionButton, .gw-active-quest-chip, .gw-player-inbox-pill";
+    ".gw-topbar-left, .gw-topbar-right, #gwConnectionButton, .gw-active-quest-chip, #gwHereNavigation, .gw-player-inbox-pill";
   const bottomItems = "#gwActivePartyHud, .gw-bottomnav, #btnCamera";
   function position() {
     if (root.hidden) return;

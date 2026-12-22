@@ -22,6 +22,8 @@
     ? null : window.GridWildHereDistance;
   const distanceProfile = () => hereDistance?.profile(window.GridWildRenderDistance?.level());
   let heatRequest = null;
+  const navigation = new URLSearchParams(window.location.search).get("quests3d") === "off"
+    ? null : window.GridWildHereNavigation?.create(latLngToGridPoint);
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
@@ -2591,7 +2593,9 @@
         title: patchTitle(row.patch),
         stats: patch3dStatsText(row.patch)
       })),
-      questTarget: activeQuestTarget(),
+      questTarget: immersive && navigation && !selectedContext && activeQuestTarget()?.mode === "patch_polygon"
+        ? null : activeQuestTarget(),
+      questBounds: immersive && navigation && !selectedContext ? groundBounds : null,
       niches: lightweightMotion ? [] : overlappingNiches(renderBounds)
     });
     if (distance) {
@@ -2750,6 +2754,10 @@
     if (walk && scene) {
       scene.view.walk = walk;
       walkSession.view = scene.view;
+    }
+    if (immersive && navigation) {
+      if (selection || !scene) navigation.stop();
+      else scene.view.navigation = navigation.frame(scene.world, scene.view);
     }
     if (immersive && interactions && scene) scene.view.interactive = interactions.frame(host, scene);
     if (backend && scene) {
@@ -3781,6 +3789,7 @@
     const next = immersed === true && hereMap3dEnabled;
     if (!next) {
       cancelHereHeat();
+      navigation?.stop();
       interactions?.stop();
       stopWalkCamera();
       terrainScene = null;
@@ -5471,6 +5480,17 @@
       else scheduleRefresh(200);
     });
     window.addEventListener("gridwild:selectionchange", () => scheduleRefresh(10));
+    if (navigation) {
+      const refreshNavigation = () => {
+        if (!herePanelOpen || !hereMap3dEnabled) return;
+        const targetChanged = navigation.invalidate();
+        if (targetChanged || (hereMap3dImmersed && !walkSession)) scheduleHereMapOnlyRefresh();
+        else if (walkSession) queueWalkFrame();
+      };
+      window.addEventListener("gwQuestNavigationChanged", refreshNavigation);
+      window.addEventListener("offline", refreshNavigation);
+      window.addEventListener("online", refreshNavigation);
+    }
     window.addEventListener("gridwild:filterschange", () => {
       cancelHereHeat();
       scheduleRefresh(10);

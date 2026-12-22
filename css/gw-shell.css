@@ -1909,6 +1909,76 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   gap: 1px;
 }
 
+/* Full-screen navigation takes the quest chip's place without changing
+   the player's collapsed/expanded preference on the 2D HUD. */
+.gw-here-guiding .gw-active-quest-chip,
+.gw-here-guiding .gw-hud-raise-tab-quest {
+  display: none !important;
+}
+#gwHereNavigation {
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  max-width: calc(100vw - 28px);
+  z-index: 1420;
+  color: #ffe2a0;
+  background: linear-gradient(#34281df7, #17130ff7);
+  border: 1px solid #b48a53;
+  border-radius: 26px;
+  box-shadow: 0 4px 12px #160d0644, inset 0 1px #ffe1ab35;
+}
+#gwHereNavigation button {
+  padding: 4px 15px;
+  min-height: 46px;
+  border: none;
+  border-radius: 24px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#gwHereNavigation .gw-nav-status {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  line-height: 1.35;
+}
+#gwHereNavigation svg {
+  flex: none;
+}
+#gwHereNavigation span, #gwHereNavigation strong {
+  display: block;
+  min-width: 0;
+  max-width: 188px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#gwHereNavigation strong {
+  font-size: 13px;
+  color: #fff1d3;
+}
+#gwHereNavigation.is-arrived {
+  border-color: #81d4af;
+  color: #9ceac8;
+}
+#gwHereNavigation .gw-nav-action {
+  margin: 2px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 800;
+  background: linear-gradient(#ffe19a, #d6a453);
+  color: #302013;
+}
+
 .gw-render-distance {
   margin: 8px 0;
   padding: 8px 0 10px;

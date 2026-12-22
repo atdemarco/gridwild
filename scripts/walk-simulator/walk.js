@@ -38,6 +38,14 @@
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input, options) => {
     const url = new URL(input.url || input, location.href);
+    // The simulator permits no external requests. Provide a small dogleg to
+    // make the route visibly distinct from the direct bearing in the demo.
+    if (url.origin === "https://routing.openstreetmap.de" &&
+        window.GridWildQuestLayer?.getActiveQuest()?.id === "local-walk-quest") {
+      const [a, b] = url.pathname.split("/").pop().split(";").map((p) => p.split(",").map(Number));
+      const bend = [a[0] + 0.00012, (a[1] + b[1]) / 2];
+      return window.Response.json({ routes: [{ geometry: { coordinates: [a, bend, b] } }] });
+    }
     if (url.origin !== "https://assets.gridwild.com") return originalFetch(input, options);
     const target = "/map-data" + url.pathname + url.search;
     return originalFetch(input instanceof Request ? new Request(target, input) : target, options);
@@ -81,6 +89,7 @@
           <button data-go="s" aria-label="Walk south">↓</button>
           <button data-go="d" aria-label="Walk east">→</button>
         </div>
+        <button id="walkQuest" type="button" style="width:100%;min-height:36px">Demo quest</button>
         <p>Uploads, rewards and multiplayer off</p>
       </div>
       <div class="walk-row">
@@ -120,6 +129,35 @@
     toggle.onclick = () => {
       setPlacement(false);
       expand(panel.hidden);
+    };
+    // Disposable guest only. Use normal quest targeting without writing a quest
+    // to the server or moving the map camera to the destination.
+    byId("walkQuest").onclick = () => {
+      const layer = window.GridWildQuestLayer;
+      const state = window.__gwState;
+      const cell = window.GridWildGrid?.currentUserCell();
+      if (!layer || !state || !cell) return;
+      const id = "local-walk-quest";
+      if (layer.getActiveQuest()?.id === id) {
+        layer.clear();
+        delete state.activeQuestId;
+        state.quests = state.quests.filter((q) => q.id !== id);
+        byId("walkQuest").textContent = "Demo quest";
+      } else {
+        const quest = {
+          id, title: "Demo · Neighborhood trees", status: "active",
+          description: "Walk north to the marked 9×9 area and photograph a tree. This demo uses a simulated route.",
+          player_quests: [{ status: "active" }],
+          recipe: {
+            targetLocation: "area_9x9", quantity: 1, iconicTaxon: "Plantae",
+            target: { ix: cell.ix, iy: cell.iy + 14, radiusCells: 4 }
+          }
+        };
+        state.quests = [...(state.quests || []).filter((q) => q.id !== id), quest];
+        layer.embark(quest, { restore: true });
+        byId("walkQuest").textContent = "End demo quest";
+      }
+      expand(false);
     };
     byId("walkSpeed").onchange = (event) => {
       speed = Number(event.target.value);

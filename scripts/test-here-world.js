@@ -6,11 +6,37 @@ const walk = require("../js/gw-here-walk");
 const { groundAt } = require("../js/gw-here-interactions");
 const { projection } = require("../js/gw-here-svg");
 const { prepare } = require("../js/gw-here-distance");
+const navigation = require("../js/gw-here-navigation");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
 const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
+
+test("quest direction follows grid north and draped routes preserve off-map gaps", () => {
+  const from = point(0, 0);
+  assert.equal(navigation.bearing(from, point(0, 4)), 0);
+  assert.equal(navigation.bearing(from, point(3, 0)), 90);
+  assert.equal(navigation.bearing(from, point(-3, 3)), -45);
+  const world = { groundBounds: bounds, elevation: { zAt: (x, y) => x + y } };
+  const line = [from, point(20, 0), point(20, 4), point(-40, 4)];
+  const draw = (limit) => navigation.drape([line], world, clipSegmentToCellBounds, limit);
+  const path = draw(192);
+  assert.equal(path.filter((p) => p.move).length, 2);
+  assert.ok(path.every((p) => p.ix >= -5 && p.ix <= 6 && p.z === p.ix + p.iy + 0.62));
+  assert.equal(draw(3).length, 3);
+  assert.deepEqual(navigation.drape([[point(80, 0), point(81, 1)]], world, clipSegmentToCellBounds, 192), []);
+});
+
+test("a full-screen quest can extend beyond the report without enlarging the dense grid", () => {
+  const input = fixture();
+  input.questTarget = { ix: 18, iy: 0, radiusCells: 4 };
+  assert.equal(build(input).questRegions.length, 0);
+  input.questBounds = { minIx: -30, maxIx: 30, minIy: -30, maxIy: 30 };
+  const world = build(input);
+  assert.equal(world.questRegions[0].cells.length, 81);
+  assert.equal(world.cells.length, 1);
+});
 
 test("distant heat preserves separate squares, skips near and filtered data, and reuses styles on turns", () => {
   const input = fixture();

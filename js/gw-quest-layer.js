@@ -39,6 +39,30 @@
   let targetSetRenderPending = false;
   let targetSetQualifying = false;
   let activeQuest = null;
+  let navigation = null;
+
+  // Publish the same destination the HUD chose. A renderer must never
+  // initiate a second route lookup or use its camera position for arrival.
+  function publishNavigation(origin, destination) {
+    navigation = activeQuest ? { quest: activeQuest, origin, destination } : null;
+    window.dispatchEvent(new CustomEvent("gwQuestNavigationChanged"));
+  }
+
+  function getNavigation() {
+    if (!navigation) return null;
+    const { origin, destination } = navigation;
+    const status = origin && activeTargetStatus(origin.lat, origin.lng);
+    const claimed = status?.inside && activeQuest.__gwNormalizedTarget.mode === "target_set" &&
+      claimedTargetSetCellKeys().has(status.targetKey);
+    return {
+      ...navigation,
+      inside: !!status?.inside && !claimed,
+      distance: origin && destination ? formatMeters(origin.distanceTo(destination)) : "",
+      route: smartRouteActiveKey && origin && destination && smartQuestRouteEnabled() &&
+        navigator.onLine !== false && smartRouteActiveKey === smartRouteKey(origin, destination)
+        ? smartRouteCache.get(smartRouteActiveKey) : null
+    };
+  }
 
   function ensurePaneAndLayers() {
     if (!map.getPane(QUEST_PANE)) {
@@ -584,6 +608,7 @@
   }
 
   function clear() {
+    const wasActive = !!activeQuest;
     activeQuest = null;
     targetLayer?.clearLayers();
     questLayer?.clearLayers();
@@ -600,6 +625,7 @@
       hudChip = null;
     }
     removeHudRaiseTab();
+    if (wasActive) publishNavigation();
   }
 
   function closeOpenSheetsAndModals() {
@@ -1505,7 +1531,10 @@
       const stillCurrent =
         currentUser && currentTarget && smartRouteKey(currentUser, currentTarget) === key;
       if (stillCurrent) {
-        if (drawSmartRoute(key, latLngs)) clearTetherLine();
+        if (drawSmartRoute(key, latLngs)) {
+          clearTetherLine();
+          publishNavigation(currentUser, currentTarget);
+        }
       }
     } catch (err) {
       if (err?.name !== "AbortError") {
@@ -1583,6 +1612,7 @@
       clearTetherLine();
       if (distEl) distEl.textContent = "ANY";
       if (subEl) subEl.textContent = "Open-world quest · any qualifying observation";
+      publishNavigation();
       return;
     }
 
@@ -1594,6 +1624,7 @@
       clearTetherLine();
       if (distEl) distEl.textContent = target.mode === "target_set" ? "HUD" : "GPS";
       if (subEl) subEl.textContent = initialHudSubText(target);
+      publishNavigation(userLL);
       return;
     }
 
@@ -1602,6 +1633,7 @@
       clearTetherLine();
       if (distEl) distEl.textContent = "GPS";
       if (subEl) subEl.textContent = "Waiting for GPS fix";
+      publishNavigation(null, targetLL);
       return;
     }
 
@@ -1615,6 +1647,7 @@
     }
 
     if (distEl) distEl.textContent = formatMeters(d);
+    publishNavigation(userLL, targetLL);
 
     if (target.mode === "target_set") {
       const status = activeTargetStatus(userLL.lat, userLL.lng);
@@ -1816,6 +1849,7 @@
     clear,
     completeQuest,
     activeTargetStatus,
+    getNavigation,
     showRewardPopup,
     update: updateTetherAndHud,
     setSmartQuestRouteEnabled,
