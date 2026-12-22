@@ -241,6 +241,38 @@ With Chrome and `playwright-core` available, run
 `codex/here-3d-walking` (commit `93c82b872`) for the Phase 6 checkpoint
 or `codex/here-3d-interactions` to resume Phase 7.
 
+## Full-screen nearby explorers
+
+Open Here → 3D → full screen without a selected area. Online explorers who
+share HUD presence appear at their latest reported positions. The active
+party has priority, gold rings and name tags. Tap a figure for Player Info.
+Figures can shift sideways by 58 screen pixels to separate people standing
+together. A +N opens a chooser for the whole group. The inset, area reports,
+GPS, routes and evidence use their existing behavior.
+
+`gw-here-presence.js` consumes the existing signed-in nearby response in
+memory. The 2D map's search area, visibility and block rules still apply.
+Party membership never adds a location. Polls normally run every 15 seconds.
+The view does not predict travel between reports or start another network
+timer. Offline and stale entries are excluded, with the same two-minute
+online cutoff as the server. A profile tap uses the normal Player Info request.
+
+Both renderers project the same overlay through the Here camera. It draws at
+most eight figures, with eight facing directions, a 32-sprite cache and at
+most one uncached voxel pose built per animation frame. Distant explorers
+can be omitted in crowds. Figures are map markers and can be seen through
+buildings. No avatar animation loop runs while the view is idle.
+
+For a private preview run `npm run dev:walk` and open `http://localhost:8891/`.
+In full-screen 3D expand Simulated GPS and choose Demo explorers. The six
+synthetic explorers stay around the starting point for two minutes. Use
+Clear explorers to remove them earlier. The simulator never publishes presence.
+Run `node scripts/test-here-3d-browser.js --presence` with and without
+`--webgl`, and with `--no-presence` for the rollback check.
+
+Use `?presence3d=off` to skip the overlay for a page load. The Phase 8
+checkpoint is `f42b0ba48`. Phase 9 lives on `codex/here-3d-presence`.
+
 ## Landscape checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or

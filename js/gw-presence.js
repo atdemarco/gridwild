@@ -26,6 +26,22 @@
   let presenceLayer = null;
   let mapEventsBound = false;
   let stylesInjected = false;
+  // Share the current map response in memory. Never let an in-flight poll
+  // repopulate either map after sign-out, an account switch or a block.
+  let generation = 0;
+  let nearby = [];
+  let viewerId = null;
+
+  function getNearby() {
+    return viewerId && viewerId === window.GridWildAPI?.getPlayerId?.() &&
+      !authBlocked && isOnlineGameplayReady() && isSignedIn() ? nearby : [];
+  }
+
+  function updateNearby(rows) {
+    nearby = rows;
+    viewerId = window.GridWildAPI?.getPlayerId?.();
+    window.dispatchEvent(new CustomEvent("gwNearbyPresenceChanged"));
+  }
 
   function esc(s) {
     return String(s ?? "")
@@ -312,6 +328,8 @@
   }
 
   function clearLayer() {
+    generation++;
+    updateNearby([]);
     if (presenceLayer) presenceLayer.clearLayers();
   }
 
@@ -439,6 +457,8 @@
     if (pollInFlight) return null;
 
     const center = map.getCenter();
+    const request = generation;
+    const viewer = window.GridWildAPI.getPlayerId();
     pollInFlight = true;
 
     try {
@@ -446,11 +466,16 @@
         radius_m: mapRadiusMeters()
       });
 
-      renderLayer(data.presences || []);
+      if (request !== generation || viewer !== window.GridWildAPI.getPlayerId() ||
+          !isSignedIn() || !isOnlineGameplayReady()) return null;
+      updateNearby(data.presences || []);
+      renderLayer(nearby);
       lastPollAt = Date.now();
       nextPollRetryAt = 0;
       return data.presences || [];
     } catch (err) {
+      if (request !== generation) return null;
+      updateNearby([]);
       if (!handleAuthError(err)) {
         nextPollRetryAt = Date.now() + ERROR_BACKOFF_MS;
         console.warn("Could not load nearby player presence:", err);
@@ -560,6 +585,7 @@
   });
 
   window.addEventListener("gwAccountChanged", () => {
+    clearLayer();
     authBlocked = false;
     nextHeartbeatRetryAt = 0;
     nextPollRetryAt = 0;
@@ -567,7 +593,6 @@
 
     if (!isSignedIn()) {
       stopPolling();
-      clearLayer();
     } else {
       startPolling();
       sendHeartbeat({ force: true });
@@ -598,6 +623,16 @@
   window.GridWildPresence = {
     bindSettings,
     clearLayer,
+    getNearby,
+    openNearby(id) {
+      const row = getNearby().find((item) => item.player_id === id);
+      if (row) openPresencePlayer(row);
+    },
+    forgetPlayer(id) {
+      generation++;
+      updateNearby(getNearby().filter((item) => item.player_id !== id));
+      renderLayer(nearby);
+    },
     isPublishingVisible,
     markOffline,
     pollNearby,

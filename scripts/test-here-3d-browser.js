@@ -7,6 +7,7 @@
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
+// --presence tests the real presence bridge against synthetic signed-in responses.
 // --distance exercises the settings slider and bounded full-screen tile requests.
 // --life compares the fine HUD and Here after a live change to Dominant Life.
 // --compass checks Android readings in the shared HUD and Here camera.
@@ -23,6 +24,7 @@ const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
 const quests = process.argv.includes("--quests");
+const presence = process.argv.includes("--presence");
 const compass = process.argv.includes("--compass");
 const interactive = process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
@@ -139,7 +141,8 @@ async function main() {
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
-    if (!walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (process.argv.includes("--no-presence")) params.set("presence3d", "off");
+    if (!presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
@@ -157,6 +160,11 @@ async function main() {
       assert.equal(await page.locator("#gwHereImmersiveViewport #gwHereSkyGradient").count(), 1);
     };
     await checkSky();
+    if (presence) {
+      await require("./walk-simulator/test-presence")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (compass) {
       await require("./walk-simulator/test-compass")(page, webgl);
       assert.deepEqual(errors, []);

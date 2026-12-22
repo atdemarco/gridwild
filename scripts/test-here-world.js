@@ -7,11 +7,36 @@ const { groundAt } = require("../js/gw-here-interactions");
 const { projection } = require("../js/gw-here-svg");
 const { prepare } = require("../js/gw-here-distance");
 const navigation = require("../js/gw-here-navigation");
+const presence = require("../js/gw-here-presence");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
 const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
+
+test("3D accepts fresh online visible peers only, including coordinates at zero", () => {
+  const now = Date.now();
+  const peer = { player_id: "a", visibility: "visible", status: "online", lat: 0, lng: 0,
+    last_seen_at: new Date(now).toISOString() };
+  const rows = [peer, ...[{ player_id: "me" }, { visibility: "hidden" }, { status: "offline" },
+    { last_seen_at: new Date(now - 120000).toISOString() }, { last_seen_at: null },
+    { lat: null }, { lng: Infinity }, { lat: -91 }].map(overrides => ({ ...peer, ...overrides }))];
+  assert.deepEqual(presence.eligible(rows, "me", now), [peer]);
+  assert.deepEqual(presence.eligible(rows, null, now), []);
+});
+
+test("3D crowds prioritize party members, preserve the player and cap visible models", () => {
+  const peers = Array.from({length: 50}, (_, i) => ({ id: i, x: 195, y: 380,
+    distance: i, party: i === 49 }));
+  const crowd = presence.arrange(peers, { x: 195, y: 380 }, 390);
+  assert.equal(crowd[0].id, 49);
+  assert.equal(crowd.length, 2);
+  assert.ok(crowd.every(p => Math.abs(p.x - 195) >= 54));
+  assert.equal(new Set(crowd.flatMap(p => p.members.map(m => m.id))).size, 50);
+  assert.ok(peers.every(p => p.x === 195));
+  const spread = peers.map((p, i) => ({ ...p, x: 32 + (i % 5) * 72, y: 80 + Math.floor(i / 5) * 80 }));
+  assert.equal(presence.arrange(spread, null, 390).length, 8);
+});
 
 test("quest direction follows grid north and draped routes preserve off-map gaps", () => {
   const from = point(0, 0);

@@ -610,6 +610,7 @@
         );
         if (!ok) return;
         await window.GridWildAPI.blockPlayer(targetId);
+        window.GridWildPresence?.forgetPlayer?.(targetId);
         await refresh({ quiet: true });
         window.GridWildPresence?.pollNearby?.({ force: true });
         window.GridWildAvatarInspection?.close?.();

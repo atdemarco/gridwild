@@ -1915,6 +1915,101 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 .gw-here-guiding .gw-hud-raise-tab-quest {
   display: none !important;
 }
+/* Here 3D explorers. Touch stays on the viewport for pan, orbit and pinch. */
+#gwHereExplorers {
+  position: fixed;
+  inset: 0;
+  z-index: 1189;
+  pointer-events: none;
+  overflow: hidden;
+}
+#gwHereExplorers button {
+  position: absolute;
+  top: -48px;
+  left: -26px;
+  width: 52px;
+  height: 54px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #ffe3a4;
+  font: 700 11px/16px system-ui, sans-serif;
+}
+#gwHereExplorers button::before {
+  content: "";
+  position: absolute;
+  inset: 43px 8px 0;
+  border-radius: 50%;
+  background: #1a110e85;
+}
+#gwHereExplorers .is-party::before {
+  box-shadow: 0 0 0 1px #46290e, inset 0 0 0 2px #ffdb78;
+}
+#gwHereExplorers svg {
+  position: absolute;
+  width: 62px;
+  height: 62px;
+  left: -5px;
+  top: -2px;
+  transform-origin: 50% 80%;
+}
+#gwHereExplorers span:not(:empty), #gwHereExplorers b:not(:empty) {
+  position: absolute;
+  border-radius: 10px;
+  background: #241a12f5;
+  box-shadow: 0 0 0 1px #dbb470;
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+#gwHereExplorers span {
+  top: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 46px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#gwHereExplorers b {
+  right: 0;
+  top: 0;
+}
+.gw-here-group {
+  width: min(280px, 82vw);
+  max-height: 50vh;
+  padding: 0 12px 10px;
+  background: #241b13;
+  color: #ffe3a4;
+  border: 1px solid #c69f61;
+  border-radius: 18px;
+  box-shadow: 0 10px 40px #100b0680;
+}
+.gw-here-group::backdrop { background: #100a064d; }
+.gw-here-group header {
+  position: sticky;
+  top: 0;
+  background: #241b13;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px;
+  font-weight: 800;
+}
+.gw-here-group button {
+  display: block;
+  min-height: 44px;
+  min-width: 44px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+}
+.gw-here-group > button {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-top: 1px solid #c69f614d;
+}
+.gw-here-group button:active { background: #ffe3a420; }
 #gwHereNavigation {
   position: fixed;
   top: calc(max(12px, env(safe-area-inset-top)) + 54px);

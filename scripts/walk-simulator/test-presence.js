@@ -1,0 +1,121 @@
+/* global window, document */
+const assert = require("node:assert/strict");
+
+module.exports = async function checkPresence(page, webgl) {
+  const disabled = new URL(page.url()).searchParams.has("presence3d");
+  if (!disabled) {
+    await page.locator("#walkToggle").tap();
+    await page.locator("#walkExplorers").tap();
+    await page.waitForFunction(() => document.querySelectorAll("#gwHereExplorers button svg path").length > 40,
+      null, { timeout: 5000 });
+    assert.equal(await page.locator("#gwHereExplorers .is-party").count(), 2);
+    if (process.env.GW_PREVIEW) await page.screenshot({path: process.env.GW_PREVIEW});
+    await page.locator("#walkToggle").tap();
+    await page.locator("#walkExplorers").tap();
+    await page.locator("#walkToggle").tap();
+  }
+  // Only this isolated browser test overrides the account and loads the real
+  // poller. Never enable presence publishing in the local walking simulator.
+  await page.addScriptTag({ path: "js/gw-presence.js" });
+  const figures = page.locator("#gwHereExplorers button");
+  const profile = page.locator(".gw-avatar-inspection-backdrop");
+  await page.evaluate(async () => {
+    const { lat, lng } = window.__gwLastUserLocation;
+    const row = (id, extra = {}) => ({
+      player_id: id, player: { display_name: id, archetype: "birder", color: "fern" },
+      lat, lng, status: "online", visibility: "visible",
+      last_seen_at: new Date().toISOString(), ...extra
+    });
+    const party = { id: "test", status: "active" };
+    window.partyRow = row("Willow", { active_party: party, heading: 0 });
+    window.otherRow = row("Sage", { player: { display_name: "Sage", archetype: "naturalist" } });
+    window.crowd = Array.from({length: 12}, (_, i) => row("Walker " + i));
+    window.mockRows = [window.otherRow, window.partyRow, row("self"),
+      row("Hidden", { visibility: "hidden", active_party: party }),
+      row("Offline", { status: "offline" }), row("Far", { lat: lat + 3 }),
+      row("Expired", { last_seen_at: new Date(Date.now() - 121000).toISOString() })];
+    window.polls = 0;
+    window.GridWildPartyLive = { getActivePartyId: () => window.testParty };
+    window.testParty = party.id;
+    window.GridWildAccount = { isSignedIn: () => true, getSession: () => ({}) };
+    window.__gwState.bootstrapReady = true;
+    window.GridWildAPI = { ...window.GridWildAPI,
+      getSessionToken: () => "fixture", getPlayerId: () => "self",
+      getNearbyPlayerPresence: async () => { window.polls++; return { presences: window.mockRows }; },
+      getPlayerInfo: async id => { window.lastProfile = id; return window.mockRows.find(p => p.player_id === id); }
+    };
+    window.refreshRows = async rows => {
+      window.mockRows = rows;
+      await window.GridWildPresence.pollNearby({force: true});
+    };
+    await window.refreshRows(window.mockRows);
+  });
+  if (disabled) {
+    assert.equal(await figures.count(), 0);
+    assert.equal(await page.evaluate(() => window.GridWildPresence.getNearby().length), 7);
+    console.log({ webgl, disabled: true });
+    return;
+  }
+  assert.equal(await figures.count(), 2);
+  await page.waitForFunction(() => document.querySelectorAll("#gwHereExplorers button svg path").length > 20,
+    null, { timeout: 5000 });
+  assert.deepEqual(await figures.locator("span").allTextContents(), ["Willow", ""]);
+  const boxes = await figures.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
+  assert.ok(Math.abs(boxes[0].x - boxes[1].x) >= 54);
+  assert.equal(await page.evaluate(() => window.polls), 1);
+  const touch = box => page.touchscreen.tap(box.x + 26, box.y + 26);
+  await touch(boxes[1]);
+  await profile.waitFor({timeout: 4000});
+  assert.equal(await page.evaluate(() => window.lastProfile), "Sage");
+  await page.locator("#gwAvatarInspectionCloseBtn").tap();
+  await page.evaluate(() => {
+    window.testParty = null;
+    window.dispatchEvent(new CustomEvent("gwActivePartyChanged"));
+  });
+  assert.equal(await page.locator("#gwHereExplorers .is-party").count(), 0);
+  await page.evaluate(async () => {
+    window.testParty = "test";
+    await window.refreshRows([...window.crowd, window.partyRow]);
+  });
+  assert.equal(await figures.count(), 2);
+  const group = page.locator("#gwHereExplorers button:has(b:not(:empty))").first();
+  await touch(await group.boundingBox());
+  const picker = page.locator(".gw-here-group");
+  await picker.waitFor({timeout: 3000});
+  assert.equal(await page.evaluate(() => window.lastProfile), "Sage", "No tap through the group picker");
+  await page.evaluate(() => window.refreshRows(window.mockRows));
+  assert.ok(await picker.isVisible(), "Routine polling keeps the picker open");
+  await picker.locator(":scope > button").first().tap();
+  await profile.waitFor({timeout: 4000});
+  await page.evaluate(() => window.GridWildAvatarInspection.close());
+  const moved = await page.evaluate(async () => {
+    await window.refreshRows([window.partyRow]);
+    const marker = document.querySelector("#gwHereExplorers button");
+    const before = marker.style.transform;
+    await window.refreshRows([{...window.partyRow, lat: window.partyRow.lat + 0.0005}]);
+    return marker.isConnected && marker.style.transform !== before;
+  });
+  assert.ok(moved, "Location changes move the existing marker");
+  await page.evaluate(async () => {
+    await window.refreshRows([window.partyRow]);
+    window.GridWildPresence.forgetPlayer("Willow");
+  });
+  assert.equal(await figures.count(), 0);
+  await page.evaluate(() => window.refreshRows([{...window.partyRow,
+    last_seen_at: new Date(Date.now() - 119000).toISOString()}]));
+  assert.equal(await figures.count(), 1);
+  await figures.first().waitFor({state: "detached", timeout: 4000});
+  await page.evaluate(async () => {
+    await window.refreshRows([window.partyRow]);
+    let respond;
+    window.GridWildAPI.getNearbyPlayerPresence = () => new Promise(resolve => { respond = resolve; });
+    const request = window.GridWildPresence.pollNearby({force: true});
+    window.GridWildPresence.clearLayer();
+    respond({presences: [window.partyRow]});
+    await request;
+  });
+  assert.equal(await figures.count(), 0);
+  await page.evaluate(() => window.GridWildHerePanel.setImmersed(false));
+  assert.equal(await page.locator("#gwHereExplorers").count(), 0);
+  console.log({webgl, filtered: true, grouped: true, profiles: true, cleared: true});
+};

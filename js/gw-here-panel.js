@@ -32,6 +32,8 @@
         openGenus: openHereGenusCodex,
         aggregate: aggregateGeneraFromRows
       });
+  const presence = interactions && window.GridWildHereCharacter?.standingSprite &&
+    window.GridWildHerePresence?.create(latLngToGridPoint);
   const HERE_ELEVATION_STORAGE_KEY = "gw_here_elevation_cache_v1";
   const HERE_ELEVATION_ENDPOINT = "/.netlify/functions/get-elevation";
   const HERE_ELEVATION_SAMPLE_CELLS = 24;
@@ -2760,6 +2762,13 @@
       else scene.view.navigation = navigation.frame(scene.world, scene.view);
     }
     if (immersive && interactions && scene) scene.view.interactive = interactions.frame(host, scene);
+    if (immersive && presence) {
+      if (selection || !scene) presence.stop();
+      else {
+        presence.frame(host, scene);
+        scene.view.presence = presence;
+      }
+    }
     if (backend && scene) {
       try {
         terrainRenderer ||= backend.create(disableHereTerrain);
@@ -3819,6 +3828,7 @@
     document.body.classList.toggle("gw-here-3d-immersed", active);
 
     if (!active) {
+      presence?.stop();
       viewport.innerHTML = "";
       return;
     }

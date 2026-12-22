@@ -414,7 +414,13 @@
     </g>`;
   }
 
-  const api = { build, render };
+  // Nearby explorers use small standing sprites, without evicting the walking
+  // player's current model or its cached poses.
+  function standingSprite(player, yaw) {
+    if (!portrait?.characterArt) return "";
+    return project(build(player), yaw, 20);
+  }
+  const api = { build, render, standingSprite };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereCharacter = api;
 })();

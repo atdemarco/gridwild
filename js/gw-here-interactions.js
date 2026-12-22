@@ -383,6 +383,7 @@
       )
         return;
       if (start.previous) return void raise(start.previous.hit);
+      if (scene.view.presence?.tap(start.x, start.y, e.pointerType)) return close();
       const hit = pick(host, scene, start.x, start.y);
       if (!hit) return close();
       tap = {

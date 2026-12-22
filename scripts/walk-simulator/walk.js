@@ -90,7 +90,8 @@
           <button data-go="d" aria-label="Walk east">→</button>
         </div>
         <button id="walkQuest" type="button" style="width:100%;min-height:36px">Demo quest</button>
-        <p>Uploads, rewards and multiplayer off</p>
+        <button id="walkExplorers" type="button" style="width:100%;min-height:36px">Demo explorers</button>
+        <p>Uploads, rewards and live multiplayer off</p>
       </div>
       <div class="walk-row">
         <span id="walkHint">WASD · Arrows</span>
@@ -129,6 +130,48 @@
     toggle.onclick = () => {
       setPlacement(false);
       expand(panel.hidden);
+    };
+    // The local server omits the real party and presence scripts. Keep the
+    // synthetic explorers anchored to where the demo started, even as we walk.
+    const demo = byId("walkExplorers");
+    let endDemo;
+    demo.onclick = () => {
+      if (endDemo) return endDemo();
+      const party = { id: "simulated-party", status: "active" };
+      const rows = [
+        ["Ash", "birder", "river", "rain_hat", -1, 1],
+        ["Pip", "bug_hunter", "amber", "fern_crown", 1, 1],
+        ["Clover", "fungus_friend", "moss", "explorer_cap", 0, 3],
+        ["Ivy", "urban_ranger", "lichen", "professor_hat", 0, 3],
+        ["Basil", "night_moth_seeker", "night", "moth_hood", 0, 3],
+        ["Robin", "naturalist", "river", "spring_ephemeral_cape", 0, 3]
+      ].map(([name, archetype, color, hat, x, y], i) => ({
+        player_id: "demo-" + i, player: { display_name: name, archetype, color },
+        lat: point.latitude + y * 0.00055, lng: point.longitude + x * 0.00030,
+        status: "online", visibility: "visible", last_seen_at: new Date().toISOString(),
+        active_party: i < 2 ? party : null, equipment: { hat }, heading: 150
+      }));
+      const previous = window.GridWildAPI.getPlayerInfo;
+      const info = id => rows.find(row => row.player_id === id);
+      window.GridWildAPI.getPlayerInfo = async id => info(id);
+      window.GridWildPartyLive = { getActivePartyId: () => party.id };
+      window.GridWildPresence = {
+        getNearby: () => rows,
+        openNearby: id => window.GridWildAvatarInspection.openPlayer(id, { ...info(id), presence: info(id) })
+      };
+      endDemo = () => {
+        clearTimeout(timer);
+        endDemo = null;
+        delete window.GridWildPartyLive;
+        delete window.GridWildPresence;
+        window.GridWildAPI.getPlayerInfo = previous;
+        demo.textContent = "Demo explorers";
+        window.dispatchEvent(new CustomEvent("gwNearbyPresenceChanged"));
+      };
+      const timer = setTimeout(endDemo, 120000);
+      demo.textContent = "Clear explorers";
+      expand(false);
+      window.dispatchEvent(new CustomEvent("gwNearbyPresenceChanged"));
     };
     // Disposable guest only. Use normal quest targeting without writing a quest
     // to the server or moving the map camera to the destination.
