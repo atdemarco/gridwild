@@ -94,6 +94,9 @@ map requests or persistent rendering loop are required.
 
 ## Viewing distance
 
+Here has a 3D inset and a full-screen view. Pinch or use the mouse wheel
+to zoom from 0.45× to 2.65× in either view, starting at 1×. The heat grid
+reaches its maximum extent at 0.55× and stays capped for the final pullback.
 The camera and Here report retain their original bounds. Outside an explicit
 selection the 3D heat grid reads at least 31 × 31 cells from the HUD's local
 data. Pulling the camera back adds up to 20 cells across, capped at 101 × 101.

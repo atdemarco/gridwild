@@ -83,6 +83,9 @@ module.exports = async function checkHereWalking(page, webgl) {
   await page.waitForFunction(() => window.walkFrames.at(-1).yaw === 0);
   const frames = await page.evaluate(() => window.walkFrames);
   assert.ok(frames.some((f) => f.step === 1) && frames.some((f) => f.step === -1));
+  await drag(0, 0, -46);
+  assert.equal((await last()).zoom, 0.45);
+  assert.equal(await locked(), true);
   await page.evaluate(() => {
     const grid = window.GridWildGrid;
     window.GridWildSelectionTool.setSelectionFromCells(

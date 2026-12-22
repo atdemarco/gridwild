@@ -49,7 +49,6 @@
     { id: "observers", label: "Top Observers" }
   ];
   let hereMap3dEnabled = localStorage.getItem(HERE_MAP_3D_STORAGE_KEY) === "true";
-  let hereMap3dExpanded = false;
   let hereMap3dImmersed = false;
   let hereMap3dYawOffsetDeg = 0;
   let hereMap3dPitchDeg = 48;
@@ -97,7 +96,8 @@
     defaultPitchDeg: 48,
     minPitchDeg: 16,
     maxPitchDeg: 78,
-    minZoom: 0.55,
+    minZoom: 0.45,
+    fullHeatZoom: 0.55,
     maxZoom: 2.65,
     minEffectiveZoom: 0.22,
     hudFovWideZoom: 17,
@@ -543,49 +543,9 @@
         pointer-events: none;
       }
 
-      .gw-here-map.is-expanded {
-        position: fixed;
-        top: max(72px, calc(env(safe-area-inset-top) + 72px));
-        right: 14px;
-        width: min(680px, calc(100vw - 28px));
-        height: min(520px, calc(100vh - 138px));
-        aspect-ratio: auto;
-        z-index: 1580;
-        border-color: rgba(240,209,138,0.58);
-        box-shadow:
-          0 24px 90px rgba(0,0,0,0.62),
-          inset 0 1px 0 rgba(255,255,255,0.08),
-          0 0 0 1px rgba(255,231,163,0.10);
-      }
-
-      .gw-here-map-expand {
-        position: absolute;
-        top: 31px;
-        right: 5px;
-        z-index: 3;
-        width: 22px;
-        height: 22px;
-        display: grid;
-        place-items: center;
-        border-radius: 999px;
-        border: 1px solid rgba(240,209,138,0.36);
-        background: rgba(20,17,15,0.82);
-        color: #f0d18a;
-        box-shadow: 0 5px 12px rgba(0,0,0,0.28);
-        cursor: pointer;
-        padding: 0;
-        font-size: 14px;
-        font-weight: 950;
-        line-height: 1;
-      }
-
-      .gw-here-map.is-expanded .gw-here-map-expand {
-        font-size: 16px;
-      }
-
       .gw-here-map-immerse {
         position: absolute;
-        top: 57px;
+        top: 31px;
         right: 5px;
         z-index: 3;
         width: 22px;
@@ -619,10 +579,6 @@
           0 5px 12px rgba(0,0,0,0.32),
           inset 0 0 0 1px rgba(255,225,151,0.22),
           0 0 12px rgba(240,209,138,0.18);
-      }
-
-      .gw-here-map.is-immersed-inset .gw-here-map-immerse {
-        top: 31px;
       }
 
       .gw-here-3d-controls {
@@ -1340,15 +1296,10 @@
     return hereMap3dEnabled && !hereMap3dImmersed;
   }
 
-  function hereUsesLarge3dFrame() {
-    return hereMap3dExpanded || hereMap3dImmersed;
-  }
-
   function syncHereMapClasses(mapEl) {
     if (!mapEl) return;
     const insetShows3d = hereInsetShows3d();
     mapEl.classList.toggle("is-3d", insetShows3d);
-    mapEl.classList.toggle("is-expanded", insetShows3d && hereMap3dExpanded);
     mapEl.classList.toggle("is-immersed-inset", hereMap3dEnabled && hereMap3dImmersed);
   }
 
@@ -2144,7 +2095,8 @@
   function here3dHeatBounds(frame, selection, hudFov) {
     if (selection) return frame;
     const span = Math.max(31, hudFov.spanCells);
-    const zoomOut = clamp((1 - hereMap3dZoom) / (1 - HERE_3D_CAMERA.minZoom), 0, 1);
+    // Keep the existing heat coverage curve and cap as the camera pulls back farther.
+    const zoomOut = clamp((1 - hereMap3dZoom) / (1 - HERE_3D_CAMERA.fullHeatZoom), 0, 1);
     return squareBoundsAround(frame, span + zoomOut * 20);
   }
 
@@ -2409,7 +2361,7 @@
 
     const cos = Math.cos(headingRad);
     const sin = Math.sin(headingRad);
-    const largeFrame = hereUsesLarge3dFrame();
+    const largeFrame = hereMap3dImmersed;
     const ringDistances = largeFrame ? [90, 220, 520, 1100] : [110, 300, 700];
     const sampleCounts = largeFrame ? [9, 11, 13, 15] : [7, 9, 11];
     const fovRad = (HERE_3D_CAMERA.fovDeg * Math.PI) / 180;
@@ -2526,7 +2478,7 @@
     if (!api) return null;
 
     const immersive = options.immersive === true;
-    const largeFeatureFrame = immersive || hereUsesLarge3dFrame();
+    const largeFeatureFrame = immersive || hereMap3dImmersed;
     const hudFov = here3dHudFovState(selectedContext);
     const baseFeatureTier = here3dFeatureTierFor(hudFov);
     const featureTier = here3dFrameFeatureTier(baseFeatureTier, {
@@ -2579,7 +2531,7 @@
       featureLatLngBounds,
       {
         lightweightMotion,
-        stableHold: hereUsesLarge3dFrame()
+        stableHold: hereMap3dImmersed
       }
     );
     const flags = window.__gwState || {};
@@ -2768,7 +2720,7 @@
     let scene;
     const sameFrame = terrainScene?.minIx === bounds.minIx && terrainScene?.minIy === bounds.minIy;
     if ((backend || walk) && cameraOnly && sameFrame && terrainScene?.host === host &&
-        terrainScene.large === hereUsesLarge3dFrame() && terrainScene.selection === selection) {
+        terrainScene.large === hereMap3dImmersed && terrainScene.selection === selection) {
       const { world, heading, hudFov } = terrainScene;
       const view = hereCameraView(walk?.yaw ?? (heading + hereMap3dYawOffsetDeg), hudFov, immersive);
       const elevation = world.elevation.hasElevation
@@ -2780,7 +2732,7 @@
       scene = { world: { ...world, elevation, detail }, view };
     } else {
       scene = buildHereScene(bounds, selection, { immersive, walk });
-      terrainScene = (backend || walk) && scene ? { ...scene, host, large: hereUsesLarge3dFrame(),
+      terrainScene = (backend || walk) && scene ? { ...scene, host, large: hereMap3dImmersed,
         minIx: bounds.minIx, minIy: bounds.minIy, selection } : null;
     }
     if (walk && scene) {
@@ -2828,12 +2780,8 @@
 
   function renderHere3dControls() {
     if (!hereMap3dEnabled) return "";
-    const expandButton = hereMap3dImmersed
-      ? ""
-      : `<button class="gw-here-map-expand" type="button" data-here-3d-expand aria-label="${hereMap3dExpanded ? "Shrink 3D viewport" : "Expand 3D viewport"}" title="${hereMap3dExpanded ? "Shrink 3D viewport" : "Expand 3D viewport"}">${hereMap3dExpanded ? "−" : "+"}</button>`;
     const immersionLabel = hereMap3dImmersed ? "Restore top-down HUD" : "Immerse 3D viewport";
     return `
-      ${expandButton}
       <button class="gw-here-map-immerse${hereMap3dImmersed ? " is-on" : ""}" type="button" data-here-3d-immerse aria-pressed="${hereMap3dImmersed ? "true" : "false"}" aria-label="${immersionLabel}" title="${immersionLabel}">${renderImmersionIcon()}</button>
       <div class="gw-here-3d-controls" aria-label="3D view rotation controls">
         <button class="gw-here-3d-control" type="button" data-here-3d-rotate="-22.5" aria-label="Rotate view left" title="Rotate left">‹</button>
@@ -3551,14 +3499,14 @@
     const hudFov = here3dHudFovState(selectedContext);
     const baseFeatureTier = here3dFeatureTierFor(hudFov);
     const featureTier = here3dFrameFeatureTier(baseFeatureTier, {
-      largeFrame: hereMap3dImmersed || hereMap3dExpanded
+      largeFrame: hereMap3dImmersed
     });
     const renderBounds = here3dRenderBoundsFor(bounds, selectedContext, hudFov);
     if (!api || !renderBounds) return;
     if (cellCountForBounds(renderBounds) > baseFeatureTier.maxOsmCells) return;
 
     const featureBounds = here3dFeatureBoundsFor(renderBounds, featureTier, {
-      largeFrame: hereMap3dImmersed || hereMap3dExpanded
+      largeFrame: hereMap3dImmersed
     });
     const latLngBounds = api.boundsToLatLngBounds?.(featureBounds);
     if (!latLngBounds?.isValid?.()) return;
@@ -3779,7 +3727,6 @@
 
   function setHereMap3dImmersed(immersed, options = {}) {
     const next = immersed === true && hereMap3dEnabled;
-    if (next) hereMap3dExpanded = false;
     if (!next) {
       interactions?.stop();
       stopWalkCamera();
@@ -4736,19 +4683,9 @@
         hereMap3dEnabled = mapModeToggle.checked === true;
         if (!hereMap3dEnabled) {
           releaseHereTerrain();
-          hereMap3dExpanded = false;
           setHereMap3dImmersed(false, { refresh: false });
         }
         localStorage.setItem(HERE_MAP_3D_STORAGE_KEY, hereMap3dEnabled ? "true" : "false");
-        scheduleRefresh(10);
-        return;
-      }
-
-      const expand3d = evt.target.closest?.("[data-here-3d-expand]");
-      if (expand3d) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        hereMap3dExpanded = !hereMap3dExpanded;
         scheduleRefresh(10);
         return;
       }

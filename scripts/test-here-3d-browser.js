@@ -85,7 +85,6 @@ function probe(source, name) {
       }
       herePanelOpen = hereMap3dEnabled = true;
       hereMap3dImmersed = mode === "immersive";
-      hereMap3dExpanded = mode === "expanded";
       hereMap3dYawOffsetDeg = yaw;
       hereMap3dPitchDeg = pitch;
       hereMap3dZoom = zoom;
@@ -146,6 +145,7 @@ async function main() {
     await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
     await page.evaluate(() => document.getElementById("gwHereMap3dToggle").click());
     await page.waitForSelector("[data-here-3d-immerse]", { state: "attached" });
+    assert.equal(await page.locator("[data-here-3d-expand]").count(), 0);
     await page.evaluate(() => document.querySelector("[data-here-3d-immerse]").click());
     await page.waitForSelector("#gwHereImmersiveViewport svg");
     const checkSky = async () => {
@@ -288,8 +288,8 @@ async function main() {
             }
           };
           compare(29, 39, 0.95, false, "inset");
-          compare(120, 57, 1.2, true, "expanded");
-          if (inset.querySelector('[data-layer^="distance-"]')) throw Error("Expanded inspection gained distant layers");
+          compare(120, 57, 1.2, true, "inset");
+          if (inset.querySelector('[data-layer^="distance-"]')) throw Error("Inset gained distant layers");
           compare(0, 48, 1, false);
           if (coverage) {
             const count = (layer) => [...scene.querySelectorAll('[data-layer="distance-' + layer + '"] path')]
@@ -316,6 +316,9 @@ async function main() {
               (webgl && (stats.terrain !== 961 || pulledBack !== 2601))
             )
               throw Error("3D zoom did not extend the close heat grid");
+            now(0, 48, 0.45, false);
+            if (webgl && Number(scene.querySelector("canvas").dataset.cells) !== pulledBack)
+              throw Error("Extra zoom-out increased terrain budget");
           }
           compare(83, 27, 0.84, true);
           compare(233, 67, 1.45, false);
