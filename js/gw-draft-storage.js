@@ -298,6 +298,19 @@
       .map(clone)
       .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
   }
+  // The map only needs the current owner's saved locations, never photo bytes.
+  function fieldLocations() {
+    if (loadedOwner !== owner()) return [];
+    const rows = [];
+    for (const d of cache.values()) {
+      if (d.status === "uploaded" || d.handoff?.status === "uploaded") continue;
+      const note = d.metadata?.kind === "field_note" && !d.photos?.length;
+      if (!note && !(d.photos?.length && window.GridWildDraftObservations?.hasUsableLocation(d.location))) continue;
+      rows.push({ id: d.id, kind: note ? "note" : "draft", lat: d.location?.lat, lng: d.location?.lng,
+        date: d.observedAt || d.createdAt, label: d.notes?.slice(0, 100) || d.suggestedId?.taxonName || "" });
+    }
+    return rows;
+  }
   // Read completed receipts without cloning any photo data for the location HUD.
   function uploadedLocations() {
     if (loadedOwner !== owner()) return [];
@@ -698,6 +711,7 @@
     stableJson,
     ready,
     list,
+    fieldLocations,
     uploadedLocations,
     get,
     put,

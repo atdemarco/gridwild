@@ -8,11 +8,90 @@ const { projection } = require("../js/gw-here-svg");
 const { prepare } = require("../js/gw-here-distance");
 const navigation = require("../js/gw-here-navigation");
 const presence = require("../js/gw-here-presence");
+const discovery = require("../js/gw-here-discovery");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
 const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
+
+test("personal pins group colocated records and bound work for a large history", () => {
+  const grid = { latLngToCell: ([lat, lng]) => point(lng, lat), cellKey: (x,y) => x + "," + y };
+  const index = new Map();
+  for (let x = -160; x <= 160; x++) discovery.add(index, grid, {lat:0, lng:x});
+  discovery.add(index, grid, {lat:0, lng:0, kind:"draft"});
+  discovery.add(index, grid, {lat:null, lng:0});
+  const groups = discovery.nearby(index, bounds, grid);
+  assert.equal(groups.length, 11);
+  assert.equal(groups[0].key, "0,0");
+  assert.equal(groups[0].items.length, 2);
+});
+
+test("GPS discovery waits for dwell, drops late responses, respects cooldown and never repeats", async () => {
+  let now = Date.now(), ix = 0, request, calls = 0;
+  const timers = new Map(), hints = [];
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    querySelector: () => null, getElementById: () => null,
+    createElement: () => ({ querySelector: () => ({}), remove() {} }),
+    body: { append: el => hints.push(el) }
+  });
+  const tick = async ms => {
+    now += ms;
+    for (const [fn, time] of timers) if (time <= now) { timers.delete(fn); fn(); }
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const move = x => {
+    ix = x;
+    window.__gwLastUserLocation = {accuracyMeters: 5, updatedAt: new Date(now).toISOString()};
+    window.dispatchEvent(new Event("gwUserLocationUpdated"));
+  };
+  window.GridWildGrid = {
+    cellKey: (x,y) => x + "," + y, currentUserCell: () => point(ix, 0),
+    metadataRecordsForCells: ([cell]) => {
+      calls++;
+      return new Promise(resolve => { request = () => resolve(new Map([[cell.key, {genera:[{}]}]])); });
+    }
+  };
+  window.GridWildRecentINat = {getCache: () => ({observations:[{gen:"Acer"}]})};
+  window.GridWildGenusLocal = { ready() {}, analyze: () => ({unseen:[{genus:"Quercus"}]}) };
+  const context = {
+    window, document, Date: { now: () => now, parse: Date.parse },
+    setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); }, cancelAnimationFrame() {}
+  };
+  require("node:vm").runInNewContext(require("node:fs").readFileSync(
+    require.resolve("../js/gw-here-discovery"), "utf8"), context);
+  const layer = window.GridWildHereDiscovery.create({ redraw() {}, close() {} });
+  layer.frame({featureRenderBounds: bounds}, {});
+  move(1);
+  await tick(2999);
+  assert.equal(calls, 0);
+  await tick(1);
+  move(2);
+  request();
+  await tick(0);
+  assert.equal(hints.length, 0);
+  await tick(3000);
+  request();
+  await tick(0);
+  assert.equal(hints.length, 1);
+  move(3);
+  await tick(59999);
+  assert.equal(calls, 2);
+  move(3);
+  await tick(1);
+  request();
+  await tick(0);
+  assert.equal(hints.length, 2);
+  move(2);
+  await tick(60000);
+  assert.equal(calls, 3);
+  move(4);
+  layer.stop();
+  await tick(60000);
+  assert.equal(calls, 3);
+});
 
 test("3D accepts fresh online visible peers only, including coordinates at zero", () => {
   const now = Date.now();

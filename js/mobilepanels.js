@@ -5,6 +5,12 @@
   let explorerRequest = 0;
   const distanceLabels = ["Standard", "Far", "Horizon"];
   const distanceKey = "gw_here_render_distance";
+  const discovery = { markers: true, hints: true };
+  const discoveryAvailable = new URLSearchParams(window.location.search).get("discovery3d") !== "off";
+  for (const key of Object.keys(discovery)) {
+    try { discovery[key] = localStorage.getItem("gw_here_" + key) !== "0"; } catch {}
+  }
+  window.GridWildDiscoveryOptions = discovery;
   let distanceLevel = 0;
   try {
     const saved = Number(localStorage.getItem(distanceKey));
@@ -1700,6 +1706,8 @@
         </div>
 
         <div class="gw-togglegrid">
+          ${discoveryAvailable ? layerToggle("toggleFieldMarkers", "My field markers", "Show your field notes, located photo drafts and cached iNaturalist sightings in full-screen 3D. Tap a marker for the records in that square. Only you see these markers.", discovery.markers) : ""}
+          ${discoveryAvailable ? layerToggle("toggleDiscoveryHints", "Discovery hints", "In full-screen 3D, suggest a genus recorded in your GPS square that is missing from the iNaturalist history saved on this device. At most once a minute. Tap to open the Field Guide.", discovery.hints) : ""}
           ${layerToggle("togglePoints", "Show points", "Draws a dot for each loaded iNaturalist observation. Tap a dot for its name and date. Turn on Live iNat to fetch observations as you move the map.")}
           ${layerToggle("toggleHeat", "Show heat", "Colors the grid using your selected lens. Turn it off to see the base map more clearly without changing lenses.", true)}
           ${layerToggle("toggleSuperchunkHeat", "Coarse median heat", "Groups nearby squares into larger blocks so broader patterns stand out. GridWild does this automatically when you zoom out. Zoom in to choose for yourself.")}
@@ -2196,6 +2204,16 @@
   }
 
   function bindHudOptionCloneControls() {
+    for (const [id, key] of [["toggleFieldMarkers_clone", "markers"], ["toggleDiscoveryHints_clone", "hints"]]) {
+      const control = $(id);
+      if (!control || control.dataset.bound) continue;
+      control.dataset.bound = "true";
+      control.addEventListener("change", () => {
+        discovery[key] = control.checked;
+        try { localStorage.setItem("gw_here_" + key, control.checked ? "1" : "0"); } catch {}
+        window.dispatchEvent(new CustomEvent("gwHereDiscoveryChanged"));
+      });
+    }
     const slider = $("gwRenderDistance");
     if (slider && !slider.dataset.bound) {
       slider.dataset.bound = "true";

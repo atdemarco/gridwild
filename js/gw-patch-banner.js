@@ -278,6 +278,8 @@
     button.addEventListener("click", () => {
       const patch = selected;
       setExpanded(false);
+      if (patch && button.dataset.action === "raise" &&
+          window.GridWildHerePanel?.raiseLocationPatch?.(patch)) return;
       if (patch) api[button.dataset.action](patch);
     });
   });

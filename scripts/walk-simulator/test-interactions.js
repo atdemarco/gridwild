@@ -69,6 +69,16 @@ module.exports = async function checkInteractions(page, webgl) {
   await card.getByText("Details").tap();
   await page.waitForSelector(".gw-patch-peek-backdrop");
   await page.tap("#gwPatchPeekCloseBtn");
+  if (await page.evaluate(() => !!window.GridWildHereDiscovery)) {
+    assert.ok(await page.evaluate(() => {
+      const patch = window.GridWildPatches.locationPatches.previewed()
+        .find(p => (p.name || p.title) === "Rabaut Park");
+      return window.GridWildHerePanel.raiseLocationPatch(patch) &&
+        window.GridWildHerePanel.isImmersed() && window.__gwState.lockToLocation &&
+        !window.GridWildSelectionTool.getSelection();
+    }), "Raising the local patch from the banner keeps GPS follow");
+    await card.getByText("Rabaut Park", { exact: true }).waitFor();
+  }
   await page.mouse.move(254, 573);
   await page.mouse.down();
   await page.waitForTimeout(690);

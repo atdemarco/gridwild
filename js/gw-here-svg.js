@@ -715,13 +715,14 @@
           const lift = cls === "trail" ? 0.33 : cls === "major" ? 0.52 : 0.43;
           const width =
             cls === "major" ? 2.7 : cls === "street" ? 2.1 : cls === "trail" ? 1.35 : 1.75;
-          const stroke =
+          const pathHint = view.discovery?.highlightPath(feature.sourceFeature);
+          const stroke = pathHint ? "#162925" :
             cls === "trail"
               ? "rgba(191,137,63,0.92)"
               : art.atlas
                 ? "#715137"
                 : "rgba(95,84,75,0.92)";
-          const core = cls === "trail" ? "rgba(255,231,163,0.72)" : "rgba(239,222,194,0.50)";
+          const core = pathHint ? "#ffedaa" : cls === "trail" ? "rgba(255,231,163,0.72)" : "rgba(239,222,194,0.50)";
           const crossingGlow = isBridge || feature.crossing;
           const lineCap = feature.clipped ? "butt" : "round";
           const shadowCap = "butt";
@@ -802,7 +803,7 @@
             segments.push({
               depth: depthSum / Math.max(1, depthCount),
               markup: `
-                <g data-layer="osm-${cls}"${hit(group.kind, index)}>
+                <g data-layer="osm-${cls}"${hit(group.kind, index)}${pathHint ? ' data-path-hint=""' : ""}>
                   <path d="${dGround}" fill="none" stroke="rgba(0,0,0,0.26)" stroke-width="${(width + 2.2).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
                   ${isTunnel ? `<path d="${dRaised}" fill="none" stroke="rgba(8,10,10,0.60)" stroke-width="${(width + 4.4).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}" stroke-dasharray="2.4 2.2"></path>` : ""}
                   <path d="${dRaised}" fill="none" stroke="rgba(255,231,163,0.18)" stroke-width="${(width + 3.1).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
@@ -1834,6 +1835,7 @@
         ${patchLabels}
         ${questMarker}
         ${centerMarker}${inspection}
+        ${view.discovery?.render(project) || ""}
         ${userAvatar}
         <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
         ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">Copernicus DEM</text>` : ""}

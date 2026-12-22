@@ -2936,16 +2936,16 @@
       .flatMap(({ patch }) => [patch, ...patch.child_patches]);
   }
 
-  function raiseFromBanner(row) {
+  function raiseFromBanner(row, { preserveHereView = false } = {}) {
     const patch = withoutPatchGroupingFields(row);
     const saved = getPatch(patch.id);
     if (saved) {
       if (!state.layerVisible) setVisible(true);
       clearLocalPatchHighlights();
     }
-    selectPatch(patch);
+    selectPatch(patch, { preserveHereView });
     if (!saved) highlightPatchRows([patch]);
-    focusPatchObject(patch);
+    if (!preserveHereView) focusPatchObject(patch);
   }
 
   async function bannerCommunityCoverage(patch) {

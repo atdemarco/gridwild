@@ -273,6 +273,46 @@ Run `node scripts/test-here-3d-browser.js --presence` with and without
 Use `?presence3d=off` to skip the overlay for a page load. The Phase 8
 checkpoint is `f42b0ba48`. Phase 9 lives on `codex/here-3d-presence`.
 
+## Field discovery in full-screen 3D
+
+Open Here → 3D → full screen with no explicit area selected. **Layer controls**
+has two independent preferences, both enabled by default and saved on this device.
+
+- **My field markers** groups saved field notes, photo drafts with usable
+  locations, and cached iNaturalist sightings by square. Gold notes and blue
+  cameras open the saved draft from the inspection card. Green leaves link to
+  iNaturalist. A badge counts items in mixed or crowded squares. Completed
+  uploads appear once they are in the local iNaturalist history. The marker
+  index stays in memory, excludes photo bytes, and is never sent to other players.
+- **Discovery hints** checks the GPS square after three seconds, using the
+  existing map metadata reader and Field Guide genus ranking. A tap opens
+  the suggested genus with that square's records. Panning does not change
+  the GPS square. Hints require saved genus history, a fix newer than 30
+  seconds with reported accuracy of 40 m or better, and resolvable records.
+  The comparison uses saved sightings anywhere. A partial history can miss
+  past sightings. The app can fetch an uncached metadata bundle and the
+  genus lookup. It makes no new iNaturalist searches.
+
+Hints last ten seconds and are at least a minute apart. Each GPS square
+can announce once per uninterrupted full-screen walk. Leaving that view or
+switching accounts resets the walk. Neither hints nor markers award credit
+or change fog. The existing Patch banner's Raise keeps the camera following.
+With Paths enabled, highlighted lines follow the same access and street
+settings as 2D. Tap one and choose Path details.
+
+`gw-here-discovery.js` indexes cached sightings in batches of 512. Both
+renderers reuse the same projection and tap handler. The overlay considers
+up to 96 nearby candidate squares, draws up to 16 pins and suppresses overlaps.
+Tap a square to see its records even if its pin was suppressed. Neither the
+Here inset nor area selections run the discovery layer.
+
+Run `node scripts/test-here-3d-browser.js --discovery` with and without
+`--webgl` and with `--no-discovery` for the fallback. The isolated tests
+use synthetic local records. For manual testing, save a Field note from a
+ground tap in the walking simulator. The simulator's guest has no real
+iNaturalist history. Use `?discovery3d=off` to skip Phase 10 for a page
+load. The Phase 9 checkpoint is `d11603d4b`.
+
 ## Landscape checks and rollback
 
 Run `node scripts/test-here-world.js` for the model and renderer tests or

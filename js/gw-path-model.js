@@ -102,6 +102,13 @@
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
     return (h >>> 0).toString(36);
   }
+  function eligible(tags, streets = false) {
+    const type = tags.kind_detail || tags.highway || tags.kind;
+    const shared = ["cycleway", "bridleway"].includes(type) &&
+      ["yes", "designated", "permissive"].includes(tags.foot);
+    return (walk.has(type) || shared || (streets && secondary.has(type))) &&
+      !["no", "private"].includes(tags.foot) && !["private", "no"].includes(tags.access);
+  }
   function build(features, { streets = false, target = 100 } = {}) {
     if (!Number.isFinite(target) || target < 25 || target > 200)
       throw new RangeError("Invalid target length");
@@ -133,12 +140,7 @@
     for (const f of features) {
       const tags = f.tags || {},
         type = tags.kind_detail || tags.highway || tags.kind;
-      const shared =
-        ["cycleway", "bridleway"].includes(type) &&
-        ["yes", "designated", "permissive"].includes(tags.foot);
-      if (!walk.has(type) && !shared && !(streets && secondary.has(type))) continue;
-      if (["no", "private"].includes(tags.foot) || ["private", "no"].includes(tags.access))
-        continue;
+      if (!eligible(tags, streets)) continue;
       const grade = [tags.layer || 0, flag(tags.bridge), flag(tags.tunnel)].join("/");
       const name = String(tags.name || tags["name:en"] || "").trim();
       const attr = [grade, type, name].join("|");
@@ -326,6 +328,7 @@
     };
   }
   root.GridWildPathModel = {
+    eligible,
     build,
     measure,
     slice,

@@ -8,6 +8,7 @@
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
 // --presence tests the real presence bridge against synthetic signed-in responses.
+// --discovery checks personal pins, GPS entry hints, path and patch controls.
 // --distance exercises the settings slider and bounded full-screen tile requests.
 // --life compares the fine HUD and Here after a live change to Dominant Life.
 // --compass checks Android readings in the shared HUD and Here camera.
@@ -25,6 +26,7 @@ const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
 const quests = process.argv.includes("--quests");
 const presence = process.argv.includes("--presence");
+const discovery = process.argv.includes("--discovery");
 const compass = process.argv.includes("--compass");
 const interactive = process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
@@ -142,7 +144,8 @@ async function main() {
     if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
     if (process.argv.includes("--no-presence")) params.set("presence3d", "off");
-    if (!presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (process.argv.includes("--no-discovery")) params.set("discovery3d", "off");
+    if (!discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
@@ -160,6 +163,11 @@ async function main() {
       assert.equal(await page.locator("#gwHereImmersiveViewport #gwHereSkyGradient").count(), 1);
     };
     await checkSky();
+    if (discovery) {
+      await require("./walk-simulator/test-discovery")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (presence) {
       await require("./walk-simulator/test-presence")(page, webgl);
       assert.deepEqual(errors, []);

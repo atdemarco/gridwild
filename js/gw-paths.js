@@ -545,6 +545,7 @@
   }
   function configure(next) {
     Object.assign(options, next);
+    window.dispatchEvent(new CustomEvent("gwPathOptionsChanged"));
     if (!options.enabled) {
       clear();
       nearby?.clearLayers();

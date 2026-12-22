@@ -34,6 +34,11 @@
       });
   const presence = interactions && window.GridWildHereCharacter?.standingSprite &&
     window.GridWildHerePresence?.create(latLngToGridPoint);
+  const discovery = interactions && window.GridWildHereDiscovery?.create({
+    openGenus: openHereGenusCodex,
+    redraw: () => scheduleHereMapOnlyRefresh(30),
+    close: () => interactions.close()
+  });
   const HERE_ELEVATION_STORAGE_KEY = "gw_here_elevation_cache_v1";
   const HERE_ELEVATION_ENDPOINT = "/.netlify/functions/get-elevation";
   const HERE_ELEVATION_SAMPLE_CELLS = 24;
@@ -2762,6 +2767,10 @@
       else scene.view.navigation = navigation.frame(scene.world, scene.view);
     }
     if (immersive && interactions && scene) scene.view.interactive = interactions.frame(host, scene);
+    if (immersive && discovery) {
+      if (selection || !scene) discovery.stop();
+      else scene.view.discovery = discovery.frame(scene.world, scene.view);
+    }
     if (immersive && presence) {
       if (selection || !scene) presence.stop();
       else {
@@ -3828,6 +3837,7 @@
     document.body.classList.toggle("gw-here-3d-immersed", active);
 
     if (!active) {
+      discovery?.stop();
       presence?.stop();
       viewport.innerHTML = "";
       return;
@@ -5467,6 +5477,7 @@
     window.GridWildSelectionTool.bind();
 
     window.GridWildHerePanel = window.GridWildHerePanel || {
+      raiseLocationPatch: patch => discovery?.active() && interactions.raiseLocationPatch(patch),
       readGuideArea,
       refresh,
       scheduleRefresh,

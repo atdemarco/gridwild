@@ -131,13 +131,20 @@
     return near;
   }
 
-  function pick(host, scene, x, y) {
+  function pick(host, scene, x, y, includeMarkers = false) {
     const svg = host.querySelector('svg[role="img"]');
     const matrix = svg?.getScreenCTM();
     if (!matrix || !scene) return null;
     const p = new DOMPoint(x, y).matrixTransform(matrix.inverse());
     const { world, view } = scene;
     if (p.x < 0 || p.y < 0 || p.x > view.w || p.y > view.h) return null;
+    const marker = includeMarkers && view.discovery?.hit(p);
+    if (marker) {
+      const latlng = window.map.options.crs.unproject(
+        window.L.point((marker.ix + 0.5) * world.gridSizeM, (marker.iy + 0.5) * world.gridSizeM)
+      );
+      return { cell: marker, latlng, x, y, marker: true };
+    }
     const ground = groundAt(world, window.GridWildHereSvg.projection(world, view).project, p);
     const feature = featureAt(svg, world, p, 4 / Math.hypot(matrix.a, matrix.b));
     if (!ground && !feature) return null;
@@ -305,7 +312,7 @@
               height
           : "GridWild · Biodiversity"
       );
-      block(copy, "strong", label || "Grid square");
+      block(copy, "strong", label || (hit.marker ? "My field records" : "Grid square"));
       if (kind === "patch") {
         button(head, "Details", () => {
           const latest = raised();
@@ -324,6 +331,7 @@
       }
       button(head, "×", () => close(), "close").ariaLabel = "Close inspection";
       if (hit.cell) {
+        scene.view.discovery?.appendRecords(card, hit.cell.key);
         const square = block(card, "div", "", "square");
         if (kind) block(square, "small", "Ground square");
         const summary = block(square, "span", "Loading square records…");
@@ -384,7 +392,7 @@
         return;
       if (start.previous) return void raise(start.previous.hit);
       if (scene.view.presence?.tap(start.x, start.y, e.pointerType)) return close();
-      const hit = pick(host, scene, start.x, start.y);
+      const hit = pick(host, scene, start.x, start.y, true);
       if (!hit) return close();
       tap = {
         ...start,
@@ -400,7 +408,14 @@
       scene = nextScene;
       return { cell: active?.cell, raisedId };
     }
-    return { frame, stop, cancel, down, move, up, raised, close };
+    function raiseLocationPatch(patch) {
+      if (!host || !scene || !patch?.id) return false;
+      window.GridWildPatches.locationPatches.raise(patch, { preserveHereView: true });
+      raisedId = patch.id;
+      inspect({ feature: { kind: "patch", value: { patch, title: patch.name || patch.title || "Patch" } } });
+      return true;
+    }
+    return { frame, stop, cancel, down, move, up, raised, close, raiseLocationPatch };
   }
   const api = { create, groundAt, intersect };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
