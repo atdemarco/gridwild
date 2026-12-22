@@ -6454,7 +6454,7 @@ window.GridWildPMTilesHeat =
       return { z, x, y, layerName, features };
     }
 
-    function shardIntersectsView(shard) {
+    function shardIntersectsView(shard, view) {
       const bounds = shard?.bounds || shard?.bbox;
       if (!bounds) return true;
 
@@ -6464,7 +6464,6 @@ window.GridWildPMTilesHeat =
       const north = Number(bounds.north ?? bounds.max_lat ?? bounds[3]);
       if (![west, south, east, north].every(Number.isFinite)) return true;
 
-      const view = map.getBounds().pad(0.35);
       return !(
         east < view.getWest() ||
         west > view.getEast() ||
@@ -6473,7 +6472,7 @@ window.GridWildPMTilesHeat =
       );
     }
 
-    function sourcesForView() {
+    function sourcesForView(view = map.getBounds().pad(0.35)) {
       const modules = imports || null;
       if (!modules && !importsPromise) loadImports();
 
@@ -6489,7 +6488,7 @@ window.GridWildPMTilesHeat =
       }
 
       if (shards?.shards?.length) {
-        const selected = shards.shards.filter(shardIntersectsView);
+        const selected = shards.shards.filter((shard) => shardIntersectsView(shard, view));
         const sources = [];
         let pending = modules ? 0 : selected.length;
         let failed = 0;
@@ -6599,6 +6598,62 @@ window.GridWildPMTilesHeat =
       return null;
     }
 
+    // A z16 tile of the fine archive still contains individual grid cells.
+    // Share the HUD's decoded tiles and pending range reads, never its viewport.
+    async function warmHereHeat(bounds, area, limit, current) {
+      if (!current() || !canUsePMTilesHeat() || !limit) return;
+      ensureShardInfo();
+      await Promise.all([loadImports(), shardInfoPromise]);
+      if (!imports || !current()) return;
+      const first = sourcesForView(bounds);
+      if (first.pending) await Promise.allSettled([sourcePromise, ...shardSourcePending.values()]);
+      if (!current()) return;
+      const tiles = [];
+      const center = bounds.getCenter();
+      for (const source of sourcesForView(bounds).sources) {
+        const z = clampPMTilesHeatZoom(16, source);
+        const range = getPMTilesHeatTileRange(z, source, bounds);
+        if (range.tileCount > 1024) continue;
+        const mid = lngLatToPMTilesTile(center.lng, center.lat, z);
+        for (let x = range.startX; x <= range.endX; x++) {
+          for (let y = range.startY; y <= range.endY; y++) {
+            tiles.push({ source, z, x, y, distance: Math.hypot(x - mid.x, y - mid.y) });
+          }
+        }
+      }
+      tiles.sort((a, b) => a.distance - b.distance);
+      const queue = tiles.slice(0, Math.min(24, limit));
+      const cells = new Map();
+      async function worker() {
+        while (queue.length && current() && cells.size < 18000) {
+          const { source, z, x, y } = queue.shift();
+          const tile = tileFor(source, z, x, y) || (await tilePending.get(tileKey(source, z, x, y)));
+          if (!current()) return;
+          for (const props of tile?.features || []) {
+            if (cells.size >= 18000) break;
+            if (props.ix < area.minIx || props.ix > area.maxIx ||
+                props.iy < area.minIy || props.iy > area.maxIy) continue;
+            const key = cellKeyFromIndices(props.ix, props.iy);
+            if (!key || cells.has(key) || fineHeatRuntimeMetricCache().has(key)) continue;
+            cells.set(key, props);
+          }
+        }
+      }
+      await Promise.all([worker(), worker(), worker()]);
+      if (!current() || !canUsePMTilesHeat()) return;
+      // One debounced heat notification for the batch, not a scene rebuild per tile.
+      let processed = 0;
+      for (const [key, props] of cells) {
+        if (++processed % 1000 === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (!current() || !canUsePMTilesHeat()) return;
+        }
+        if (!fineHeatRuntimeMetricCache().has(key)) {
+          recordFinePMTilesRuntimeMetrics(pmtilesHeatMetricsFromProperties(props));
+        }
+      }
+    }
+
     function recordRender(info) {
       lastRender = {
         ...(info || {}),
@@ -6674,6 +6729,7 @@ window.GridWildPMTilesHeat =
     return {
       ensureSource,
       warmShards,
+      warmHereHeat,
       sourcesForView,
       tileStatus,
       tileFor,
@@ -9746,9 +9802,9 @@ function isPMTilesFineZ19MidBand(z) {
   return Number(z) >= 19 && shouldUsePMTilesFineZ19();
 }
 
-function getPMTilesHeatTileRange(z, source = null) {
-  const padRatio = PMTILES_HEAT_TILE_PAD_RATIO;
-  const bounds = map.getBounds().pad(padRatio);
+function getPMTilesHeatTileRange(z, source = null, requestedBounds = null) {
+  const padRatio = requestedBounds ? 0 : PMTILES_HEAT_TILE_PAD_RATIO;
+  const bounds = requestedBounds || map.getBounds().pad(padRatio);
   let west = bounds.getWest(),
     south = bounds.getSouth();
   let east = bounds.getEast(),

@@ -6,6 +6,7 @@
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
+// --distance exercises the settings slider and bounded full-screen tile requests.
 // --compass checks Android readings in the shared HUD and Here camera.
 // --interactive checks full-screen picking and actions with the same simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
@@ -135,7 +136,7 @@ async function main() {
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
-    if (!walking && !interactive && !compass) {
+    if (!walking && !interactive && !compass && !process.argv.includes("--distance")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
@@ -161,6 +162,61 @@ async function main() {
     await page.waitForFunction(
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
+    if (process.argv.includes("--distance")) {
+      await page.evaluate(() => {
+        const api = window.GridWildPMTilesHeat;
+        const warm = api.warmHereHeat;
+        window.distanceChecks = { jobs: [], done: [] };
+        api.warmHereHeat = async (...args) => {
+          const limit = args[2];
+          window.distanceChecks.jobs.push(limit);
+          await warm(...args);
+          if (args[3]()) window.distanceChecks.done.push(limit);
+        };
+        const svg = window.GridWildHereSvg;
+        const draw = svg.render;
+        svg.render = (world, view, layer) => {
+          const { groundBounds, cells, distance } = world;
+          window.distanceChecks.scene = {
+            span: groundBounds.maxIx - groundBounds.minIx + 1,
+            grid: cells.length,
+            pad: distance?.limits.pad,
+            heat: distance?.heat.length,
+            lines: distance?.lines.length
+          };
+          return draw(world, view, layer);
+        };
+        document.querySelector('[aria-label="Open settings"]').click();
+      });
+      const slider = page.locator("#gwRenderDistance");
+      await slider.waitFor({ state: "visible" });
+      await page.waitForTimeout(800);
+      assert.equal(await slider.getAttribute("aria-valuetext"), "Standard");
+      const setLevel = async (fraction, label, pad, limit) => {
+        const box = await slider.boundingBox();
+        await slider.tap({ position: { x: box.width * fraction, y: box.height / 2 } });
+        assert.equal(await slider.getAttribute("aria-valuetext"), label);
+        await page.waitForFunction(({ pad, limit }) => {
+          const { done, scene } = window.distanceChecks;
+          return scene?.pad === pad && (!limit || done.includes(limit));
+        }, { pad, limit });
+        await page.waitForTimeout(700);
+        return page.evaluate(() => window.distanceChecks.scene);
+      };
+      assert.deepEqual(await page.evaluate(() => window.distanceChecks.jobs), []);
+      const far = await setLevel(0.5, "Far", 72, 12);
+      const horizon = await setLevel(0.98, "Horizon", 132, 24);
+      const standard = await setLevel(0.02, "Standard", 24, 0);
+      assert.ok(standard.span < far.span && far.span < horizon.span);
+      assert.equal(far.grid, standard.grid);
+      assert.equal(horizon.grid, standard.grid);
+      assert.ok(horizon.lines >= far.lines && far.lines >= standard.lines);
+      assert.ok(horizon.heat >= far.heat && far.heat >= standard.heat);
+      assert.equal(await page.evaluate(() => window.localStorage.getItem("gw_here_render_distance")), "0");
+      assert.deepEqual(errors, []);
+      console.log({ webgl, standard, far, horizon });
+      return;
+    }
     if (walking) {
       await require("./walk-simulator/test-here")(page, webgl);
       assert.deepEqual(errors, []);

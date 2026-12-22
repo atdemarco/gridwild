@@ -20,6 +20,8 @@
   const hereLook = new URLSearchParams(window.location.search).get("look");
   const hereDistance = new URLSearchParams(window.location.search).get("distance3d") === "off"
     ? null : window.GridWildHereDistance;
+  const distanceProfile = () => hereDistance?.profile(window.GridWildRenderDistance?.level());
+  let heatRequest = null;
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
@@ -2499,8 +2501,9 @@
       : heatBounds;
     // The distant apron uses only coarse terrain. Keep mesh density bounded
     // independently of the size of the heat grid and the feature request.
-    const groundBounds = expandCellBounds(featureRenderBounds, 24);
     const distance = immersive && !selectedContext && hereDistance;
+    const limits = distance ? distanceProfile() : null;
+    const groundBounds = expandCellBounds(featureRenderBounds, limits?.pad ?? 24);
     const distantArea = distance && api.boundsToLatLngBounds?.(groundBounds);
     const featureLatLngBounds =
       api.boundsToLatLngBounds?.(featureRenderBounds) || renderLatLngBounds;
@@ -2593,6 +2596,7 @@
     });
     if (distance) {
       world.distance = distance.prepare(world, {
+        limits,
         heatBounds,
         visit: window.__gwFilters?.showHeat === false ? null : api.visitCachedHeat,
         read(ix, iy) {
@@ -3501,6 +3505,39 @@
       ?.catch?.((err) => console.warn("GridWild Here 3D OSM coverage failed:", err));
   }
 
+  function cancelHereHeat() {
+    clearTimeout(heatRequest?.timer);
+    heatRequest = null;
+  }
+
+  function requestHereHeat(outer, limits) {
+    const heat = window.GridWildPMTilesHeat;
+    if (!limits?.tileLimit || !heat?.warmHereHeat || document.hidden ||
+        navigator.onLine === false || window.__gwFilters?.showHeat === false ||
+        window.GridWildMeOverlayFilter?.isActive?.() || window.GridWildIconicOverlayFilter?.isActive?.()) {
+      cancelHereHeat();
+      return;
+    }
+    // Reuse the last area through small GPS changes and camera-only refreshes.
+    const previous = heatRequest?.outer;
+    if (previous && heatRequest.limits === limits &&
+        Math.abs(previous.minIx - outer.minIx) < 12 && Math.abs(previous.minIy - outer.minIy) < 12 &&
+        Math.abs(previous.maxIx - outer.maxIx) < 12 && Math.abs(previous.maxIy - outer.maxIy) < 12) return;
+    cancelHereHeat();
+    const request = { outer, limits };
+    heatRequest = request;
+    const current = () => heatRequest === request && hereMap3dImmersed && herePanelOpen &&
+      !document.hidden && navigator.onLine !== false && window.__gwFilters?.showHeat !== false;
+    request.timer = setTimeout(async () => {
+      if (!current()) return;
+      try {
+        await heat.warmHereHeat(gridApi().boundsToLatLngBounds(outer), outer, limits.tileLimit, current);
+      } catch (error) {
+        if (current()) console.warn("Here 3D distant heat unavailable", error);
+      }
+    }, 350);
+  }
+
   function requestHere3dOsmCoverage(bounds, selectedContext = null) {
     if (!herePanelOpen || !hereMap3dEnabled) return;
     const api = gridApi();
@@ -3519,6 +3556,10 @@
     const latLngBounds = api.boundsToLatLngBounds?.(featureBounds);
     if (!latLngBounds?.isValid?.()) return;
 
+    const limits = hereMap3dImmersed && !selectedContext ? distanceProfile() : null;
+    const outer = limits?.tileLimit ? expandCellBounds(featureBounds, limits.pad) : null;
+    requestHereHeat(outer, limits);
+
     const source = window.GridWildOsmFeaturesLayer;
     if (!source) return;
 
@@ -3529,8 +3570,11 @@
     };
 
     if (source.fetchBasemapFeaturesForBounds) {
-      const basemapRequest = source.fetchBasemapFeaturesForBounds(latLngBounds, {
-        coverageBounds: latLngBounds,
+      // Only extend the tiled basemap. Keep fallback queries at the original size.
+      const tileBounds = outer && navigator.onLine !== false && !document.hidden
+        ? api.boundsToLatLngBounds(outer) : latLngBounds;
+      const basemapRequest = source.fetchBasemapFeaturesForBounds(tileBounds, {
+        coverageBounds: tileBounds,
         ignoreMinZoom: true,
         profile: featureTier.fetchProfile,
         reason: "here-3d",
@@ -3736,6 +3780,7 @@
   function setHereMap3dImmersed(immersed, options = {}) {
     const next = immersed === true && hereMap3dEnabled;
     if (!next) {
+      cancelHereHeat();
       interactions?.stop();
       stopWalkCamera();
       terrainScene = null;
@@ -5426,7 +5471,18 @@
       else scheduleRefresh(200);
     });
     window.addEventListener("gridwild:selectionchange", () => scheduleRefresh(10));
-    window.addEventListener("gridwild:filterschange", () => scheduleRefresh(10));
+    window.addEventListener("gridwild:filterschange", () => {
+      cancelHereHeat();
+      scheduleRefresh(10);
+    });
+    window.addEventListener("gridwild:renderdistance", () => {
+      cancelHereHeat();
+      if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
+    });
+    window.addEventListener("online", () => {
+      if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
+    });
+    window.addEventListener("offline", cancelHereHeat);
     window.addEventListener("gridwild:heatchange", () => scheduleRefresh(10));
     window.addEventListener("gridwild:patchviewchange", () => scheduleRefresh(10));
     window.addEventListener("gwPatchesChanged", () => scheduleRefresh(40));
@@ -5467,6 +5523,7 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
+        cancelHereHeat();
         interactions?.cancel();
         stopWalkCamera();
       }

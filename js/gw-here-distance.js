@@ -2,10 +2,19 @@
 // Optional outer layer for immersive Here. It uses the existing ground,
 // projection and feature IDs, and never enlarges the dense terrain mesh.
 (function () {
-  const HEAT_LIMIT = 480;
-  const LINE_LIMIT = 104;
+  // Padding is in grid cells outside the detailed feature area. Leave room in
+  // the fine heat tile cache for the HUD and keep the dense mesh unchanged.
+  const levels = [
+    { pad: 24, heatLimit: 480, lineLimit: 104, tileLimit: 0 },
+    { pad: 72, heatLimit: 800, lineLimit: 176, tileLimit: 12 },
+    { pad: 132, heatLimit: 1200, lineLimit: 256, tileLimit: 24 }
+  ];
 
-  function prepare(world, { heatBounds, visit, read, clip }) {
+  function profile(level) {
+    return levels[level] || levels[0];
+  }
+
+  function prepare(world, { heatBounds, visit, read, clip, limits = levels[0] }) {
     const outer = world.groundBounds;
     const center = world.cameraCell;
     const width = outer.maxIx - outer.minIx + 1;
@@ -52,13 +61,20 @@
         }
       }
     }
-    return { heat: rings.flat(), lines, read, render };
+    if (limits.tileLimit) {
+      // Source tile order is arbitrary. Keep roads near the dense grid first.
+      const radius = ({ a, b }) => Math.max(
+        Math.abs((a.ix + b.ix) / 2 - center.ix), Math.abs((a.iy + b.iy) / 2 - center.iy)
+      );
+      lines.sort((a, b) => radius(a) - radius(b));
+    }
+    return { heat: rings.flat(), lines, read, render, limits };
   }
 
   function render(world, view, helpers) {
     const { w, h } = view;
     const { project, terrainStyle, colorWithAlpha, hit, esc } = helpers;
-    const { heat, lines, read } = world.distance;
+    const { heat, lines, read, limits } = world.distance;
     const point = (p) => p.x.toFixed(1) + " " + p.y.toFixed(1);
     const z = world.elevation.zAt;
     const fills = new Map();
@@ -101,7 +117,7 @@
       const path = "M" + point(a) + " " + point(b) + " " + point(c) + " " + point(d) + "Z";
       paint(colorWithAlpha(fill, alpha), path);
       if (fogAlpha) paint("rgba(9,12,14," + fogAlpha + ")", path);
-      if (++drawn >= HEAT_LIMIT) break;
+      if (++drawn >= limits.heatLimit) break;
     }
     let squares = "";
     for (const [color, path] of fills)
@@ -125,7 +141,7 @@
       if (Math.hypot(q.x - p.x, q.y - p.y) < 0.6) continue;
       if (!paths.has(row)) paths.set(row, { kind, index, d: "" });
       paths.get(row).d += "M" + point(p) + " " + point(q);
-      if (++segments >= LINE_LIMIT) break;
+      if (++segments >= limits.lineLimit) break;
     }
     let roads = "";
     for (const [row, { kind, index, d }] of paths) {
@@ -150,7 +166,7 @@
         : ""
     };
   }
-  const api = { prepare };
+  const api = { prepare, profile };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereDistance = api;
 })();

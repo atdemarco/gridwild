@@ -3,6 +3,14 @@
 (function () {
   const RECENT_OBS_LIST_LIMIT = 10;
   let explorerRequest = 0;
+  const distanceLabels = ["Standard", "Far", "Horizon"];
+  const distanceKey = "gw_here_render_distance";
+  let distanceLevel = 0;
+  try {
+    const saved = Number(localStorage.getItem(distanceKey));
+    if (distanceLabels[saved]) distanceLevel = saved;
+  } catch { /* Settings remain available in memory. */ }
+  window.GridWildRenderDistance = { level: () => distanceLevel };
 
   function $(id) {
     return document.getElementById(id);
@@ -1682,6 +1690,15 @@
           </div>
         </div>
 
+        <div class="gw-layer-option gw-render-distance">
+          <label for="gwRenderDistance">3D render distance
+            <output id="gwRenderDistanceLabel" for="gwRenderDistance"></output>
+            <input id="gwRenderDistance" type="range" min="0" max="2" step="1" value="${distanceLevel}" />
+            <small>Far and Horizon use more data and battery.</small>
+          </label>
+          ${layerHelpButton("3D render distance", "Controls how far terrain, individual heat squares, roads and trails extend in full-screen 3D. Standard uses already loaded data for the outer area. Far and Horizon request extra map tiles where available. Choose Standard for smoother walking. Selections and the Here inset stay unchanged.")}
+        </div>
+
         <div class="gw-togglegrid">
           ${layerToggle("togglePoints", "Show points", "Draws a dot for each loaded iNaturalist observation. Tap a dot for its name and date. Turn on Live iNat to fetch observations as you move the map.")}
           ${layerToggle("toggleHeat", "Show heat", "Colors the grid using your selected lens. Turn it off to see the base map more clearly without changing lenses.", true)}
@@ -2179,6 +2196,25 @@
   }
 
   function bindHudOptionCloneControls() {
+    const slider = $("gwRenderDistance");
+    if (slider && !slider.dataset.bound) {
+      slider.dataset.bound = "true";
+      const showLevel = () => {
+        const label = distanceLabels[slider.valueAsNumber];
+        $("gwRenderDistanceLabel").value = label;
+        slider.setAttribute("aria-valuetext", label);
+      };
+      slider.addEventListener("input", showLevel);
+      slider.addEventListener("change", () => {
+        showLevel();
+        distanceLevel = slider.valueAsNumber;
+        try {
+          localStorage.setItem(distanceKey, String(distanceLevel));
+        } catch { /* Use the current session. */ }
+        window.dispatchEvent(new CustomEvent("gridwild:renderdistance"));
+      });
+      showLevel();
+    }
     for (const [id, option] of [["togglePaths_clone","enabled"],["togglePathStreets_clone","streets"]]) {
       const control = $(id);
       if (!control || control.dataset.bound) continue;

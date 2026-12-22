@@ -104,23 +104,39 @@ The camera and Here report retain their original bounds. Outside an explicit
 selection the 3D heat grid reads at least 31 × 31 cells from the HUD's local
 data. Pulling the camera back adds up to 20 cells across, capped at 101 × 101.
 WebGL reuses its grid during a pinch and updates coverage when the gesture
-settles. The ground extends another 24 cells past the feature area on each
-side using a coarse mesh. Empty ground does not imply an absence of sightings.
+settles. By default the ground extends another 24 cells past the feature area
+on each side using a coarse mesh. Empty ground does not imply an absence of sightings.
 
 ### Full-screen distance
 
 Outside an explicit selection, full-screen 3D uses the existing outer ground
 for additional **individual** heat squares and thinner, unlabeled roads and
-trails. The camera, dense terrain buffers, nearby features, elevation samples,
-Here report and map download bounds stay the same. Coverage depends on which
-tiles are already available. A distant gap can mean the tile isn't cached.
+trails. The camera, dense terrain buffers, nearby detail budgets, elevation
+samples and Here report stay the same. Choose **3D render distance** under
+**Layer controls**. This preference is saved on the current device.
+
+| Setting | Extra ground per side (cells) | Outer squares | Outer segments | Extra fine heat tiles per area |
+| --- | ---: | ---: | ---: | ---: |
+| Standard (default) | 24 | 480 | 104 | 0 |
+| Far | 72 | 800 | 176 | 12 |
+| Horizon | 132 | 1200 | 256 | 24 |
+
+Far and Horizon also expand the tiled basemap request for roads and trails.
+The fallback search keeps its original bounds. For compatible heat lenses
+the client uses z16 tiles of the fine archive, with up to three concurrent
+reads per batch and up to 18,000 new cell records. Requests reuse the HUD
+cache and pending reads. The extra heat job starts after 350 ms and reuses
+the area through small GPS changes. Leaving full screen or changing settings
+stops queued reads. Already issued reads may finish. The inset and explicit
+selections do not use the extension. Missing tiles, filters and drawing
+budgets can leave gaps. Longer ranges can cost more data and battery.
 
 `gw-here-distance.js` visits cached observations outside the dense grid,
 deduplicates overlapping sources and uses the active lens, filters and nearby
 threshold scale. Equally colored squares share an SVG path but keep separate
 corners. Projected squares smaller than 0.42 square viewBox units are skipped.
-At most 480 additional visible squares and 104 additional line segments are
-drawn per frame. The shared SVG overlay works with either terrain renderer.
+The table lists the outer drawing limits per frame. The shared SVG overlay
+works with either terrain renderer.
 The extra strokes exclude the near portion and retain the original feature
 for inspection. Orbiting reuses the scene's samples and line geometry.
 
@@ -130,6 +146,8 @@ in the walking simulator. Append `&here3d=webgl` to the second URL or use
 `node scripts/test-here-3d-browser.js 4b27ee959 --coverage` with and without
 `--webgl`, or use `--near-only` in place of `--coverage` for a comparison
 against the previous SVG markup with the extension disabled.
+Run `node scripts/test-here-3d-browser.js --distance` with and without
+`--webgl` to exercise the slider, downloading and returning to Standard.
 
 ### Building detail
 
