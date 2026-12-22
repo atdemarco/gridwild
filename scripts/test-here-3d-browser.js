@@ -6,6 +6,7 @@
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
+// --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
 // --presence tests the real presence bridge against synthetic signed-in responses.
 // --discovery checks personal pins, GPS entry hints, path and patch controls.
@@ -24,6 +25,7 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
+const hudSwitch = process.argv.includes("--switch");
 const quests = process.argv.includes("--quests");
 const presence = process.argv.includes("--presence");
 const discovery = process.argv.includes("--discovery");
@@ -145,12 +147,17 @@ async function main() {
     if (webgl) params.set("here3d", "webgl");
     if (process.argv.includes("--no-presence")) params.set("presence3d", "off");
     if (process.argv.includes("--no-discovery")) params.set("discovery3d", "off");
-    if (!discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (!hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (hudSwitch) {
+      await require("./walk-simulator/test-hud-switch")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.evaluate(() => GridWildHerePanel.open());
     await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
     await page.evaluate(() => document.getElementById("gwHereMap3dToggle").click());

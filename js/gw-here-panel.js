@@ -61,6 +61,12 @@
   ];
   let hereMap3dEnabled = localStorage.getItem(HERE_MAP_3D_STORAGE_KEY) === "true";
   let hereMap3dImmersed = false;
+  // The wheel can own the immersive viewport independently of the Here report
+  // and its saved inset preference. Only one 3D renderer runs at a time.
+  let standalone3d = false;
+  function here3dActive() {
+    return hereMap3dImmersed || (herePanelOpen && hereMap3dEnabled);
+  }
   let hereMap3dYawOffsetDeg = 0;
   let hereMap3dPitchDeg = 48;
   let hereOverviewAdjustment = null;
@@ -245,6 +251,12 @@
 
       .gw-hud-toolband.has-here-tools .gw-hud-round-btn {
         box-sizing: border-box;
+      }
+
+      #gwHudViewSwitch {
+        font-size: 17px;
+        font-weight: 850;
+        letter-spacing: 0.02em;
       }
 
       .gw-hud-select-btn.is-armed,
@@ -1186,6 +1198,17 @@
 
     band.classList.add("has-here-tools");
 
+    if (!document.getElementById("gwHudViewSwitch") &&
+        new URLSearchParams(location.search).get("hud3d") !== "off") {
+      const view = document.createElement("button");
+      view.className = "gw-pill gw-hud-round-btn";
+      view.id = "gwHudViewSwitch";
+      view.type = "button";
+      view.setAttribute("aria-controls", "gwHereImmersiveViewport");
+      view.addEventListener("click", toggleHudView);
+      band.insertBefore(view, band.querySelector("#gwLocationPickerBtn"));
+    }
+
     if (!document.getElementById("gwHudInvestigateBtn")) {
       const investigateBtn = document.createElement("button");
       investigateBtn.className = "gw-pill gw-hud-round-btn gw-hud-investigate-btn";
@@ -1313,7 +1336,7 @@
     if (!mapEl) return;
     const insetShows3d = hereInsetShows3d();
     mapEl.classList.toggle("is-3d", insetShows3d);
-    mapEl.classList.toggle("is-immersed-inset", hereMap3dEnabled && hereMap3dImmersed);
+    mapEl.classList.toggle("is-immersed-inset", hereMap3dImmersed);
   }
 
   function arcPath(cx, cy, rOuter, rInner, startAngle, endAngle, explode = 0) {
@@ -2839,7 +2862,7 @@
         const mirror = hereMap3dImmersed
           ? renderHudMirror(bounds, selection)
           : renderMiniMap(bounds, selection);
-        mapEl.innerHTML = mirror + renderMapModeToggle() + renderHere3dControls();
+        mapEl.innerHTML = standalone3d ? mirror : mirror + renderMapModeToggle() + renderHere3dControls();
       }
     }
     syncHereImmersiveViewport(bounds, selection, cameraOnly);
@@ -3552,7 +3575,7 @@
     cancelHereHeat();
     const request = { outer, limits };
     heatRequest = request;
-    const current = () => heatRequest === request && hereMap3dImmersed && herePanelOpen &&
+    const current = () => heatRequest === request && hereMap3dImmersed &&
       !document.hidden && navigator.onLine !== false && window.__gwFilters?.showHeat !== false;
     request.timer = setTimeout(async () => {
       if (!current()) return;
@@ -3565,7 +3588,7 @@
   }
 
   function requestHere3dOsmCoverage(bounds, selectedContext = null) {
-    if (!herePanelOpen || !hereMap3dEnabled) return;
+    if (!here3dActive()) return;
     const api = gridApi();
     const hudFov = here3dHudFovState(selectedContext);
     const baseFeatureTier = here3dFeatureTierFor(hudFov);
@@ -3800,11 +3823,28 @@
       btn.setAttribute("aria-label", label);
       btn.title = label === "Investigate here" ? "Investigate" : label;
     }
-    if (!herePanelOpen) syncHereImmersiveViewport();
+    const view = document.getElementById("gwHudViewSwitch");
+    if (view) {
+      const destination = hereMap3dImmersed ? "2D" : "3D";
+      view.textContent = destination;
+      view.title = "Switch to " + destination + " map";
+      view.setAttribute("aria-label", view.title);
+      view.classList.toggle("is-on", hereMap3dImmersed);
+    }
+  }
+
+  function toggleHudView() {
+    // Either entry point can return straight to the map, even from the Here puck.
+    const enter = !hereMap3dImmersed;
+    herePanelOpen = false;
+    setHereMap3dImmersed(enter, { standalone: enter, refresh: false });
+    if (enter) scheduleHereMapOnlyRefresh(0);
+    else releaseHereTerrain();
   }
 
   function setHereMap3dImmersed(immersed, options = {}) {
-    const next = immersed === true && hereMap3dEnabled;
+    standalone3d = immersed === true && options.standalone === true;
+    const next = standalone3d || (immersed === true && herePanelOpen && hereMap3dEnabled);
     if (!next) {
       cancelHereHeat();
       navigation?.stop();
@@ -3820,7 +3860,7 @@
     if (next) {
       // SVG fragment IDs are document-wide. A hidden inset can steal the
       // immersive sky gradient, tree symbols and road label paths.
-      if (showHere3dPuck()) document.getElementById("gwHereMap")?.replaceChildren();
+      if (standalone3d || showHere3dPuck()) document.getElementById("gwHereMap")?.replaceChildren();
     } else {
       hideHere3dPuck({ suppressDismiss: true });
       syncHereImmersiveViewport();
@@ -3831,7 +3871,7 @@
 
   function syncHereImmersiveViewport(bounds = null, selectedContext = null, cameraOnly = false) {
     const viewport = ensureImmersiveViewport();
-    const active = Boolean(herePanelOpen && hereMap3dEnabled && hereMap3dImmersed && bounds);
+    const active = Boolean(hereMap3dImmersed && bounds);
     viewport.hidden = !active;
     viewport.classList.toggle("is-3d", active);
     document.body.classList.toggle("gw-here-3d-immersed", active);
@@ -3847,11 +3887,11 @@
   }
 
   function setHerePanelOpen(open, options = {}) {
-    if (open !== true && hereMap3dImmersed) {
+    if (open !== true && hereMap3dImmersed && !standalone3d) {
       setHereMap3dImmersed(false, { refresh: false });
     }
     herePanelOpen = open === true;
-    if (!herePanelOpen) releaseHereTerrain();
+    if (!herePanelOpen && !hereMap3dImmersed) releaseHereTerrain();
     syncHerePanelState();
     if (herePanelOpen && options.refresh !== false) {
       scheduleRefresh(10);
@@ -4233,7 +4273,7 @@
   }
 
   function markHere3dMotion(settleDelay = 220) {
-    if (!hereMap3dEnabled) return;
+    if (!here3dActive()) return;
     hereMap3dMotionUntil = Date.now() + Math.max(120, Number(settleDelay) || 220);
     clearTimeout(hereMap3dMotionSettleTimer);
     hereMap3dMotionSettleTimer = setTimeout(
@@ -4604,7 +4644,7 @@
   }
 
   function startHere3dDrag(evt) {
-    if (!hereMap3dEnabled) return;
+    if (!here3dActive()) return;
     if (evt.pointerType === "mouse" && evt.button !== 0) return;
     const mapEl = here3dViewportForEvent(evt);
     if (!mapEl) return;
@@ -4692,7 +4732,7 @@
   }
 
   function handleHere3dWheel(evt) {
-    if (!hereMap3dEnabled) return;
+    if (!here3dActive()) return;
     const mapEl = here3dViewportForEvent(evt);
     if (!mapEl) return;
     if (evt.target.closest?.("button, input, label")) return;
@@ -4865,7 +4905,7 @@
 
   function renderHereMapOnlyForCurrentView(options = {}) {
     const api = gridApi();
-    if (!api || !herePanelOpen || !hereMap3dEnabled) return;
+    if (!api || !here3dActive()) return;
 
     const mapEl = document.getElementById("gwHereMap");
     if (!mapEl) return;
@@ -4891,7 +4931,7 @@
   }
 
   function scheduleHereMapMotionRefresh() {
-    if (!herePanelOpen || !hereMap3dEnabled) return;
+    if (!here3dActive()) return;
     if (window.GridWildSelectionTool?.getSelection?.()) return;
     if (walkSession && (window.__gwState?.lockToLocation || hereMap3dDrag?.intent === "pan")) return;
 
@@ -4921,7 +4961,10 @@
     if (!api) return;
 
     ensurePanel();
-    if (!herePanelOpen) return;
+    if (!herePanelOpen) {
+      if (standalone3d) renderHereMapOnlyForCurrentView();
+      return;
+    }
 
     const token = ++refreshToken;
     const selection = window.GridWildSelectionTool?.getSelection?.() || null;
@@ -5503,7 +5546,7 @@
     window.addEventListener("gridwild:selectionchange", () => scheduleRefresh(10));
     if (navigation) {
       const refreshNavigation = () => {
-        if (!herePanelOpen || !hereMap3dEnabled) return;
+        if (!here3dActive()) return;
         const targetChanged = navigation.invalidate();
         if (targetChanged || (hereMap3dImmersed && !walkSession)) scheduleHereMapOnlyRefresh();
         else if (walkSession) queueWalkFrame();
@@ -5527,11 +5570,11 @@
     window.addEventListener("gridwild:heatchange", () => scheduleRefresh(10));
     window.addEventListener("gridwild:lenschange", () => {
       cancelHereHeat();
-      if (herePanelOpen) scheduleRefresh(10);
+      if (herePanelOpen || standalone3d) scheduleRefresh(10);
     });
     window.addEventListener("gridwild:heatmetadata", () => {
-      if (herePanelOpen && window.__gwState?.activeLens === "dominantlife") {
-        if (hereMap3dEnabled) scheduleHereMapOnlyRefresh(60);
+      if ((herePanelOpen || standalone3d) && window.__gwState?.activeLens === "dominantlife") {
+        if (here3dActive()) scheduleHereMapOnlyRefresh(60);
         else scheduleRefresh(60);
       }
     });
@@ -5550,12 +5593,12 @@
       "gwEconomyChanged"
     ]) {
       window.addEventListener(event, () => {
-        if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
+        if (here3dActive()) scheduleHereMapOnlyRefresh();
       });
     }
     window.addEventListener("gwUserLocationUpdated", () => {
       if (walkSession) queueWalkFrame();
-      else if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
+      else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     function walkHeading(value) {
       if (!walkSession) return;
@@ -5565,7 +5608,7 @@
     window.addEventListener("gwHereHeading", (event) => walkHeading(event.detail));
     window.addEventListener("gwCompassReady", () => {
       if (walkSession) walkHeading(window.GridWildCompass?.getState?.()?.heading);
-      else if (herePanelOpen && hereMap3dEnabled) scheduleHereMapOnlyRefresh();
+      else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     document.getElementById("recenterFab")?.addEventListener("click", () => {
       if (!walkSession) return;
@@ -5594,7 +5637,7 @@
     });
     if (!hereSkyRefreshTimer) {
       hereSkyRefreshTimer = setInterval(() => {
-        if (herePanelOpen && hereMap3dEnabled) scheduleRefresh(20);
+        if (here3dActive()) scheduleRefresh(20);
       }, HERE_SKY_REFRESH_MS);
     }
     document.addEventListener("change", (evt) => {

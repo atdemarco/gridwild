@@ -4,6 +4,22 @@ Here loads classic scripts in order through `ensureGridWildHerePanelLoaded`.
 The panel controls the view. The world builder and SVG renderer also run in Node
 without Leaflet, browser storage, a network or a DOM.
 
+## Standalone 3D switch (11A)
+
+Center **3D** in the tool wheel just below Settings and tap it. The button
+changes to **2D** for the return trip. A fresh page starts in 2D. The wheel
+leaves the saved Here inset preference alone. Here can still expand its own
+inset through the original puck flow.
+
+Both entry points use the same full-screen renderer. When the wheel opens 3D,
+map refreshes skip the closed Here report and its taxa and observer queries.
+Opening Here in this mode shows a top-down inset. Closing the panel leaves
+the 3D view active. An explicit map selection still pauses walking for inspection.
+
+Use `?hud3d=off` to omit the wheel switch for a session. With playwright-core
+available, run `node scripts/test-here-3d-browser.js --switch` and repeat with
+`--webgl` to check both renderers in mobile Chrome.
+
 ## Drawing a frame
 
 1. `js/gw-here-panel.js` reads the HUD selection, player, compass, layer settings,
