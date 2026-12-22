@@ -8323,7 +8323,7 @@ function expandCoarsePMTilesObserver(row) {
   };
 }
 
-function coarsePMTilesCellFromProperties(props, binSize) {
+function coarsePMTilesCellFromProperties(props, binSize, heatOnly = false) {
   const ix = Math.round(Number(props?.ix));
   const iy = Math.round(Number(props?.iy));
   if (!Number.isFinite(ix) || !Number.isFinite(iy)) return null;
@@ -8333,10 +8333,7 @@ function coarsePMTilesCellFromProperties(props, binSize) {
 
   const monthTotals = parseGridWildJsonProp(props.month_totals_json, []);
   const iconicCounts = parseGridWildJsonProp(props.iconic_counts_json, {});
-  const topTaxa = parseGridWildJsonProp(props.top_taxa_json, []);
-  const topObservers = parseGridWildJsonProp(props.top_observers_json, []);
-
-  return {
+  const cell = {
     ix,
     iy,
     key: `${ix},${iy}`,
@@ -8368,12 +8365,21 @@ function coarsePMTilesCellFromProperties(props, binSize) {
     activity_score: Number(props.activity_score) || 0,
     month_totals: Array.isArray(monthTotals) ? monthTotals : [],
     iconic_counts: iconicCounts && typeof iconicCounts === "object" ? iconicCounts : {},
+    source: "coarse_pmtiles_pyramid"
+  };
+
+  // Keep month and group totals for local merges, but avoid expanding lists
+  // of individual taxa and observers for every square on every map redraw.
+  if (heatOnly) return cell;
+  const topTaxa = parseGridWildJsonProp(props.top_taxa_json, []);
+  const topObservers = parseGridWildJsonProp(props.top_observers_json, []);
+  return {
+    ...cell,
     served_rank_counts: parseGridWildJsonProp(props.served_rank_counts_json, {}),
     policy_action_counts: parseGridWildJsonProp(props.policy_action_counts_json, {}),
     playable_group_counts: parseGridWildJsonProp(props.playable_group_counts_json, {}),
     top_taxa: Array.isArray(topTaxa) ? topTaxa.map(expandCoarsePMTilesTaxon) : [],
-    top_observers: Array.isArray(topObservers) ? topObservers.map(expandCoarsePMTilesObserver) : [],
-    source: "coarse_pmtiles_pyramid"
+    top_observers: Array.isArray(topObservers) ? topObservers.map(expandCoarsePMTilesObserver) : []
   };
 }
 
@@ -8599,10 +8605,9 @@ function renderCoarsePMTilesHeatCanvas(options = {}) {
             return null;
           }
 
-          const cell = coarsePMTilesCellFromProperties(props, binSize);
-          if (!cell || !precomputedCoarseCellInView(cell, view) || seenCells.has(cell.key)) {
-            continue;
-          }
+          if (!precomputedCoarseCellInView(props, view)) continue;
+          const cell = coarsePMTilesCellFromProperties(props, binSize, true);
+          if (!cell || seenCells.has(cell.key)) continue;
           seenCells.add(cell.key);
 
           const baseMetrics = precomputedCoarseMetrics(cell);
@@ -10391,6 +10396,17 @@ function shouldHoldFineHeatForCoarsePyramid(coarsePainted) {
   return ["pending", "empty", "overBudget", "missing", "unavailable"].includes(outcome.status);
 }
 
+// At overview zooms the national tiles already contain both the leading group
+// and peak month. Filtered views still need to recompute them from records.
+function preferOverviewLifeHeat() {
+  const lens = window.__gwState?.activeLens;
+  return (lens === "dominantlife" || lens === "seasonalpulse") &&
+    getHeatMapZoomMultiplier() <= 0.13 &&
+    getAutoCoarseHeatBinSize() >= 8 &&
+    !window.GridWildSeasonalityFilter?.isActive?.() &&
+    canUseCoarsePMTilesHeat();
+}
+
 function renderGridHeatCanvas() {
   const renderOptions = gridHeatPendingRenderOptions || {};
   gridHeatPendingRenderOptions = null;
@@ -10438,7 +10454,12 @@ function renderGridHeatCanvas() {
 
   const fogOn = window.__gwState?.showFog ?? false;
   const { startX, endX, startY, endY } = getPaddedBoundsMeters();
-  const metadataFilterOutcome = renderMetadataFilteredHeatCanvas(startX, endX, startY, endY, fogOn);
+  const overviewPainted = coarseHeatEnabled && preferOverviewLifeHeat()
+    ? renderCoarsePMTilesHeatCanvas(renderOptions)
+    : null;
+  const metadataFilterOutcome = overviewPainted === null
+    ? renderMetadataFilteredHeatCanvas(startX, endX, startY, endY, fogOn)
+    : null;
   if (metadataFilterOutcome) {
     gridHeatLastRenderState.status = `metadata-filter-${metadataFilterOutcome.status}`;
     gridHeatLastRenderState.painted = metadataFilterOutcome.painted;
@@ -10460,7 +10481,7 @@ function renderGridHeatCanvas() {
 
   let coarsePainted = null;
   if (coarseHeatEnabled) {
-    coarsePainted = renderCoarseMedianHeatCanvas(renderOptions);
+    coarsePainted = overviewPainted ?? renderCoarseMedianHeatCanvas(renderOptions);
     const coarseOutcome = getLastCoarseHeatRenderOutcome();
     gridHeatLastRenderState.status = "coarse";
     gridHeatLastRenderState.painted = coarsePainted;

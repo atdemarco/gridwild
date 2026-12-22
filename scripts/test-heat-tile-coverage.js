@@ -85,6 +85,64 @@ test("unrelated grid scales cannot exhaust the selected scale's feature budget",
   assert.equal(context.coarsePMTilesFeaturesForBin(tile, 32).length, 0);
 });
 
+test("only unfiltered wide life and season views prefer the overview archive", () => {
+  const state = { activeLens: "dominantlife" };
+  const context = {
+    window: { __gwState: state, GridWildCoarsePMTiles: { levelForBin() {} } },
+    getHeatMapZoomMultiplier: () => 2 ** (13.25 - 17),
+    getAutoCoarseHeatBinSize: () => 8
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    code.slice(code.indexOf("function canUseCoarsePMTilesHeat("), code.indexOf("function getPrecomputedCoarseView(")) +
+    code.slice(code.indexOf("function preferOverviewLifeHeat("), code.indexOf("function renderGridHeatCanvas(")),
+    context
+  );
+  for (const lens of ["dominantlife", "seasonalpulse"]) {
+    state.activeLens = lens;
+    assert.equal(context.preferOverviewLifeHeat(), true);
+    for (const key of ["GridWildMeOverlayFilter", "GridWildIconicOverlayFilter", "GridWildSeasonalityFilter"]) {
+      context.window[key] = { isActive: () => true };
+      assert.equal(context.preferOverviewLifeHeat(), false, key);
+      delete context.window[key];
+    }
+  }
+  state.coarsePMTilesHeatEnabled = false;
+  assert.equal(context.preferOverviewLifeHeat(), false);
+  state.coarsePMTilesHeatEnabled = true;
+  state.activeLens = "breadth";
+  assert.equal(context.preferOverviewLifeHeat(), false);
+  state.activeLens = "dominantlife";
+  context.getHeatMapZoomMultiplier = () => 0.25;
+  assert.equal(context.preferOverviewLifeHeat(), false);
+});
+
+test("heat drawing skips detail lists while preserving group and month metrics", () => {
+  const context = { parseGridDateMs: () => 0 };
+  vm.createContext(context);
+  vm.runInContext(
+    code.slice(code.indexOf("function parseGridWildJsonProp("), code.indexOf("function getCoarsePMTilesTransportZoom(")),
+    context
+  );
+  const props = {
+    ix: -16, iy: 32, bin_size: 16, count: 8, species: 5, observers: 3,
+    dominant_iconic: "Plantae", iconic_n: 2, peak_month: 3, seasonal_strength: 0.75,
+    iconic_counts_json: '{"Plantae":5,"Aves":3}', month_totals_json: "[1,1,6]",
+    top_taxa_json: '[{"n":"Quercus"}]', top_observers_json: '[{"id":23}]'
+  };
+  const read = (heatOnly) => context.precomputedCoarseMetrics(
+    context.coarsePMTilesCellFromProperties(props, 16, heatOnly)
+  );
+  const full = read(false);
+  assert.equal(full.top_taxa[0].served_display_name, "Quercus");
+  assert.equal(full.top_observers[0].observer_id, 23);
+  for (const key of ["top_taxa", "top_observers", "served_rank_counts", "policy_action_counts", "playable_group_counts"]) {
+    delete full[key];
+    Object.defineProperty(props, key + "_json", { get() { throw Error(key); } });
+  }
+  assert.deepEqual(read(true), full);
+});
+
 // Exercise the live redraw scheduler with a controllable clock and frame queue.
 function heatScheduler(painted = 10) {
   const frames = [];
