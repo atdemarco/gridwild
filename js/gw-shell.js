@@ -775,6 +775,7 @@ window.GridWildHudLegend = (function () {
   }
 
   const sampleByLens = {
+    richness: [1, 2, 4, 8, 14, 25].map((species) => ({ count: species + 1, species })),
     cultivated: [
       { count: 8, species: 3, observers: 2, n_captive: 1 },
       { count: 14, species: 8, observers: 3, n_captive: 7 },
@@ -790,11 +791,7 @@ window.GridWildHudLegend = (function () {
       { count: 18, species: 10, observers: 3, month_entropy: 1.8 },
       { count: 18, species: 10, observers: 3, month_entropy: 3.6 }
     ],
-    breadth: [
-      { count: 12, species: 7, observers: 2, iconic_n: 1 },
-      { count: 18, species: 12, observers: 3, iconic_n: 3 },
-      { count: 28, species: 20, observers: 5, iconic_n: 6 }
-    ],
+    breadth: [1, 2, 3, 4, 5, 6].map((iconic_n) => ({ count: iconic_n * 4, iconic_n })),
     treasure2: [
       { count: 8, species: 3, observers: 1, nActiveSquares: 9 },
       { count: 12, species: 10, observers: 2, nActiveSquares: 5 },
@@ -909,6 +906,10 @@ window.GridWildHudLegend = (function () {
       .filter(Boolean);
   }
 
+  function gradient(styles) {
+    return "linear-gradient(to right, " + styles.map((style) => style.fillColor).join(", ") + ")";
+  }
+
   function paintChip(el, style) {
     if (!el || !style) return;
     el.style.background = style.fillColor;
@@ -939,11 +940,10 @@ window.GridWildHudLegend = (function () {
     });
     root.classList.toggle("is-categorical", !!categorical);
     if (!categorical && styles.length >= 3) {
-      $("gwHudLegendBar").style.background =
-        `linear-gradient(to right, ${styles[0].fillColor}, ${styles[1].fillColor}, ${styles[2].fillColor})`;
+      $("gwHudLegendBar").style.background = gradient(styles);
       paintChip($("gwHudLegendChipLow"), styles[0]);
-      paintChip($("gwHudLegendChipMid"), styles[1]);
-      paintChip($("gwHudLegendChipHigh"), styles[2]);
+      paintChip($("gwHudLegendChipMid"), styles[Math.floor(styles.length / 2)]);
+      paintChip($("gwHudLegendChipHigh"), styles[styles.length - 1]);
     }
   }
 
@@ -960,7 +960,7 @@ window.GridWildHudLegend = (function () {
     });
   }
 
-  return { bind, refresh, sampleStyles };
+  return { bind, refresh, sampleStyles, gradient };
 })();
 window.GridWildHudLegend.bind();
 
@@ -1004,8 +1004,7 @@ window.GridWildHudCompactLegend = (function () {
         : "Open lens picker"
     );
     if (!categorical && styles.length >= 3) {
-      $("gwHudCompactLegendBar").style.background =
-        `linear-gradient(to right, ${styles[0].fillColor}, ${styles[1].fillColor}, ${styles[2].fillColor})`;
+      $("gwHudCompactLegendBar").style.background = window.GridWildHudLegend.gradient(styles);
     }
   }
 

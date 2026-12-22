@@ -1083,10 +1083,15 @@ window.GridWildGrid =
       return out;
     }
 
-    // The count-only visual tiles don't encode the winner for Dominant Life.
+    // Count-only tiles lack both the leading group and the number of groups.
     // Read the same cached record as the fine HUD, including its active filters.
+    function hereNeedsLifeGroups() {
+      const lens = window.__gwState?.activeLens;
+      return lens === "dominantlife" || lens === "breadth";
+    }
+
     function hereHeatMetrics(ix, iy, options = {}) {
-      if (window.__gwState?.activeLens !== "dominantlife" || window.GridWildMeOverlayFilter?.isActive?.())
+      if (!hereNeedsLifeGroups() || window.GridWildMeOverlayFilter?.isActive?.())
         return getGridWildRuntimeMetricsForCell(ix, iy, options);
       const chunk = getCachedGeneraChunkForSuperKey(getGeneraSuperchunkKey(ix, iy));
       const rec = chunk?.squares?.[encodeGeneraSquareId(ix, iy)];
@@ -1094,7 +1099,10 @@ window.GridWildGrid =
       // Keep a real "Unknown" category, but leave missing classifications
       // unpainted while metadata loads. Local observations can still contribute.
       const base = getGridWildBaseMetricsForCell(ix, iy);
-      return getDisplayMetricsForCell(ix, iy, base?.dominant_iconic ? base : null, {
+      const classified = window.__gwState?.activeLens === "breadth"
+        ? base?.iconic_n > 0
+        : base?.dominant_iconic;
+      return getDisplayMetricsForCell(ix, iy, classified ? base : null, {
         requestMissingRecord: false
       });
     }
@@ -1111,7 +1119,7 @@ window.GridWildGrid =
         )) visit(cell.ix, cell.iy);
         return;
       }
-      if (window.__gwState?.activeLens === "dominantlife") {
+      if (hereNeedsLifeGroups()) {
         // Metadata bundles can contain squares the 2D count tiles never visited.
         const span = getGeneraSuperchunkSize();
         const seen = new Set();

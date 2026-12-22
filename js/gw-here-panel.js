@@ -5573,7 +5573,8 @@
       if (herePanelOpen || standalone3d) scheduleRefresh(10);
     });
     window.addEventListener("gridwild:heatmetadata", () => {
-      if ((herePanelOpen || standalone3d) && window.__gwState?.activeLens === "dominantlife") {
+      const lens = window.__gwState?.activeLens;
+      if ((herePanelOpen || standalone3d) && (lens === "dominantlife" || lens === "breadth")) {
         if (here3dActive()) scheduleHereMapOnlyRefresh(60);
         else scheduleRefresh(60);
       }

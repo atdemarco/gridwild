@@ -29,6 +29,29 @@ window.GWLenses = (function () {
 
   const DAY_MS = 24 * 60 * 60 * 1000;
 
+  // HSL stops run from low to high. Keep red continuous across 360 degrees.
+  const richnessColors = [
+    [239, 60, 39], [207, 82, 40], [181, 85, 34],
+    [145, 67, 42], [88, 75, 53], [51, 98, 56]
+  ];
+  const breadthColors = [
+    [263, 57, 37], [292, 57, 42], [326, 73, 47],
+    [354, 85, 56], [381, 95, 56], [400, 100, 65]
+  ];
+
+  function ramp(stops, fraction, alpha) {
+    const position = clamp01(fraction) * (stops.length - 1);
+    const i = Math.min(Math.floor(position), stops.length - 2);
+    const t = position - i;
+    const a = stops[i], b = stops[i + 1];
+    return {
+      hue: (a[0] + (b[0] - a[0]) * t) % 360,
+      sat: a[1] + (b[1] - a[1]) * t,
+      light: a[2] + (b[2] - a[2]) * t,
+      alpha
+    };
+  }
+
   const dominantLifeGroups = Object.freeze(
     [
       { iconic: "Plantae", label: "Plants", icon: "leaf", hue: 120 },
@@ -153,7 +176,7 @@ window.GWLenses = (function () {
     richness: {
       title: "Biodiversity",
       subtitle: "Highlights species-rich squares.",
-      lines: ["Hue = richness", "Vividness = confidence", "Opacity = total observations"]
+      lines: ["Blue = low richness", "Green to yellow = high richness", "Opacity = total observations"]
     },
 
     rare: {
@@ -233,7 +256,7 @@ window.GWLenses = (function () {
     breadth: {
       title: "Breadth",
       subtitle: "How many major life groups coexist.",
-      lines: ["Brighter = broader ecosystem", "Opacity = records"]
+      lines: ["Purple = one life group", "Pink to amber = more groups", "Opacity = records"]
     },
 
     treasure2: {
@@ -352,15 +375,12 @@ window.GWLenses = (function () {
     },
 
     richness(metrics) {
-      const spp = logScale(metrics.species, coarseCap(metrics, 25, { maxFactor: 2.2 }));
+      const cap = coarseCap(metrics, 25, { maxFactor: 2.2 });
+      // One recorded taxon starts the ramp. Empty squares stay unpainted.
+      const spp = (Math.log1p(metrics.species || 0) - Math.LN2) / (Math.log1p(cap) - Math.LN2);
       const obs = logScale(metrics.count, coarseCap(metrics, 30, { maxFactor: 2.2 }));
 
-      return {
-        hue: 120,
-        sat: 30 + 60 * spp,
-        light: 70 - 25 * spp,
-        alpha: 0.1 + 0.7 * obs
-      };
+      return ramp(richnessColors, spp, 0.1 + 0.7 * obs);
     },
 
     underexplored(metrics) {
@@ -509,15 +529,10 @@ window.GWLenses = (function () {
     },
 
     breadth(metrics) {
-      const n = scale(metrics.iconic_n || 1, 6);
+      const n = scale((metrics.iconic_n || 1) - 1, 5);
       const vol = logScale(metrics.count, 30);
 
-      return {
-        hue: 160,
-        sat: 20 + 65 * n,
-        light: 74 - 22 * n,
-        alpha: 0.15 + 0.6 * vol
-      };
+      return ramp(breadthColors, n, 0.15 + 0.6 * vol);
     },
 
     treasure2(metrics) {

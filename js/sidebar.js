@@ -638,8 +638,10 @@ function paintLegendFromHeatFunction() {
   const opaque = document.querySelector(".chip-opaque");
 
   const huebar = document.querySelector(".gw-huebar");
+  const lens = window.__gwState?.activeLens;
+  const scaleLabel = lens === "richness" ? "Biodiversity" : lens === "breadth" ? "Life groups" : "";
   const categorical = window.GridWildLifeLegend?.paint(huebar, {
-    lens: window.__gwState?.activeLens,
+    lens,
     labels: true
   });
   const hueHeading = huebar?.previousElementSibling;
@@ -649,14 +651,17 @@ function paintLegendFromHeatFunction() {
       ? window.__gwState?.activeLens === "seasonalpulse"
         ? "Peak month"
         : "Life group"
-      : hueHeading.dataset.defaultLabel;
+      : scaleLabel || hueHeading.dataset.defaultLabel;
   }
 
   const lowObsr = window.metricsToFill({ count: 10, species: 8, observers: 1 });
   const midObsr = window.metricsToFill({ count: 10, species: 8, observers: 3 });
   const highObsr = window.metricsToFill({ count: 10, species: 8, observers: 6 });
 
-  if (!categorical && huebar && lowObsr && midObsr && highObsr) {
+  if (scaleLabel && huebar && window.GridWildHudLegend) {
+    const legend = window.GridWildHudLegend;
+    huebar.style.background = legend.gradient(legend.sampleStyles(lens));
+  } else if (!categorical && huebar && lowObsr && midObsr && highObsr) {
     huebar.style.background = `linear-gradient(
       to right,
       ${lowObsr.fillColor},

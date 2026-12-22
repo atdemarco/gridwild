@@ -12,6 +12,7 @@
 // --discovery checks personal pins, GPS entry hints, path and patch controls.
 // --distance exercises the settings slider and bounded full-screen tile requests.
 // --life compares the fine HUD and Here after a live change to Dominant Life.
+// --scales checks the richness and breadth ramps, plus cached 3D life groups.
 // --compass checks Android readings in the shared HUD and Here camera.
 // --interactive checks full-screen picking and actions with the same simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
@@ -188,26 +189,57 @@ async function main() {
     await page.waitForFunction(
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
-    if (process.argv.includes("--life")) {
-      await page.evaluate(() => {
+    const scales = process.argv.includes("--scales");
+    if (scales) {
+      for (const lens of ["richness", "breadth"]) {
+        await page.evaluate((name) => document.querySelector('[data-lens="' + name + '"]').click(), lens);
+        await page.waitForFunction((name) => window.__gwState.activeLens === name, lens);
+        for (const contrast of [true, false]) {
+          const result = await page.evaluate((high) => {
+            window.__gwState.highContrastLensEnabled = high;
+            window.GridWildHudLegend.refresh();
+            window.GridWildHudCompactLegend.refresh();
+            window.paintLegendFromHeatFunction();
+            const metrics = window.__gwState.activeLens === "breadth"
+              ? [1, 2, 3, 4, 5, 6].map((iconic_n) => ({ count: 30, iconic_n }))
+              : [1, 2, 4, 8, 14, 25].map((species) => ({ count: 30, species }));
+            const colors = metrics.map((m) => window.metricsToFill(m).fillColor);
+            const probe = document.createElement("div");
+            probe.style.backgroundImage = "linear-gradient(to right, " + colors.join(", ") + ")";
+            const bars = ["#gwHudCompactLegendBar", "#gwHudLegendBar", ".gw-huebar"];
+            return { distinct: new Set(colors).size, match: bars.every((s) =>
+              document.querySelector(s)?.style.backgroundImage === probe.style.backgroundImage) };
+          }, contrast);
+          assert.deepEqual(result, { distinct: 6, match: true });
+        }
+        if (process.env.GW_SCALE_PREVIEW) {
+          await page.locator("#gwHudCompactLegend").screenshot({ path: process.env.GW_SCALE_PREVIEW + lens + ".png" });
+        }
+      }
+    }
+    if (scales || process.argv.includes("--life")) {
+      await page.evaluate((name) => {
         const svg = window.GridWildHereSvg;
         const draw = svg.render;
         svg.render = (world, view, layer) => {
-          if (world.distance && window.__gwState.activeLens === "dominantlife")
+          if (world.distance && window.__gwState.activeLens === name)
             window.lifeWorld = world;
           return draw(world, view, layer);
         };
-        document.querySelector('[data-lens="dominantlife"]').click();
-      });
-      await page.waitForFunction(() =>
-        window.lifeWorld?.cells.some((cell) => cell.metrics?.dominant_iconic === "Plantae")
+        if (name === "breadth") window.GridWildHerePanel.refresh();
+        else document.querySelector('[data-lens="dominantlife"]').click();
+      }, scales ? "breadth" : "dominantlife");
+      await page.waitForFunction((breadth) =>
+        window.lifeWorld?.cells.some((cell) => breadth ? cell.metrics?.iconic_n > 0 :
+          cell.metrics?.dominant_iconic === "Plantae"), scales
       );
       const result = await page.evaluate(() => {
         const world = window.lifeWorld;
         const chunks = [...new Set(window.__gwMetadataShardCache.values())];
         const { items } = window.collectMetadataFilteredHeatItems(chunks, world.groundBounds);
         const expected = new Map(items.map(({ key, metrics }) => [key, window.metricsToFill(metrics).fillColor]));
-        const groups = new Set(items.map(({ metrics }) => metrics.dominant_iconic));
+        const groups = new Set(items.map(({ metrics }) =>
+          window.__gwState.activeLens === "breadth" ? metrics.iconic_n : metrics.dominant_iconic));
         let near = 0, outer = 0, wrong = 0;
         function compare(ix, iy, heat) {
           if (!heat?.heatVisible) return false;
