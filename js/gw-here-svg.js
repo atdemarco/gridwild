@@ -701,6 +701,7 @@
       for (const group of groups) {
         let usedFeatures = 0;
         for (const [index, feature] of group.features.entries()) {
+          if (feature.distanceOnly) continue;
           if (usedFeatures >= maxFeatures) break;
           if (drawnSegments >= maxSegments) break;
           const { name: labelName, points, cls, isBridge, isTunnel } = feature;
@@ -1709,6 +1710,9 @@
         cameraDepth
       };
     }
+    const distance = world.distance?.render(world, view, {
+      project, terrainStyle, colorWithAlpha, hit, esc
+    });
     const habitatPolygons = renderHabitatPolygons();
     const waterFeatures = renderWaterFeatures();
     const groundDetails = lightweightMotion ? "" : renderGroundDetails();
@@ -1807,13 +1811,13 @@
         ${terrainLayer ? "" : sky.markup}
         ${terrainLayer ? "" : elevationRidges}
         ${groundSurface}
-        ${terrain}
+        ${distance?.heat || ""}${terrain}
         ${habitatPolygons}
         ${waterFeatures}
         ${groundDetails}
         ${barrierEdges}
         ${patchOutlines}
-        ${osmLines}
+        ${distance?.roads || ""}${osmLines}
         ${niches}
         ${buildings}
         ${trees}
@@ -1829,7 +1833,7 @@
       </svg>
     `;
   }
-  const backend = { render, terrainStyle, cameraDepth: cameraDistance, projection };
+  const backend = { render, terrainStyle, cameraDepth: cameraDistance, projection, clipSegmentToCellBounds };
   if (typeof module !== "undefined" && module.exports) module.exports = backend;
   else window.GridWildHereSvg = backend;
 })();

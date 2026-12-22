@@ -18,6 +18,8 @@
 
   const HERE_MAP_3D_STORAGE_KEY = "gw_here_map_3d_enabled";
   const hereLook = new URLSearchParams(window.location.search).get("look");
+  const hereDistance = new URLSearchParams(window.location.search).get("distance3d") === "off"
+    ? null : window.GridWildHereDistance;
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
@@ -2544,6 +2546,8 @@
     // The distant apron uses only coarse terrain. Keep mesh density bounded
     // independently of the size of the heat grid and the feature request.
     const groundBounds = expandCellBounds(featureRenderBounds, 24);
+    const distance = immersive && !selectedContext && hereDistance;
+    const distantArea = distance && api.boundsToLatLngBounds?.(groundBounds);
     const featureLatLngBounds =
       api.boundsToLatLngBounds?.(featureRenderBounds) || renderLatLngBounds;
     const userCell = api.currentUserCell?.();
@@ -2613,6 +2617,7 @@
       features: osmFeatures,
       crs: window.map?.options?.crs,
       toGrid: (point) => latLngToGridPoint(point, gridSizeM),
+      inDistance: distantArea ? feature => here3dFeatureOverlapsLatLngBounds(feature, distantArea) : null,
       inArea(feature, building = false) {
         const area = building ? nearby : featureLatLngBounds;
         return !area || here3dFeatureOverlapsLatLngBounds(feature, area);
@@ -2632,6 +2637,20 @@
       questTarget: activeQuestTarget(),
       niches: lightweightMotion ? [] : overlappingNiches(renderBounds)
     });
+    if (distance) {
+      world.distance = distance.prepare(world, {
+        heatBounds,
+        visit: window.__gwFilters?.showHeat === false ? null : api.visitCachedHeat,
+        read(ix, iy) {
+          const metrics = api.metricsForCell(ix, iy, { requestMissingRecord: false });
+          if (!metrics) return null;
+          const heat = hereHeatStyleForCell({ metrics }, heatStats);
+          if (!heat.heatVisible) return null;
+          return { ix, iy, metrics, heat, fog: fogInfoForCell(api.cellKey(ix, iy))?.state };
+        },
+        clip: window.GridWildHereSvg.clipSegmentToCellBounds
+      });
+    }
     return {
       world,
       heading: Number.isFinite(heading) ? heading : 0,

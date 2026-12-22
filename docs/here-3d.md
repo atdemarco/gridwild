@@ -101,6 +101,32 @@ WebGL reuses its grid during a pinch and updates coverage when the gesture
 settles. The ground extends another 24 cells past the feature area on each
 side using a coarse mesh. Empty ground does not imply an absence of sightings.
 
+### Full-screen distance
+
+Outside an explicit selection, full-screen 3D uses the existing outer ground
+for additional **individual** heat squares and thinner, unlabeled roads and
+trails. The camera, dense terrain buffers, nearby features, elevation samples,
+Here report and map download bounds stay the same. Coverage depends on which
+tiles are already available. A distant gap can mean the tile isn't cached.
+
+`gw-here-distance.js` visits cached observations outside the dense grid,
+deduplicates overlapping sources and uses the active lens, filters and nearby
+threshold scale. Equally colored squares share an SVG path but keep separate
+corners. Projected squares smaller than 0.42 square viewBox units are skipped.
+At most 480 additional visible squares and 104 additional line segments are
+drawn per frame. The shared SVG overlay works with either terrain renderer.
+The extra strokes exclude the near portion and retain the original feature
+for inspection. Orbiting reuses the scene's samples and line geometry.
+
+Compare `http://localhost:8891/` with `http://localhost:8891/?distance3d=off`
+in the walking simulator. Append `&here3d=webgl` to the second URL or use
+`?here3d=webgl` on the first for accelerated terrain. Run
+`node scripts/test-here-3d-browser.js 4b27ee959 --coverage` with and without
+`--webgl`, or use `--near-only` in place of `--coverage` for a comparison
+against the previous SVG markup with the extension disabled.
+
+### Building detail
+
 Buildings are drawn nearest first for budgeting, then painted back to front.
 The widest full-screen view draws up to 36 nearby footprints when Buildings
 is enabled. The inset is cleared on entry to full-screen mode so its hidden

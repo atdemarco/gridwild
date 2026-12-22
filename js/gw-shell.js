@@ -109,6 +109,7 @@ async function ensureGridWildHerePanelLoaded() {
     loadGridWildScript("js/gw-here-world.js"),
     loadGridWildScript("js/gw-here-landscape.js"),
     loadGridWildScript("js/gw-here-walk.js").catch(() => null),
+    loadGridWildScript("js/gw-here-distance.js").catch(() => null),
     loadGridWildScript("js/gw-here-interactions.js").catch(() => null),
     // The character is optional. Here can still use its original marker offline.
     loadGridWildScript("js/gw-here-character.js").catch(() => null),

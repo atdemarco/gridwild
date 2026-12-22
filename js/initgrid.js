@@ -1083,6 +1083,44 @@ window.GridWildGrid =
       return out;
     }
 
+    // Sparse candidates for distant 3D squares. Visit only existing records,
+    // never initiate tile or metadata requests. Sources can overlap.
+    function visitCachedHeat(bounds, visit) {
+      const { minIx, maxIx, minIy, maxIy } = bounds;
+      const me = window.GridWildMeOverlayFilter;
+      if (me?.isActive?.()) {
+        for (const cell of me.entriesInMeterBounds(
+          minIx * GRID_SIZE_M, (maxIx + 1) * GRID_SIZE_M,
+          minIy * GRID_SIZE_M, (maxIy + 1) * GRID_SIZE_M
+        )) visit(cell.ix, cell.iy);
+        return;
+      }
+      if (canUseFinePMTilesRuntimeMetrics()) {
+        for (const cell of fineHeatRuntimeMetricCache().values()) {
+          if (cell.ix >= minIx && cell.ix <= maxIx && cell.iy >= minIy && cell.iy <= maxIy)
+            visit(cell.ix, cell.iy);
+        }
+      }
+      for (const source of [window.__richGridMetrics, window.__staticGridCounts]) {
+        if (!source?.size) continue;
+        // Even for a large offline catalog keep the search local.
+        if (source.size > (maxIx - minIx + 1) * (maxIy - minIy + 1)) {
+          for (let y = minIy; y <= maxIy; y++)
+            for (let x = minIx; x <= maxIx; x++)
+              if (source.has(cellKey(x, y))) visit(x, y);
+        } else {
+          for (const key of source.keys()) {
+            const comma = key.indexOf(",");
+            const x = Number(key.slice(0, comma));
+            if (x < minIx || x > maxIx) continue;
+            const y = Number(key.slice(comma + 1));
+            if (y >= minIy && y <= maxIy) visit(x, y);
+          }
+        }
+      }
+      for (const row of pyriteRecordsForFineRange(bounds)) visit(row.ix, row.iy);
+    }
+
     function selectedIconicTaxa() {
       const taxa = window.__gwFilters?.iconicTaxa || [];
       return Array.isArray(taxa) ? taxa.filter(Boolean) : [];
@@ -1244,6 +1282,7 @@ window.GridWildGrid =
       boundsToLatLngBounds,
       centerAreaBounds,
       cellsForBounds,
+      visitCachedHeat,
       mergedGeneraRecordForBounds,
       mergedGeneraRecordForCells,
       metadataRecordsForCells,

@@ -112,7 +112,9 @@
         continue;
       }
       const path =
-        kind === "patch" ? group.querySelector("path") : group.querySelectorAll("path")[1];
+        kind === "patch" || group.dataset.layer === "distance-line"
+          ? group.querySelector("path")
+          : group.querySelectorAll("path")[1];
       if (!path) continue;
       if (path.isPointInStroke(p)) return feature;
       if (

@@ -5,10 +5,77 @@ const { render } = require("../js/gw-here-svg");
 const walk = require("../js/gw-here-walk");
 const { groundAt } = require("../js/gw-here-interactions");
 const { projection } = require("../js/gw-here-svg");
+const { prepare } = require("../js/gw-here-distance");
+const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
 const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
+
+test("distant heat preserves separate squares, skips near and filtered data, and reuses styles on turns", () => {
+  const input = fixture();
+  input.groundBounds = { minIx: -30, minIy: -30, maxIx: 30, maxIy: 30 };
+  const world = build(input);
+  const reads = [];
+  world.distance = prepare(world, {
+    heatBounds: bounds,
+    visit(outer, add) {
+      assert.equal(outer, input.groundBounds);
+      for (const y of [0, 5, 6, 6, 7, 8, 33]) add(0, y);
+    },
+    read(ix, iy) {
+      reads.push(iy);
+      if (iy === 8) return null;
+      return { ix, iy, metrics: { count: 4 }, heat: input.heat() };
+    },
+    clip: clipSegmentToCellBounds
+  });
+  assert.equal(world.cells.length, 1);
+  assert.equal(world.distance.heat.length, 3);
+  const view = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 };
+  for (const backend of [null, {}]) {
+    const svg = render(world, view, backend);
+    const outer = svg.match(/data-layer="distance-heat">(.+?)<\/g>/)[1];
+    assert.equal(outer.match(/M/g).length, 2);
+    assert.equal(outer.match(/<path /g).length, 1);
+    assert.match(outer, /255,238,0/);
+  }
+  assert.deepEqual(reads, [6, 7, 8]);
+});
+
+test("distant lines subtract the near stroke, retain tap identifiers and honor road visibility", () => {
+  const input = fixture();
+  input.groundBounds = { minIx: -20, minIy: -20, maxIx: 20, maxIy: 20 };
+  input.features.roads = [
+    { tags: { highway: "residential" }, points: [point(0, -30), point(0, 30)] },
+    { tags: { highway: "primary" }, points: [point(-2, 14), point(2, 14)] }
+  ];
+  input.inArea = (feature) => feature !== input.features.roads[1];
+  input.inDistance = () => true;
+  input.layers.trails = false;
+  const world = build(input);
+  const options = { heatBounds: bounds, clip: clipSegmentToCellBounds };
+  world.distance = prepare(world, options);
+  const lines = world.distance.lines;
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].a.iy, -20);
+  assert.ok(Math.abs(lines[0].b.iy + 5.4) < 1e-6);
+  assert.ok(Math.abs(lines[1].a.iy - 6.4) < 1e-6);
+  assert.equal(lines[1].b.iy, 21);
+  assert.equal(world.roads[1].distanceOnly, true);
+  const view = {
+    w: 260,
+    h: 560,
+    headingDeg: 0,
+    pitchDeg: 48,
+    zoom: 1,
+    fovDeg: 52,
+    interactive: {}
+  };
+  assert.match(render(world, view), /data-layer="distance-line" data-pick="road:1"/);
+  input.layers.roads = false;
+  assert.equal(prepare(build(input), options).lines.length, 0);
+});
 
 function fixture() {
   const origin = point(0, 0);

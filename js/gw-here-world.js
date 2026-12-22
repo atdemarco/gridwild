@@ -544,13 +544,15 @@
     function lines(kind, features) {
       const rows = [];
       for (const feature of features || []) {
-        if (!inArea(feature)) continue;
+        const distanceOnly = !inArea(feature);
+        if (distanceOnly && !input.inDistance?.(feature)) continue;
         const points = (feature.points || []).map(toGrid).filter(Boolean);
         if (points.length < 2) continue;
         const tags = feature.tags || {};
         rows.push({
           id: feature.id,
           sourceFeature: feature,
+          distanceOnly,
           points,
           name: osmFeatureName(tags),
           cls: kind === "trail" ? "trail" : highwayClass(tags),

@@ -133,6 +133,7 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
     if (!walking && !interactive && !compass) {
@@ -288,7 +289,16 @@ async function main() {
           };
           compare(29, 39, 0.95, false, "inset");
           compare(120, 57, 1.2, true, "expanded");
+          if (inset.querySelector('[data-layer^="distance-"]')) throw Error("Expanded inspection gained distant layers");
           compare(0, 48, 1, false);
+          if (coverage) {
+            const count = (layer) => [...scene.querySelectorAll('[data-layer="distance-' + layer + '"] path')]
+              .reduce((n, path) => n + path.getAttribute("d").split("M").length - 1, 0);
+            stats.outerSquares = count("heat");
+            stats.outerSegments = count("roads");
+            if (stats.outerSegments > 104 || stats.outerSquares > 960)
+              throw Error("Distant draw budget exceeded");
+          }
           stats.terrain = webgl
             ? Number(scene.querySelector("canvas").dataset.cells)
             : scene.querySelectorAll('[data-layer="terrain"]').length;
