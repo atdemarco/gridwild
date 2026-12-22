@@ -52,6 +52,7 @@
   let hereMap3dImmersed = false;
   let hereMap3dYawOffsetDeg = 0;
   let hereMap3dPitchDeg = 48;
+  let hereOverviewAdjustment = null;
   let hereMap3dZoom = 1;
   let hereMap3dDrag = null;
   let hereMap3dMotionUntil = 0;
@@ -96,10 +97,11 @@
     defaultPitchDeg: 48,
     minPitchDeg: 16,
     maxPitchDeg: 78,
-    minZoom: 0.45,
+    minZoom: 0.32,
+    overviewStartZoom: 0.45,
+    overviewTiltDeg: 25,
     fullHeatZoom: 0.55,
     maxZoom: 2.65,
-    minEffectiveZoom: 0.22,
     hudFovWideZoom: 17,
     hudFovCloseZoom: 19,
     hudFovMaxCameraScale: 2.05,
@@ -2611,19 +2613,25 @@
     };
   }
 
+  function hereOverviewTilt(zoom) {
+    const { overviewStartZoom, minZoom, overviewTiltDeg } = HERE_3D_CAMERA;
+    return overviewTiltDeg * smoothStep01((overviewStartZoom - zoom) / (overviewStartZoom - minZoom));
+  }
+
+  // Fade a manual overview adjustment out on the way back to the walking angle.
+  function hereCameraPitch(tilt) {
+    const { minPitchDeg, maxPitchDeg } = HERE_3D_CAMERA;
+    const adjustment = hereOverviewAdjustment;
+    const offset = adjustment ? adjustment.delta * Math.min(1, tilt / adjustment.tilt) : 0;
+    return clamp(hereMap3dPitchDeg + tilt + offset, minPitchDeg, maxPitchDeg);
+  }
+
   function hereCameraView(headingDeg, hudFov, immersive) {
     const { w, h } = here3dFrameSize(immersive);
-    const pitchDeg = clamp(
-      hereMap3dPitchDeg,
-      HERE_3D_CAMERA.minPitchDeg,
-      HERE_3D_CAMERA.maxPitchDeg
-    );
     const manualZoom = clamp(hereMap3dZoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
-    const zoom = clamp(
-      manualZoom / hudFov.scale,
-      HERE_3D_CAMERA.minEffectiveZoom,
-      HERE_3D_CAMERA.maxZoom
-    );
+    const pitchDeg = hereCameraPitch(hereOverviewTilt(manualZoom));
+    // The HUD scale is already bounded. Only a deliberate zoom-out adds tilt.
+    const zoom = manualZoom / hudFov.scale;
     return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg };
   }
 
@@ -4178,11 +4186,19 @@
     if (Object.prototype.hasOwnProperty.call(next, "yaw")) {
       hereMap3dYawOffsetDeg = normalizeHere3dYaw(next.yaw);
     }
-    if (Object.prototype.hasOwnProperty.call(next, "pitch")) {
-      hereMap3dPitchDeg = clamp(next.pitch, HERE_3D_CAMERA.minPitchDeg, HERE_3D_CAMERA.maxPitchDeg);
-    }
     if (Object.prototype.hasOwnProperty.call(next, "zoom")) {
       hereMap3dZoom = clamp(next.zoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
+      if (hereMap3dZoom >= HERE_3D_CAMERA.overviewStartZoom) hereOverviewAdjustment = null;
+    }
+    if (Object.prototype.hasOwnProperty.call(next, "pitch")) {
+      const { minPitchDeg, maxPitchDeg } = HERE_3D_CAMERA;
+      const tilt = hereOverviewTilt(hereMap3dZoom);
+      const pitch = clamp(next.pitch, minPitchDeg, maxPitchDeg);
+      if (tilt > 0) {
+        hereOverviewAdjustment = { tilt, delta: pitch - hereMap3dPitchDeg - tilt };
+      } else {
+        hereMap3dPitchDeg = pitch;
+      }
     }
     markHere3dMotion();
     // Draw the latest pose once per frame. A trailing debounce can starve
@@ -4456,8 +4472,21 @@
       view: walkSession?.view,
       startYaw: walkSession?.view?.headingDeg ?? hereMap3dYawOffsetDeg,
       startPitch: hereMap3dPitchDeg,
+      startAdjustment: hereOverviewAdjustment,
       startZoom: hereMap3dZoom
     };
+  }
+
+  function applyHere3dDrag(drag, view, pitchDelta) {
+    // Both touch points can move in one frame. Measure from the same starting
+    // pose each time so temporary midpoint shifts don't accumulate as tilt.
+    hereMap3dPitchDeg = drag.startPitch;
+    hereOverviewAdjustment = drag.startAdjustment;
+    if (pitchDelta) {
+      const tilt = hereOverviewTilt(view.zoom ?? drag.startZoom);
+      view.pitch = hereCameraPitch(tilt) + pitchDelta;
+    }
+    setHere3dView(view);
   }
 
   function here3dViewportForEvent(evt) {
@@ -4540,15 +4569,9 @@
         drag.pairFrame ??= requestAnimationFrame(() => moveHereWalkPair(drag));
         return;
       }
-      setHere3dView({
-        yaw:
-          hereMap3dDrag.startYaw +
-          (metrics.midX - hereMap3dDrag.startMidX) * HERE_3D_CAMERA.pinchYawDegPerPx,
-        pitch:
-          hereMap3dDrag.startPitch +
-          (metrics.midY - hereMap3dDrag.startMidY) * HERE_3D_CAMERA.pinchPitchDegPerPx,
-        zoom: hereMap3dDrag.startZoom * zoomFactor
-      });
+      const yaw = drag.startYaw + (metrics.midX - drag.startMidX) * HERE_3D_CAMERA.pinchYawDegPerPx;
+      const pitchDelta = (metrics.midY - drag.startMidY) * HERE_3D_CAMERA.pinchPitchDegPerPx;
+      applyHere3dDrag(drag, { yaw, zoom: drag.startZoom * zoomFactor }, pitchDelta);
       return;
     }
 
@@ -4563,12 +4586,8 @@
       walkSession.motion.look(yaw);
       hereMap3dDrag.orbit = true;
     }
-    setHere3dView({
-      ...(walkSession ? {} : { yaw }),
-      pitch:
-        hereMap3dDrag.startPitch +
-        (metrics.y - hereMap3dDrag.startY) * HERE_3D_CAMERA.pitchDragDegPerPx
-    });
+    const pitchDelta = (metrics.y - hereMap3dDrag.startY) * HERE_3D_CAMERA.pitchDragDegPerPx;
+    applyHere3dDrag(hereMap3dDrag, walkSession ? {} : { yaw }, pitchDelta);
   }
 
   function endHere3dDrag(evt) {

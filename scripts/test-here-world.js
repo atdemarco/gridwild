@@ -539,6 +539,7 @@ test("3D taps recover the original location with yaw, zoom, fractional walking a
   world.elevation.zAt = (x, y) => x * 0.06 - y * 0.08;
   for (const [headingDeg, pitchDeg, zoom] of [
     [0, 48, 1],
+    [0, 73, 0.32],
     [280, 24, 0.55],
     [129, 73, 2.5]
   ]) {

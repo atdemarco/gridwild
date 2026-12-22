@@ -316,7 +316,7 @@ async function main() {
               (webgl && (stats.terrain !== 961 || pulledBack !== 2601))
             )
               throw Error("3D zoom did not extend the close heat grid");
-            now(0, 48, 0.45, false);
+            now(0, 48, 0.32, false);
             if (webgl && Number(scene.querySelector("canvas").dataset.cells) !== pulledBack)
               throw Error("Extra zoom-out increased terrain budget");
           }

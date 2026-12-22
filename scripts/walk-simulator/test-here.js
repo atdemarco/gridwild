@@ -15,7 +15,8 @@ module.exports = async function checkHereWalking(page, webgl) {
       const html = render(world, view, layer);
       if (view.walk) {
         const { step, focus, heading, yaw, following, active } = view.walk;
-        window.walkFrames.push({ step, focus, heading, yaw, following, active, zoom: view.zoom });
+        const { zoom, pitchDeg } = view;
+        window.walkFrames.push({ step, focus, heading, yaw, following, active, zoom, pitchDeg });
       }
       return html;
     };
@@ -83,8 +84,22 @@ module.exports = async function checkHereWalking(page, webgl) {
   await page.waitForFunction(() => window.walkFrames.at(-1).yaw === 0);
   const frames = await page.evaluate(() => window.walkFrames);
   assert.ok(frames.some((f) => f.step === 1) && frames.some((f) => f.step === -1));
-  await drag(0, 0, -46);
-  assert.equal((await last()).zoom, 0.45);
+  assert.equal((await last()).pitchDeg, 48);
+  await drag(0, 0, -49);
+  assert.equal((await last()).zoom, 0.32);
+  assert.equal((await last()).pitchDeg, 73);
+  await drag(0, 0, 12);
+  const midway = await last();
+  assert.ok(midway.pitchDeg > 48 && midway.pitchDeg < 73);
+  await drag(0, 0, -20);
+  await page.mouse.move(195, 430);
+  await page.mouse.down();
+  await page.mouse.move(195, 370, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(750);
+  assert.ok(Math.abs((await last()).pitchDeg - 53.8) < 0.1);
+  await drag(0, 0, 30);
+  assert.equal((await last()).pitchDeg, 48);
   assert.equal(await locked(), true);
   await page.evaluate(() => {
     const grid = window.GridWildGrid;
@@ -99,7 +114,7 @@ module.exports = async function checkHereWalking(page, webgl) {
   console.log({
     webgl,
     walkingFrames: frames.length,
-    gestures: "pinch, pan, recenter, orbit, follow"
+    gestures: "pinch, pan, recenter, orbit, follow, overview tilt and return"
   });
   await page.evaluate(() => window.GridWildHerePanel.setImmersed(false));
   await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMap.is-3d svg");

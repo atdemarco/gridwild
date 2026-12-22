@@ -95,7 +95,10 @@ map requests or persistent rendering loop are required.
 ## Viewing distance
 
 Here has a 3D inset and a full-screen view. Pinch or use the mouse wheel
-to zoom from 0.45× to 2.65× in either view, starting at 1×. The heat grid
+to zoom from 0.32× to 2.65× in either view, starting at 1×. Below 0.45×,
+the camera tilts down smoothly by up to 25° (48° to 73° by default).
+Drag vertically to adjust the overview. Zooming back to 0.45× restores
+the previous walking angle. The field of view setting stays at 52°. The heat grid
 reaches its maximum extent at 0.55× and stays capped for the final pullback.
 The camera and Here report retain their original bounds. Outside an explicit
 selection the 3D heat grid reads at least 31 × 31 cells from the HUD's local
