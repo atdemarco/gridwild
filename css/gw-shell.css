@@ -262,9 +262,11 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   }
 }
 .gw-pill.gw-connection-button {
+  /* Keep the pill outside the top bar's 1400 stacking context, below Here (1325). */
   position: absolute;
-  right: 0;
-  top: 94px;
+  z-index: 1324;
+  right: 12px;
+  top: calc(max(12px, env(safe-area-inset-top)) + 94px);
   max-width: calc(100vw - 180px);
   display: flex;
   align-items: center;
