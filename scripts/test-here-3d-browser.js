@@ -7,6 +7,7 @@
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --distance exercises the settings slider and bounded full-screen tile requests.
+// --life compares the fine HUD and Here after a live change to Dominant Life.
 // --compass checks Android readings in the shared HUD and Here camera.
 // --interactive checks full-screen picking and actions with the same simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
@@ -136,7 +137,7 @@ async function main() {
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (webgl) params.set("here3d", "webgl");
-    if (!walking && !interactive && !compass && !process.argv.includes("--distance")) {
+    if (!walking && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
@@ -162,6 +163,47 @@ async function main() {
     await page.waitForFunction(
       () => GridWildOsmFeaturesLayer.getFeatures({ includeDetail: true }).buildings.length > 100
     );
+    if (process.argv.includes("--life")) {
+      await page.evaluate(() => {
+        const svg = window.GridWildHereSvg;
+        const draw = svg.render;
+        svg.render = (world, view, layer) => {
+          if (world.distance && window.__gwState.activeLens === "dominantlife")
+            window.lifeWorld = world;
+          return draw(world, view, layer);
+        };
+        document.querySelector('[data-lens="dominantlife"]').click();
+      });
+      await page.waitForFunction(() =>
+        window.lifeWorld?.cells.some((cell) => cell.metrics?.dominant_iconic === "Plantae")
+      );
+      const result = await page.evaluate(() => {
+        const world = window.lifeWorld;
+        const chunks = [...new Set(window.__gwMetadataShardCache.values())];
+        const { items } = window.collectMetadataFilteredHeatItems(chunks, world.groundBounds);
+        const expected = new Map(items.map(({ key, metrics }) => [key, window.metricsToFill(metrics).fillColor]));
+        const groups = new Set(items.map(({ metrics }) => metrics.dominant_iconic));
+        let near = 0, outer = 0, wrong = 0;
+        function compare(ix, iy, heat) {
+          if (!heat?.heatVisible) return false;
+          const key = ix + "," + iy;
+          if (expected.get(key) !== heat.fillColor) wrong++;
+          expected.delete(key);
+          return true;
+        }
+        for (const { ix, iy, heat } of world.cells) if (compare(ix, iy, heat)) near++;
+        for (const { ix, iy } of world.distance.heat) {
+          if (compare(ix, iy, world.distance.read(ix, iy)?.heat)) outer++;
+        }
+        return { near, outer, wrong, missing: expected.size, groups: [...groups] };
+      });
+      console.log({ webgl, ...result });
+      assert.ok(result.groups.length >= 2 && result.near > 0 && result.outer > 0);
+      assert.equal(result.wrong, 0);
+      assert.equal(result.missing, 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes("--distance")) {
       await page.evaluate(() => {
         const api = window.GridWildPMTilesHeat;

@@ -1504,7 +1504,7 @@
     const api = gridApi();
     if (!api) return "";
 
-    const cells = api.cellsForBounds(bounds);
+    const cells = api.cellsForBounds(bounds, { readMetrics: api.hereHeatMetrics });
     const heatStats = buildHereHeatZStats(cells);
     const widthCells = bounds.maxIx - bounds.minIx + 1;
     const heightCells = bounds.maxIy - bounds.minIy + 1;
@@ -2491,7 +2491,7 @@
     const lightweightMotion = options.lightweightMotion === true || here3dUsesLightweightMotion();
     const renderBounds = here3dRenderBoundsFor(bounds, selectedContext, hudFov);
     const heatBounds = here3dHeatBounds(renderBounds, selectedContext, hudFov);
-    const cells = api.cellsForBounds(heatBounds, { includeBounds: false });
+    const cells = api.cellsForBounds(heatBounds, { includeBounds: false, readMetrics: api.hereHeatMetrics });
     const selectedBounds = selectionBounds(selectedContext);
     const selectedKeys = selectionKeySet(selectedContext);
     const gridSizeM = Number(api.gridSizeM) || 1;
@@ -2600,7 +2600,7 @@
         heatBounds,
         visit: window.__gwFilters?.showHeat === false ? null : api.visitCachedHeat,
         read(ix, iy) {
-          const metrics = api.metricsForCell(ix, iy, { requestMissingRecord: false });
+          const metrics = (api.hereHeatMetrics || api.metricsForCell)(ix, iy, { requestMissingRecord: false });
           if (!metrics) return null;
           const heat = hereHeatStyleForCell({ metrics }, heatStats);
           if (!heat.heatVisible) return null;
@@ -5484,6 +5484,16 @@
     });
     window.addEventListener("offline", cancelHereHeat);
     window.addEventListener("gridwild:heatchange", () => scheduleRefresh(10));
+    window.addEventListener("gridwild:lenschange", () => {
+      cancelHereHeat();
+      if (herePanelOpen) scheduleRefresh(10);
+    });
+    window.addEventListener("gridwild:heatmetadata", () => {
+      if (herePanelOpen && window.__gwState?.activeLens === "dominantlife") {
+        if (hereMap3dEnabled) scheduleHereMapOnlyRefresh(60);
+        else scheduleRefresh(60);
+      }
+    });
     window.addEventListener("gridwild:patchviewchange", () => scheduleRefresh(10));
     window.addEventListener("gwPatchesChanged", () => scheduleRefresh(40));
     window.addEventListener("gwPatchPreviewsChanged", () => {

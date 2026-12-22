@@ -1060,14 +1060,14 @@ window.GridWildGrid =
       };
     }
 
-    function cellsForBounds(bounds, { includeBounds = true } = {}) {
+    function cellsForBounds(bounds, { includeBounds = true, readMetrics = getGridWildRuntimeMetricsForCell } = {}) {
       const out = [];
       if (!bounds) return out;
 
       for (let iy = bounds.minIy; iy <= bounds.maxIy; iy++) {
         for (let ix = bounds.minIx; ix <= bounds.maxIx; ix++) {
           const key = cellKey(ix, iy);
-          const displayMetrics = getGridWildRuntimeMetricsForCell(ix, iy);
+          const displayMetrics = readMetrics(ix, iy);
 
           out.push({
             ix,
@@ -1083,6 +1083,22 @@ window.GridWildGrid =
       return out;
     }
 
+    // The count-only visual tiles don't encode the winner for Dominant Life.
+    // Read the same cached record as the fine HUD, including its active filters.
+    function hereHeatMetrics(ix, iy, options = {}) {
+      if (window.__gwState?.activeLens !== "dominantlife" || window.GridWildMeOverlayFilter?.isActive?.())
+        return getGridWildRuntimeMetricsForCell(ix, iy, options);
+      const chunk = getCachedGeneraChunkForSuperKey(getGeneraSuperchunkKey(ix, iy));
+      const rec = chunk?.squares?.[encodeGeneraSquareId(ix, iy)];
+      if (rec) return metadataHeatMetrics(ix, iy, rec);
+      // Keep a real "Unknown" category, but leave missing classifications
+      // unpainted while metadata loads. Local observations can still contribute.
+      const base = getGridWildBaseMetricsForCell(ix, iy);
+      return getDisplayMetricsForCell(ix, iy, base?.dominant_iconic ? base : null, {
+        requestMissingRecord: false
+      });
+    }
+
     // Sparse candidates for distant 3D squares. Visit only existing records,
     // never initiate tile or metadata requests. Sources can overlap.
     function visitCachedHeat(bounds, visit) {
@@ -1095,7 +1111,23 @@ window.GridWildGrid =
         )) visit(cell.ix, cell.iy);
         return;
       }
-      if (canUseFinePMTilesRuntimeMetrics()) {
+      if (window.__gwState?.activeLens === "dominantlife") {
+        // Metadata bundles can contain squares the 2D count tiles never visited.
+        const span = getGeneraSuperchunkSize();
+        const seen = new Set();
+        for (let x = Math.floor(minIx / span); x <= Math.floor(maxIx / span); x++) {
+          for (let y = Math.floor(minIy / span); y <= Math.floor(maxIy / span); y++) {
+            const chunk = getCachedGeneraChunkForSuperKey(`${x}_${y}`);
+            if (!chunk || seen.has(chunk)) continue;
+            seen.add(chunk);
+            for (const id in chunk.squares) {
+              const rec = chunk.squares[id];
+              if (rec.ix >= minIx && rec.ix <= maxIx && rec.iy >= minIy && rec.iy <= maxIy)
+                visit(rec.ix, rec.iy);
+            }
+          }
+        }
+      } else if (canUseFinePMTilesRuntimeMetrics()) {
         for (const cell of fineHeatRuntimeMetricCache().values()) {
           if (cell.ix >= minIx && cell.ix <= maxIx && cell.iy >= minIy && cell.iy <= maxIy)
             visit(cell.ix, cell.iy);
@@ -1282,6 +1314,7 @@ window.GridWildGrid =
       boundsToLatLngBounds,
       centerAreaBounds,
       cellsForBounds,
+      hereHeatMetrics,
       visitCachedHeat,
       mergedGeneraRecordForBounds,
       mergedGeneraRecordForCells,
@@ -2320,11 +2353,13 @@ async function loadMetadataGeneraChunk(ix, iy) {
     };
     return chunk;
   });
-  if (chunk && window.__gwMetadataShardManifest === manifest)
+  if (chunk && window.__gwMetadataShardManifest === manifest) {
     for (const alias of manifest.__bundleIndex.keys(shard)) {
       cache.set(alias, chunk);
       window.__squareGeneraSuperchunkCache.set(alias, chunk);
     }
+    window.dispatchEvent(new CustomEvent("gridwild:heatmetadata"));
+  }
   return window.__gwMetadataShardManifest === manifest ? chunk : null;
 }
 
@@ -9452,6 +9487,15 @@ function requestMetadataFilteredHeatChunk(shard) {
     .catch((err) => console.warn("Metadata filtered heat shard unavailable:", err));
 }
 
+function metadataHeatMetrics(ix, iy, rec) {
+  const filteredRec = window.GridWildSeasonalityFilter?.isActive?.() === true
+    ? window.GridWildSeasonalityFilter.filterGeneraRecord(rec)
+    : rec;
+  if (!filteredRec) return null;
+  const baseMetrics = filteredRec.__metrics || buildRichMetricsForGeneraRecord(ix, iy, filteredRec);
+  return getDisplayMetricsForCell(ix, iy, baseMetrics, { requestMissingRecord: false });
+}
+
 function collectMetadataFilteredHeatItems(chunks, range) {
   const items = [];
   let consideredCells = 0;
@@ -9473,16 +9517,7 @@ function collectMetadataFilteredHeatItems(chunks, range) {
       }
 
       const key = `${ix},${iy}`;
-      const filteredRec =
-        window.GridWildSeasonalityFilter?.isActive?.() === true
-          ? window.GridWildSeasonalityFilter.filterGeneraRecord(rec)
-          : rec;
-      if (!filteredRec) continue;
-      const baseMetrics =
-        filteredRec.__metrics || buildRichMetricsForGeneraRecord(ix, iy, filteredRec);
-      const displayMetrics = getDisplayMetricsForCell(ix, iy, baseMetrics, {
-        requestMissingRecord: false
-      });
+      const displayMetrics = metadataHeatMetrics(ix, iy, rec);
       if (!displayMetrics) continue;
 
       const heatValue = getHeatValueForCell(displayMetrics);
