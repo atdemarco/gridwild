@@ -29,7 +29,8 @@ module.exports = async function checkInteractions(page, webgl) {
       return Promise.resolve(records("Acer"));
     };
   });
-  await tap(180, 590);
+  // Open ground beside the park. (180, 590) falls on Columbia Road's pavement.
+  await tap(137, 526);
   await card.getByText("Grid square").waitFor();
   await tap(162, 371);
   await card.getByText("Building", { exact: true }).waitFor();
@@ -52,7 +53,7 @@ module.exports = async function checkInteractions(page, webgl) {
   assert.equal(draft.notes, "Test from a 3D tap");
   assert.equal(draft.location.cellKey, expected);
   await tap(120, 459);
-  await card.getByText("Harvard Street Northwest").waitFor();
+  await card.getByText("Harvard Street Northwest", { exact: true }).waitFor();
   await tap(236, 444);
   await card.getByText("Trail", { exact: true }).waitFor();
   await card.getByText("Path details").tap();

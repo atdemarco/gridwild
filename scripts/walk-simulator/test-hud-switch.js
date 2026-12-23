@@ -44,7 +44,8 @@ module.exports = async function checkHudSwitch(page, webgl) {
   await page.waitForFunction(() => window.walkedNorth);
   await page.keyboard.up("w");
   await page.evaluate(() => window.GridWildHerePanel.open());
-  await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMap.is-immersed-inset");
+  await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMap.is-immersed-inset", { state: "attached" });
+  assert.equal(await page.locator("#gwHereMap svg, #gwHereMap canvas").count(), 0);
   assert.equal(await page.locator("#gwHereMap3dToggle").count(), 0);
   await page.evaluate(() => window.GridWildHerePanel.close());
   await checkMap(true);
@@ -54,8 +55,11 @@ module.exports = async function checkHudSwitch(page, webgl) {
 
   // The traditional inset can still expand, then exit directly via the wheel.
   await page.evaluate(() => window.GridWildHerePanel.open());
-  await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
-  await page.evaluate(() => document.getElementById("gwHereMap3dToggle").click());
+  await page.waitForSelector("#gwHereMap.is-3d svg");
+  assert.equal(await page.locator("#gwHereMap3dToggle").count(), 0);
+  await page.evaluate(() => window.GridWildHerePanel.close());
+  await checkMap(false);
+  await page.evaluate(() => window.GridWildHerePanel.open());
   await page.waitForSelector("#gwHereMap.is-3d svg");
   await page.evaluate(() => document.querySelector("[data-here-3d-immerse]").click());
   await page.waitForSelector(viewport + " svg");
@@ -67,7 +71,8 @@ module.exports = async function checkHudSwitch(page, webgl) {
   await checkMap(true);
   await button.tap();
   await checkMap(false);
-  assert.equal(await pref(), "true");
+  assert.equal(await pref(), original);
+  await page.evaluate(() => localStorage.setItem("gw_here_map_3d_enabled", "false"));
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.GridWildHerePanel);
   await checkMap(false);

@@ -32,7 +32,8 @@
   const esc = (text) => grid.escapeHtml(String(text));
   const title = (line) =>
     line.name || line.pathType.replaceAll("_", " ").replace(/^./, (v) => v.toUpperCase());
-  const length = (line) => Math.round(line.lengthMeters) + " m";
+  const distanceLabel = meters => window.GridWildUnits?.formatDistance(meters) || Math.round(meters) + " m";
+  const length = (line) => distanceLabel(line.lengthMeters);
   const pct = (value) => (value == null ? "—" : Math.round(100 * value) + "%");
   const color = (value) => window.GridWildPatches.locationPatches.completenessColor(value);
   const theme = { edge: "#162925", light: "#ffedaa", empty: "#818687", data: "#58ebbf" };
@@ -145,7 +146,11 @@
     }
     stroke(selected, line.points, theme.edge, 12, 0.94);
     stroke(selected, line.points, theme.light, 9);
-    for (const s of samples) stroke(selected, s.points, sampleColor(s, lens()), 6.5);
+    const mode = lens();
+    scene.ribbon = { line, title: title(line), endpoints: options.endpoints, theme,
+      samples: samples.map((s) => ({ points: s.points, color: sampleColor(s, mode) })) };
+    for (const s of scene.ribbon.samples) stroke(selected, s.points, s.color, 6.5);
+    window.dispatchEvent(new Event("gwPathRibbonChanged"));
     if (options.endpoints) {
       for (const [i, point] of [p, line.points.at(-1)].entries()) {
         L.circleMarker(point, {
@@ -240,7 +245,7 @@
     let top = 12;
     let floor = window.innerHeight - 100;
     for (const el of document.querySelectorAll(
-      ".gw-topbar-left,#gwConnectionButton,.gw-active-quest-chip,#gwPatchBanner"
+      ".gw-topbar-left,#gwConnectionButton,.gw-active-quest-chip,#gwHereCards,#gwPatchBanner"
     )) {
       const rect = el.getBoundingClientRect();
       if (
@@ -270,7 +275,9 @@
   function clear() {
     revision++;
     cancelTap();
+    const hadRibbon = !!scene?.ribbon;
     scene = null;
+    if (hadRibbon) window.dispatchEvent(new Event("gwPathRibbonChanged"));
     selected?.clearLayers();
     panel.hidden = true;
     panel.replaceChildren();
@@ -348,7 +355,7 @@
     </div>`;
     panel.scrollTop = 0;
     for (const el of document.querySelectorAll(
-      "#gwPatchBanner,.gw-active-quest-chip,#gwActivePartyHud,#walkSim,#gwConnectionButton"
+      "#gwPatchBanner,.gw-active-quest-chip,#gwHereCards,#gwActivePartyHud,#walkSim,#gwConnectionButton"
     ))
       layout.observe(el);
     inspect();
@@ -363,7 +370,7 @@
       '<select data-option="' +
       key +
       '">' +
-      choices(Object.fromEntries(values.map((n) => [n, n ? n + " m" : "Off"])), options[key]) +
+      choices(Object.fromEntries(values.map((n) => [n, n ? distanceLabel(n) : "Off"])), options[key]) +
       "</select></label>";
     const checkbox = (key, label) =>
       '<label><input data-option="' +
@@ -377,7 +384,7 @@
      <div>${control("width", "Each side", [3, 6, 12, 25, 50])}${control("interval", "Sample", [10, 15, 20])}
      ${control("windowM", "Smooth", [0, 20, 30, 50])}</div>
      <div>${checkbox("corridor", "Corridor")}${checkbox("cells", "Squares")}${checkbox("endpoints", "Ends")}</div>
-     <p>${scene.selection.cells.length} square centers within ${options.width} m. Smoothing affects richness, life, season and recency colors only.</p>`;
+     <p>${scene.selection.cells.length} square centers within ${distanceLabel(options.width)}. Smoothing affects richness, life, season and recency colors only.</p>`;
   }
   function details() {
     const el = panel.querySelector(".gp-details");
@@ -389,8 +396,8 @@
       " · " +
       selection.cells.length +
       " squares · " +
-      options.width +
-      " m each side</p>";
+      distanceLabel(options.width) +
+      " each side</p>";
     if (stats) {
       const rows = new Map();
       for (const record of stats.records)
@@ -407,12 +414,13 @@
         }
       content +=
         "<p>" +
-        stats.density.toFixed(1) +
-        " records / 100 m · " +
+        (window.GridWildUnits?.metricEnabled() === false
+          ? (stats.density * 0.9144).toFixed(1) + " records / 100 yd · "
+          : stats.density.toFixed(1) + " records / 100 m · ") +
         pct(stats.cellCoverage) +
         " of squares documented · " +
-        Math.round(stats.longest) +
-        " m longest gap</p>";
+        distanceLabel(stats.longest) +
+        " longest gap</p>";
       const m = stats.metrics;
       if (m.count)
         content +=
@@ -489,8 +497,8 @@
         "</div><span>" +
         stats.metrics.count.toLocaleString() +
         " records in squares · " +
-        Math.round(stats.documented) +
-        " m of " +
+        distanceLabel(stats.documented) +
+        " of " +
         length(selection.line) +
         "</span>";
     } else {
@@ -618,6 +626,14 @@
     if (scene && options.ribbon === "auto") render();
   });
   window.addEventListener("resize", place);
+  window.addEventListener("gridwild:unitschange", () => {
+    if (!scene) return;
+    const header = panel.querySelector("[data-fold] small");
+    const line = scene.selection.line;
+    header.textContent = "PATH · " + length(line) + (line.partial ? " · TILE EDGE" : "");
+    inspect();
+    render();
+  });
   for (const event of [
     "gwRecentINatUpdated",
     "gwQuestObservationsUpdated",
@@ -632,6 +648,12 @@
   });
   window.GridWildPaths = {
     options, configure, clear, pathAtFeature,
+    getRibbon: () => options.enabled ? scene?.ribbon : null,
+    showSelected: () => {
+      if (!scene || !options.enabled) return;
+      show();
+      if (panel.querySelector(".gp-body")?.hidden) panel.querySelector("[data-fold]").click();
+    },
     openPath: (line) => { if (options.enabled && line) select(line); },
     tryPatchTap: (event) => tap(event, true)
   };

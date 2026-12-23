@@ -491,6 +491,13 @@
   }
 
   window.GridWildFogCanvas = {
+    // Share one time and neighbor cache across an entire terrain build.
+    opacityReader() {
+      const cache = makeFogRenderCache();
+      const now = Date.now();
+      const smooth = window.__gwState?.fogSmoothingEnabled ?? true;
+      return (ix, iy) => (getCellFogOpacity(ix, iy, now, smooth, cache) || 0) / FOG_UNKNOWN_OPACITY;
+    },
     render,
     scheduleRender
   };

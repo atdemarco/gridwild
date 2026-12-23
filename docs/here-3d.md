@@ -7,18 +7,142 @@ without Leaflet, browser storage, a network or a DOM.
 ## Standalone 3D switch (11A)
 
 Center **3D** in the tool wheel just below Settings and tap it. The button
-changes to **2D** for the return trip. A fresh page starts in 2D. The wheel
-leaves the saved Here inset preference alone. Here can still expand its own
-inset through the original puck flow.
+changes to **2D** for the return trip. A fresh page starts in 2D. Here always
+opens its inset in 3D, even if the device previously saved a 2D preference.
+The expand button still opens the full-screen view with the Here puck.
 
 Both entry points use the same full-screen renderer. When the wheel opens 3D,
 map refreshes skip the closed Here report and its taxa and observer queries.
-Opening Here in this mode shows a top-down inset. Closing the panel leaves
+Opening Here in this mode shows the report over the existing world. Closing the panel leaves
 the 3D view active. An explicit map selection still pauses walking for inspection.
 
 Use `?hud3d=off` to omit the wheel switch for a session. With playwright-core
 available, run `node scripts/test-here-3d-browser.js --switch` and repeat with
 `--webgl` to check both renderers in mobile Chrome.
+
+## Full-screen HUD cards (11B.2)
+
+Quest navigation and inspection share a column above the camera controls.
+Navigation comes first even when a quest starts during inspection. The card
+scrolls on short screens. Touches in the gap continue to reach the map.
+
+Opening a sheet, Here, the layer controls or Quest Status temporarily hides
+the column. Closing the panel reveals the current cards. The inspection,
+quest and walking modules still own their state, so an ended quest stays
+gone. A minimized Here puck steps aside while inspecting a square or path.
+
+Run `node scripts/test-here-3d-browser.js --cards` with and without
+`--webgl` for mobile tap tests. The simulator disables the Party launcher,
+so the test opens its sheet through `GridWildSheets`.
+
+## Painting squares and returning to walking (11B.3)
+
+In full-screen 3D, tap **Select cells** on the wheel. The camera freezes and
+a grid appears over the nearby terrain. Tap or drag to paint, or use **Erase**
+to remove squares. **Cancel** discards the draft. **Done** opens Here with the
+exact set of squares, including disconnected groups. Closing Here keeps that
+selection. Tap Select again to clear, or tap GPS once to clear and follow.
+GPS also works for a selection brought over from 2D or a patch. The 2D tool
+still draws rectangles. Switching modes cancels an unfinished stroke session.
+
+`gw-here-selection.js` caches the projected corners of the detailed heat
+grid while painting. The distant terrain and sky stay outside the editable
+area. The limit is Here’s existing 2,400-square taxa budget. Only the preview
+path changes during a stroke. Done hands the cells to the shared selection
+tool. Starting from the Here puck switches to the standalone report overlay
+on Done so the report can close without leaving 3D.
+
+Run `node scripts/test-here-3d-browser.js --selection` with and without
+`--webgl` to exercise both entry points and GPS recovery in mobile Chrome.
+
+## Field Map in full-screen 3D (11B.4)
+
+Both sizes of the north-up Field Map stay centered on the GPS dot. A mint
+arrow shows the explorer's heading when available. The gold cone starts at
+the geographic point the camera is looking at and rotates as you orbit.
+Its spread and length respond to field of view, zoom, tilt and terrain
+range. The cone is an orientation aid. Its edges do not predict exactly
+which squares are visible behind buildings or hills.
+
+Drag anywhere on the inset or expanded map to move the camera in that
+direction. This releases GPS follow without moving the explorer. An edge
+arrow points toward an off-screen camera focus. Drag it back toward the
+middle or tap GPS to follow again. A finished selection remains available
+in Here when you pan away. While painting, the camera stays fixed.
+
+`gw-here-field-map.js` uses the existing camera frames and Leaflet inset.
+Orbiting changes the SVG without moving the inset's basemap. Returning to
+2D restores the normal viewport rectangle and map dragging. For comparison
+use `?fieldmap3d=off`. Test with `node scripts/test-here-3d-browser.js
+--field-map` and repeat with `--webgl`.
+
+## Inspecting field features (11B.5)
+
+In full-screen 3D, tap a visible feature to inspect it. Scroll the row of
+other matches sideways to switch between overlapping features. The card
+keeps the same ground square and pending taxa request. Personal markers and
+nearby explorer taps retain their existing priority.
+
+- Saved and previewed patch outlines respect patch visibility. Raise keeps
+  the walking camera active. Double-tap still looks up a patch at the tap.
+- With Paths enabled, use Path details on a road or trail to select it.
+  The ribbon shares the 2D sample colors and endpoint setting. Tap the
+  ribbon to reopen the current panel without recalculating the corridor.
+- Tap a visible niche footprint to highlight it and open Details. Dismissed
+  niches stay hidden. The existing motion and cell limits still apply.
+- Joined, visible surveys share the Field sheet's cached survey request and
+  the Leaflet layer's boundaries, routes, zones and assets. Details opens
+  the existing survey information. No polling is added.
+
+`gw-here-features.js` clips the overlays during scene preparation and reuses
+them during camera motion in both rendering modes. Dense scenes can omit
+detail beyond 480 path segments, 640 survey segments, 48 survey shapes and
+24 assets. Use `?features3d=off` to compare with the prior interactions.
+Run `node scripts/test-here-3d-browser.js --features` with and without
+`--webgl`, and use `--interactive` for the original gesture checks.
+
+## Full-screen layer controls (11B.6a)
+
+Layer Controls uses the same manual coarse heat setting and bin size as 2D.
+Automatic grouping from a wide 2D zoom stays in 2D. The full-screen renderer
+reuses GridWild's median and categorical aggregation on available records.
+Selection, discovery, fog visits and inspection use individual squares.
+Distant bins use the local cache, so their colors can change as data arrives.
+When a coarse 2D map has skipped loading local count tiles, the Standard
+view can request up to four tiles for the near 3D terrain.
+
+Turning off Lines on top softens base map strokes while heat is enabled.
+Highlighted paths, quest routes and survey overlays retain their colors.
+Fog shares the 2D reveal and edge calculations, scaled to the 3D terrain.
+With God’s Eye enabled, panning marks the center block visited, even from home.
+The GPS circle uses the existing five-meter minimum radius. Circles larger
+than the local scene are omitted. Niche glints use the 2D candidate scoring
+with already loaded cells. The shared Path panel follows Metric in both views.
+
+Use `?layers3d=off` to compare the earlier 3D layer behavior. Run
+`node scripts/test-here-3d-browser.js --layers` with and without `--webgl`.
+
+## Road surfaces (12A)
+
+Both 3D views use `js/gw-here-roads.js` for nearby roads, mapped walkways
+and trails. Add `?roads3d=off` to return to the line renderer. The same
+fallback applies if the optional script is unavailable. The 2D map and
+the distant 3D lines are unchanged.
+
+Widths are estimates by road class, scaled for latitude. They do not
+establish lane counts, sidewalk availability or public access. Sidewalks
+are never inferred from streets. The renderer projects rounded segments
+within the existing feature budgets and paints curbs before pavement so
+adjoining roads meet cleanly. Tunnels use dashed lines beneath the ground
+network and bridges draw last. Solid pavement covers heat beneath it.
+Turning off Lines on top softens the group when heat is active.
+
+Run `node scripts/test-here-3d-browser.js --roads` with the simulator's
+Chrome setup. Add `--webgl` for the GPU terrain backend or `--no-roads`
+to test fallback. The two timing columns compare the line and surface
+renderers on the same camera angles. They measure synchronous updates,
+excluding browser paint and compositing. Set `GW_ROAD_PREVIEW` to a file
+prefix to save walking, overview and close-up screenshots.
 
 ## Drawing a frame
 
@@ -69,7 +193,7 @@ fallback if the optional character script or portrait data is unavailable.
 
 ## Optional mobile WebGL prototype
 
-Open `/?here3d=webgl` and turn on 3D in Here. Opening the plain URL uses the
+Open `/?here3d=webgl` and tap Here. Opening the plain URL uses the
 default SVG renderer. The query parameter is local to the page and does not
 change account or device preferences. The optional module uses native WebGL 2.
 No extra package, CDN request, background render loop or separate tile set is needed.
@@ -165,6 +289,23 @@ against the previous SVG markup with the extension disabled.
 Run `node scripts/test-here-3d-browser.js --distance` with and without
 `--webgl` to exercise the slider, downloading and returning to Standard.
 
+### Analytical heat
+
+Season Pulse, Stability, Dominant Life, Breadth, Cultivated and Wild Balance
+share the fine 2D map's per-square records and filters. Nearby and distant
+squares refresh when the detailed records arrive. Count-only tiles cannot
+supply a peak month, life group or captive count. Missing detail leaves the
+square unpainted until usable data arrives. Personal history stays local.
+
+When the wide 2D overview groups Dominant Life or Season Pulse squares,
+opening 3D may fetch up to four metadata bundles for the nearby grid, even
+on Standard. Reads run one at a time and reuse cached bundles. Distant heat
+uses available records without extending this download area.
+
+Run `node scripts/test-here-3d-browser.js --analytical` with and without
+`--webgl` to check entry from the wide overview and compare individual
+square colors and opacities before terrain lighting and fog.
+
 ### Building detail
 
 Buildings are drawn nearest first for budgeting, then painted back to front.
@@ -200,7 +341,7 @@ with and without `--webgl` to exercise a mocked route and arrival actions.
 
 ## Full-screen walking
 
-Open Here, turn on 3D and enter full-screen with GPS lock enabled. Walking
+Open Here and enter full-screen with GPS lock enabled. Walking
 applies to the unselected full-screen view. The inset and selections retain
 their inspection camera. Drag with one finger to orbit and tilt, or pinch to
 zoom. After about three seconds of walking, the camera eases back behind the

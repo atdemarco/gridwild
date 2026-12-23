@@ -1083,26 +1083,63 @@ window.GridWildGrid =
       return out;
     }
 
-    // Count-only tiles lack both the leading group and the number of groups.
-    // Read the same cached record as the fine HUD, including its active filters.
-    function hereNeedsLifeGroups() {
-      const lens = window.__gwState?.activeLens;
-      return lens === "dominantlife" || lens === "breadth";
+    // The dense grid, outer ring and late redraws must follow the same data
+    // source as fine 2D heat. Personal records have their own local index.
+    function hereNeedsMetadata() {
+      return !window.GridWildMeOverlayFilter?.isActive?.() && shouldRenderMetadataShardHeat();
+    }
+
+    // At wide zooms 2D reads an aggregate archive instead of individual
+    // records. Only fill the dense 3D footprint, never the entire 2D view.
+    function hereOverviewKey(bounds) {
+      return getGeneraSuperchunkKey(bounds.minIx, bounds.minIy) + ":" +
+        getGeneraSuperchunkKey(bounds.maxIx, bounds.maxIy);
+    }
+
+    async function warmHereOverviewMetadata(bounds, current) {
+      const manifest = await ensureMetadataShardManifest();
+      if (!manifest?.__bundleIndex || !current()) return;
+      await manifest.__regions?.loadRange(bounds);
+      if (!current() || manifest !== window.__gwMetadataShardManifest) return;
+      const center = {
+        ix: Math.floor((bounds.minIx + bounds.maxIx) / 2),
+        iy: Math.floor((bounds.minIy + bounds.maxIy) / 2)
+      };
+      // A 101-cell frame can intersect at most four 256-cell national shards.
+      const shards = manifest.__bundleIndex.forRange(bounds, center).slice(0, 4);
+      for (const shard of shards) {
+        if (!current() || manifest !== window.__gwMetadataShardManifest) return;
+        if (!getCachedGeneraChunkForSuperKey(shard.key)) {
+          await loadMetadataGeneraChunk(shard.ix, shard.iy);
+        }
+      }
+    }
+
+    function hasHereLensFields(base) {
+      if (!base || base.source === "pmtiles_fine_visual") return false;
+      if (window.GridWildSeasonalityFilter?.isActive?.() && !base.month_totals?.length) return false;
+      switch (window.__gwState?.activeLens) {
+        case "dominantlife": return !!base.dominant_iconic;
+        case "breadth": return base.iconic_n > 0;
+        case "seasonalpulse":
+          return base.peak_month >= 1 && base.peak_month <= 12 && Number.isFinite(base.seasonal_strength);
+        case "stability": return Number.isFinite(base.month_entropy);
+        case "cultivated":
+        case "wildbalance": return Number.isFinite(base.n_captive);
+        default: return true;
+      }
     }
 
     function hereHeatMetrics(ix, iy, options = {}) {
-      if (!hereNeedsLifeGroups() || window.GridWildMeOverlayFilter?.isActive?.())
+      if (!hereNeedsMetadata())
         return getGridWildRuntimeMetricsForCell(ix, iy, options);
       const chunk = getCachedGeneraChunkForSuperKey(getGeneraSuperchunkKey(ix, iy));
       const rec = chunk?.squares?.[encodeGeneraSquareId(ix, iy)];
       if (rec) return metadataHeatMetrics(ix, iy, rec);
-      // Keep a real "Unknown" category, but leave missing classifications
-      // unpainted while metadata loads. Local observations can still contribute.
+      // Never infer January or zero diversity from a count-only tile.
+      // Preserve usable offline records and local contributions while loading.
       const base = getGridWildBaseMetricsForCell(ix, iy);
-      const classified = window.__gwState?.activeLens === "breadth"
-        ? base?.iconic_n > 0
-        : base?.dominant_iconic;
-      return getDisplayMetricsForCell(ix, iy, classified ? base : null, {
+      return getDisplayMetricsForCell(ix, iy, hasHereLensFields(base) ? base : null, {
         requestMissingRecord: false
       });
     }
@@ -1119,7 +1156,7 @@ window.GridWildGrid =
         )) visit(cell.ix, cell.iy);
         return;
       }
-      if (hereNeedsLifeGroups()) {
+      if (hereNeedsMetadata()) {
         // Metadata bundles can contain squares the 2D count tiles never visited.
         const span = getGeneraSuperchunkSize();
         const seen = new Set();
@@ -1322,7 +1359,12 @@ window.GridWildGrid =
       boundsToLatLngBounds,
       centerAreaBounds,
       cellsForBounds,
+      hereNeedsMetadata,
+      preferOverviewLifeHeat,
+      hereOverviewKey,
+      warmHereOverviewMetadata,
       hereHeatMetrics,
+      coarseMetrics: buildMetadataFilteredCoarseMetrics,
       visitCachedHeat,
       mergedGeneraRecordForBounds,
       mergedGeneraRecordForCells,
@@ -5841,14 +5883,17 @@ function syncCoarseHeatCheckbox(el, state) {
 
 function syncCoarseHeatControls() {
   const state = getCoarseHeatState();
-  syncCoarseHeatCheckbox(document.getElementById("toggleSuperchunkHeat"), state);
-  syncCoarseHeatCheckbox(document.getElementById("toggleSuperchunkHeat_hud"), state);
-  syncCoarseHeatCheckbox(document.getElementById("toggleSuperchunkHeat_clone"), state);
+  // The underlying Leaflet zoom can force overview tiles, even at close 3D zoom.
+  const manual = window.GridWildHereLayers && window.GridWildHerePanel?.isImmersed?.();
+  const controls = manual ? { ...state, autoEnabled: false, enabled: state.manualEnabled } : state;
+  syncCoarseHeatCheckbox(document.getElementById("toggleSuperchunkHeat"), controls);
+  syncCoarseHeatCheckbox(document.getElementById("toggleSuperchunkHeat_hud"), controls);
+  syncCoarseHeatCheckbox(document.getElementById("toggleSuperchunkHeat_clone"), controls);
 
   const binButton = document.getElementById("gwCoarseHeatBinBtn");
   if (binButton) {
-    binButton.textContent = String(state.effectiveBinSize);
-    binButton.title = state.autoEnabled
+    binButton.textContent = String(manual ? state.savedBinSize : state.effectiveBinSize);
+    binButton.title = controls.autoEnabled
       ? `Auto Coarse ${state.effectiveBinSize}; saved manual size ${state.savedBinSize}`
       : "Set heat bin size";
   }

@@ -1953,6 +1953,11 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #gwHereHint {
   display: none;
 }
+@media (prefers-reduced-motion: no-preference) {
+  #gwHereImmersiveViewport [data-layer="niche-sparkle"] path {
+    animation: gw-cell-niche-sparkle-pulse 22s ease-in-out infinite;
+  }
+}
 #gwHereInspect .gw-my-records {
   display: grid;
   gap: 5px;
@@ -2070,15 +2075,103 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   border-top: 1px solid #c69f614d;
 }
 .gw-here-group button:active { background: #ffe3a420; }
-#gwHereNavigation {
+/* Fit the two controls between the top row and camera. Only the cards
+   themselves take touches, so the gap and margins still orbit the map. */
+#gwHereCards {
+  --gw-card-top: calc(max(12px, env(safe-area-inset-top)) + 54px);
   position: fixed;
-  top: calc(max(12px, env(safe-area-inset-top)) + 54px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  max-width: calc(100vw - 28px);
+  top: var(--gw-card-top);
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
+  max-height: calc(100dvh - var(--gw-card-top) - 120px - env(safe-area-inset-bottom));
   z-index: 1420;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+#gwHereCards > * {
+  pointer-events: auto;
+}
+#gwHereCards:empty {
+  display: none;
+}
+/* During painting the viewport is frozen. Leave the wheel and GPS available. */
+.gw-painting-3d :is(#gwHereNavigation, #gwHereExplorers, #gwHereHint, #gwPaths,
+  #gwPatchBanner, .gw-info-puck, [data-layer="inspected-cell"]) {
+  display: none;
+}
+.gw-painting-3d #gwHereImmersiveViewport {
+  cursor: crosshair;
+}
+#gwHerePaint {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  width: min(350px, 100%);
+  padding: 7px;
+  box-sizing: border-box;
+  background: linear-gradient(#392f20fa, #1a140ef7);
+  color: #fff2cf;
+  border: 1px solid #d4b471b0;
+  border-radius: 18px;
+  box-shadow: 0 4px 16px #160d0655;
+  font: 700 13px/1.35 system-ui, sans-serif;
+  text-align: center;
+}
+#gwHerePaint output {
+  grid-column: 1 / -1;
+  padding: 2px 0;
+}
+#gwHerePaint button {
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 12px;
+  border: 1px solid #d4b47180;
+  background: #ffdf9b0d;
+  color: inherit;
+  font: inherit;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+#gwHerePaint [aria-pressed="true"] {
+  color: #271a0f;
+  background: #ebcb8e;
+}
+#gwHerePaint button:last-child {
+  background: #205644;
+  border-color: #81d4af;
+}
+#gwHerePaint button:disabled {
+  opacity: .45;
+}
+/* Leave the tool wheel reachable on phones, including the Here toggle. */
+@media (max-width: 504px) {
+  #gwHereCards #gwHereInspect {
+    margin-left: 60px;
+    width: min(350px, calc(100% - 60px));
+  }
+}
+/* Suspend secondary controls without resetting inspection or guidance.
+   A minimized Here puck has a hidden panel and keeps the HUD available. */
+body.gw-here-3d-immersed:has(
+  .gw-sheet.is-open, #gwHerePanel:not([hidden]), .gw-quest-modal-backdrop,
+  #gwHudTaxaFilter:not([hidden]), #gwHudGeometryFoldout:not([hidden])
+) :is(#gwHereCards, #gwHereHint, #gwPaths, #gwPatchBanner, .gw-info-puck),
+body.gw-here-3d-immersed:has(#gwHereInspect) :is(#gwPaths, #gwPatchBanner, .gw-info-puck),
+body.gw-here-3d-immersed:has(#gwPaths:not([hidden])) .gw-info-puck {
+  display: none;
+}
+body.gw-here-3d-immersed .gw-info-puck {
+  z-index: 1417;
+}
+#gwHereNavigation {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+  box-sizing: border-box;
   color: #ffe2a0;
   background: linear-gradient(#34281df7, #17130ff7);
   border: 1px solid #b48a53;

@@ -3,6 +3,35 @@ const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { cone, indicator } = require("../js/gw-here-field-map");
+
+test("3D Field Map fixes the origin to the explorer and points to distant camera centers", () => {
+  const center = indicator(0, 0, 102, 78);
+  assert.equal(center.outside, false);
+  assert.equal(center.x, 51);
+  assert.equal(center.y, 39);
+  for (const [dx, dy, bearing] of [[0, -100, 0], [110, 0, 90], [-50, -50, -45], [0, 100, 180]]) {
+    const arrow = indicator(dx, dy, 102, 78);
+    assert.ok(arrow.outside);
+    assert.ok(arrow.x >= 10 && arrow.x <= 92 && arrow.y >= 10 && arrow.y <= 68);
+    assert.equal(arrow.bearing, bearing);
+    assert.equal(indicator(dx, dy, 370, 641).outside, false);
+  }
+});
+
+test("3D cone widens and reaches farther at overview zoom, with bounded radius on phones", () => {
+  const shape = (zoom, pitchDeg, span) => {
+    const path = cone({ zoom, pitchDeg, fovDeg: 52 }, 78, span);
+    const [, x, radius] = path.match(/L-([\d.]+).* A([\d.]+)/);
+    return { x: Number(x), radius: Number(radius) };
+  };
+  const close = shape(2.65, 48), normal = shape(1, 48), far = shape(0.32, 73);
+  assert.ok(close.x < normal.x && normal.x < far.x);
+  assert.ok(close.radius < normal.radius && normal.radius < far.radius);
+  assert.ok(far.radius < 39);
+  assert.ok(shape(1, 73).radius < normal.radius);
+  assert.ok(shape(1, 48, 195).radius > normal.radius);
+});
 
 function overviewFixture() {
   const timers = new Map();

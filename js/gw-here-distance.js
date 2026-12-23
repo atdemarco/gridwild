@@ -20,7 +20,7 @@
     const width = outer.maxIx - outer.minIx + 1;
     const seen = new Set();
     const rings = [];
-    visit?.(outer, (ix, iy) => {
+    visit?.(outer, (ix, iy, spanX = 1, spanY = 1) => {
       if (ix < outer.minIx || ix > outer.maxIx || iy < outer.minIy || iy > outer.maxIy) return;
       if (
         ix >= heatBounds.minIx &&
@@ -33,7 +33,7 @@
       if (seen.has(key)) return;
       seen.add(key);
       const radius = Math.max(Math.abs(ix - center.ix), Math.abs(iy - center.iy));
-      (rings[radius] ||= []).push({ ix, iy });
+      (rings[radius] ||= []).push(spanX === 1 && spanY === 1 ? { ix, iy } : { ix, iy, spanX, spanY });
     });
 
     const lines = [];
@@ -81,17 +81,18 @@
     function paint(color, path) {
       fills.set(color, (fills.get(color) || "") + path);
     }
-    // Batch identical paints as separate square subpaths. No bins, averages
-    // or invented values for missing observations. Nearer squares win.
+    // Batch identical paints. Manual coarse mode supplies clipped rectangles.
     let drawn = 0;
     for (const cell of heat) {
-      const { ix, iy } = cell;
-      const mid = project(ix + 0.5, iy + 0.5, (cell.z ??= z(ix + 0.5, iy + 0.5)));
+      const { ix, iy, spanX = 1, spanY = 1 } = cell;
+      const cx = ix + spanX / 2, cy = iy + spanY / 2;
+      const mid = project(cx, cy, (cell.z ??= z(cx, cy)));
+      const margin = mid.scale * Math.max(spanX, spanY);
       if (
-        mid.x < -mid.scale ||
-        mid.x > w + mid.scale ||
-        mid.y < -mid.scale ||
-        mid.y > h + mid.scale
+        mid.x < -margin ||
+        mid.x > w + margin ||
+        mid.y < -margin ||
+        mid.y > h + margin
       )
         continue;
       if (cell.style === null) continue;
@@ -99,8 +100,8 @@
       // Retain the same 0.04 inset as the nearby squares.
       const x = ix + 0.04,
         y = iy + 0.04,
-        x1 = ix + 0.96,
-        y1 = iy + 0.96;
+        x1 = ix + spanX - 0.04,
+        y1 = iy + spanY - 0.04;
       const heights = (cell.heights ??= [z(x, y), z(x1, y), z(x1, y1), z(x, y1)]);
       const a = project(x, y, heights[0]),
         b = project(x1, y, heights[1]);
@@ -160,7 +161,8 @@
     return {
       heat: squares ? '<g data-layer="distance-heat">' + squares + "</g>" : "",
       roads: roads
-        ? '<g data-layer="distance-roads" fill="none" stroke-linecap="round" opacity=".78">' +
+        ? '<g data-layer="distance-roads" fill="none" stroke-linecap="round" opacity="' +
+          (world.layers?.soften ? ".41" : ".78") + '">' +
           roads +
           "</g>"
         : ""

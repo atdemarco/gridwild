@@ -117,6 +117,88 @@ test("only unfiltered wide life and season views prefer the overview archive", (
   assert.equal(context.preferOverviewLifeHeat(), false);
 });
 
+function hereHeatFixture() {
+  const context = {
+    window: { __gwState: {}, __gwAssetManifest: { superchunk_size: 256 } },
+    getGridWildRuntimeMetricsForCell: () => "runtime",
+    getGridWildBaseMetricsForCell: () => context.base,
+    getCachedGeneraChunkForSuperKey: () => context.chunk,
+    encodeGeneraSquareId: () => "cell",
+    getDisplayMetricsForCell(ix, iy, base, options) {
+      assert.equal(options.requestMissingRecord, false);
+      return base;
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    code.slice(code.indexOf("function hereNeedsMetadata("), code.indexOf("function visitCachedHeat(")) +
+    code.slice(code.indexOf("function heatLensNeedsRichMetrics("), code.indexOf("function isFineCellInBounds(")) +
+    code.slice(code.indexOf("function getGeneraSuperchunkSize("), code.indexOf("function getGeneraSuperchunkUrl(")) +
+    code.slice(code.indexOf("function metadataHeatMetrics("), code.indexOf("function collectMetadataFilteredHeatItems(")),
+    context
+  );
+  return context;
+}
+
+test("3D analytical heat distinguishes missing fields from genuine zeroes", () => {
+  const ctx = hereHeatFixture();
+  for (const [lens, fields] of Object.entries({
+    seasonalpulse: { peak_month: 1, seasonal_strength: 0 },
+    stability: { month_entropy: 0 },
+    dominantlife: { dominant_iconic: "Unknown" },
+    breadth: { iconic_n: 1 },
+    cultivated: { n_captive: 0 },
+    wildbalance: { n_captive: 0 }
+  })) {
+    ctx.window.__gwState.activeLens = lens;
+    ctx.base = { count: 3 };
+    assert.equal(ctx.hereHeatMetrics(0, 0), null, lens);
+    Object.assign(ctx.base, fields);
+    assert.equal(ctx.hereHeatMetrics(0, 0), ctx.base, lens);
+    ctx.base.source = "pmtiles_fine_visual";
+    assert.equal(ctx.hereHeatMetrics(0, 0), null, lens);
+    ctx.chunk = { squares: { cell: { __metrics: fields } } };
+    assert.equal(ctx.hereHeatMetrics(0, 0), fields, lens);
+    ctx.chunk = null;
+  }
+});
+
+test("3D shares fine heat filter precedence and leaves personal records local", () => {
+  const ctx = hereHeatFixture();
+  const read = () => ctx.hereHeatMetrics(0, 0);
+  ctx.chunk = { squares: { cell: { __metrics: "cached" } } };
+  assert.equal(read(), "runtime");
+  ctx.window.GridWildIconicOverlayFilter = { isActive: () => true };
+  assert.equal(read(), "cached");
+  delete ctx.window.GridWildIconicOverlayFilter;
+  ctx.window.GridWildSeasonalityFilter = {
+    isActive: () => true,
+    filterGeneraRecord: () => ({ __metrics: "season" })
+  };
+  assert.equal(read(), "season");
+  ctx.window.GridWildSeasonalityFilter.filterGeneraRecord = () => null;
+  assert.equal(read(), null);
+  ctx.window.GridWildMeOverlayFilter = { isActive: () => true };
+  assert.equal(read(), "runtime");
+});
+
+test("overview heat reuses bundles, respects its cap and stops after leaving 3D", async () => {
+  const ctx = hereHeatFixture();
+  const bounds = { minIx: 155, minIy: 0, maxIx: 255, maxIy: 100 };
+  assert.notEqual(ctx.hereOverviewKey(bounds), ctx.hereOverviewKey({ ...bounds, maxIx: 256 }));
+  const shards = Array.from({ length: 6 }, (_, ix) => ({ key: String(ix), ix, iy: 0 }));
+  ctx.window.__gwMetadataShardManifest = { __bundleIndex: { forRange: () => shards } };
+  ctx.ensureMetadataShardManifest = async () => ctx.window.__gwMetadataShardManifest;
+  ctx.getCachedGeneraChunkForSuperKey = key => key === "0";
+  const reads = [];
+  ctx.loadMetadataGeneraChunk = async ix => reads.push(ix);
+  await ctx.warmHereOverviewMetadata(bounds, () => true);
+  assert.deepEqual(reads, [1, 2, 3]);
+  reads.length = 0;
+  await ctx.warmHereOverviewMetadata(bounds, () => reads.length === 0);
+  assert.deepEqual(reads, [1]);
+});
+
 test("heat drawing skips detail lists while preserving group and month metrics", () => {
   const context = { parseGridDateMs: () => 0 };
   vm.createContext(context);

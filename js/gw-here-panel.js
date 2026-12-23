@@ -16,18 +16,22 @@
     "#6f9ed4"
   ];
 
-  const HERE_MAP_3D_STORAGE_KEY = "gw_here_map_3d_enabled";
   const hereLook = new URLSearchParams(window.location.search).get("look");
   const hereDistance = new URLSearchParams(window.location.search).get("distance3d") === "off"
     ? null : window.GridWildHereDistance;
   const distanceProfile = () => hereDistance?.profile(window.GridWildRenderDistance?.level());
   let heatRequest = null;
+  const localHeatLimits = { tileLimit: 4 };
+  // Keep transient controls outside the viewport that is redrawn on camera moves.
+  const hudCards = document.createElement("div");
+  hudCards.id = "gwHereCards";
   const navigation = new URLSearchParams(window.location.search).get("quests3d") === "off"
-    ? null : window.GridWildHereNavigation?.create(latLngToGridPoint);
+    ? null : window.GridWildHereNavigation?.create(latLngToGridPoint, hudCards);
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
     ? null : window.GridWildHereInteractions?.create({
+        hudCards,
         redraw: () => scheduleHereMapOnlyRefresh(10),
         openGenus: openHereGenusCodex,
         aggregate: aggregateGeneraFromRows
@@ -59,13 +63,11 @@
     { id: "rare", label: "Rare Taxa" },
     { id: "observers", label: "Top Observers" }
   ];
-  let hereMap3dEnabled = localStorage.getItem(HERE_MAP_3D_STORAGE_KEY) === "true";
   let hereMap3dImmersed = false;
-  // The wheel can own the immersive viewport independently of the Here report
-  // and its saved inset preference. Only one 3D renderer runs at a time.
+  // Share one renderer between the Here inset and full-screen HUD.
   let standalone3d = false;
   function here3dActive() {
-    return hereMap3dImmersed || (herePanelOpen && hereMap3dEnabled);
+    return hereMap3dImmersed || herePanelOpen;
   }
   let hereMap3dYawOffsetDeg = 0;
   let hereMap3dPitchDeg = 48;
@@ -76,8 +78,6 @@
   let hereMap3dMotionSettleTimer = null;
   let here3dPuckActive = false;
   let here3dPuckSuppressDismiss = false;
-  let hereInsetPanDrag = null;
-  const hereInsetPointers = new Map();
   const hereMap3dPointers = new Map();
   let hereMapOnlyRefreshTimer = null;
   let hereCameraFrame = null;
@@ -374,14 +374,9 @@
         pointer-events: none;
       }
 
-      body.gw-here-3d-immersed #gwPaths { z-index: 99994; }
       #gwHereInspect {
-        position: fixed;
-        z-index: 99994;
-        left: 50%;
-        transform: translateX(-50%);
-        width: min(350px, calc(100vw - 28px));
-        top: calc(env(safe-area-inset-top, 0px) + 66px);
+        width: min(350px, 100%);
+        min-height: 0;
         max-height: min(48dvh, 320px);
         overflow: auto;
         overscroll-behavior: contain;
@@ -417,130 +412,18 @@
       #gwHereInspect .links:empty { display: none; }
       #gwHereInspect .genus { color: #aee2c4; border-color: #96e8bb47; font-style: italic; overflow-wrap: anywhere; }
       #gwHereInspect .links { max-height: 102px; overflow-y: auto; }
+      #gwHereInspect .matches { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; }
+      #gwHereInspect .matches button { flex: none; max-width: 82%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
       body.gw-here-3d-immersed .gw-map-scale-hatch {
         opacity: 0;
       }
 
       .gw-here-map.is-immersed-inset {
-        background:
-          radial-gradient(circle at 50% 50%, rgba(240,209,138,0.08), transparent 54%),
-          rgba(8, 10, 9, 0.62);
-        touch-action: none;
-        cursor: grab;
+        aspect-ratio: auto;
+        height: 42px;
       }
-
-      .gw-here-map.is-immersed-inset:active {
-        cursor: grabbing;
-      }
-
-      .gw-here-hud-mirror {
-        position: absolute;
-        inset: 0;
-        overflow: hidden;
-        background:
-          radial-gradient(circle at 50% 46%, rgba(118,231,191,0.08), transparent 48%),
-          linear-gradient(180deg, rgba(9,12,10,0.92), rgba(4,6,6,0.98));
-      }
-
-      .gw-here-hud-mirror-map {
-        position: absolute;
-        inset: 0;
-        z-index: 1;
-      }
-
-      .gw-here-hud-mirror-map svg {
-        display: block;
-        width: 100%;
-        height: 100%;
-      }
-
-      .gw-here-hud-mirror::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        z-index: 2;
-        pointer-events: none;
-        background:
-          linear-gradient(180deg, rgba(255,255,255,0.06), transparent 24%),
-          radial-gradient(circle at 50% 50%, transparent 55%, rgba(0,0,0,0.28) 100%);
-        box-shadow:
-          inset 0 0 0 1px rgba(255,231,163,0.08),
-          inset 0 0 22px rgba(0,0,0,0.30);
-      }
-
-      .gw-here-hud-mirror-reticle {
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        z-index: 4;
-        width: 28px;
-        height: 28px;
-        margin: -14px 0 0 -14px;
-        border: 1px solid rgba(255,231,163,0.42);
-        border-radius: 999px;
-        pointer-events: none;
-        opacity: 0.86;
-      }
-
-      .gw-here-hud-mirror-reticle::before,
-      .gw-here-hud-mirror-reticle::after {
-        content: "";
-        position: absolute;
-        background: rgba(255,231,163,0.46);
-      }
-
-      .gw-here-hud-mirror-reticle::before {
-        left: 50%;
-        top: -5px;
-        bottom: -5px;
-        width: 1px;
-      }
-
-      .gw-here-hud-mirror-reticle::after {
-        top: 50%;
-        left: -5px;
-        right: -5px;
-        height: 1px;
-      }
-
-      .gw-here-map-toggle {
-        position: absolute;
-        top: 5px;
-        right: 5px;
-        z-index: 3;
-        width: 22px;
-        height: 22px;
-        display: grid;
-        place-items: center;
-        border-radius: 999px;
-        border: 1px solid rgba(240,209,138,0.36);
-        background: rgba(20,17,15,0.82);
-        color: rgba(239,230,211,0.72);
-        box-shadow: 0 5px 12px rgba(0,0,0,0.28);
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-      }
-
-      .gw-here-map-toggle input {
-        position: absolute;
-        opacity: 0;
-        pointer-events: none;
-      }
-
-      .gw-here-map-toggle-mark {
-        width: 11px;
-        height: 7px;
-        border-left: 2px solid currentColor;
-        border-bottom: 2px solid currentColor;
-        transform: rotate(-45deg) translate(1px, -1px);
-        opacity: 0.28;
-      }
-
-      .gw-here-map-toggle input:checked + .gw-here-map-toggle-mark {
-        color: #f0d18a;
-        opacity: 1;
-      }
+      .gw-here-map.is-immersed-inset:empty { display: none; }
 
       .gw-here-map.is-3d {
         background:
@@ -570,7 +453,7 @@
 
       .gw-here-map-immerse {
         position: absolute;
-        top: 31px;
+        top: 5px;
         right: 5px;
         z-index: 3;
         width: 22px;
@@ -1318,7 +1201,7 @@
     viewport.id = "gwHereImmersiveViewport";
     viewport.setAttribute("aria-label", "Immersive 3D Here viewport");
     viewport.hidden = true;
-    document.body.appendChild(viewport);
+    document.body.append(viewport, hudCards);
     viewport.addEventListener("pointerdown", startHere3dDrag);
     viewport.addEventListener("pointermove", moveHere3dDrag);
     viewport.addEventListener("pointerup", endHere3dDrag);
@@ -1328,13 +1211,9 @@
     return viewport;
   }
 
-  function hereInsetShows3d() {
-    return hereMap3dEnabled && !hereMap3dImmersed;
-  }
-
   function syncHereMapClasses(mapEl) {
     if (!mapEl) return;
-    const insetShows3d = hereInsetShows3d();
+    const insetShows3d = !hereMap3dImmersed;
     mapEl.classList.toggle("is-3d", insetShows3d);
     mapEl.classList.toggle("is-immersed-inset", hereMap3dImmersed);
   }
@@ -1407,235 +1286,20 @@
     );
   }
 
-  function miniMapPointsForFeature(feature, bounds, cellSize, maxPoints = 90) {
-    const api = gridApi();
-    const gridSizeM = Number(api?.gridSizeM) || 1;
-    const points = (Array.isArray(feature?.points) ? feature.points : [])
-      .map((point) => latLngToGridPoint(point, gridSizeM))
-      .filter(Boolean);
-
-    if (points.length < 2) return null;
-    if (!boundsOverlap(gridBoundsForPoints(points), bounds, 2.5)) return null;
-
-    const stride = Math.max(1, Math.ceil(points.length / maxPoints));
-    const sampled = points.filter(
-      (_, index) => index % stride === 0 || index === points.length - 1
-    );
-    return sampled.map((point) => ({
-      x: (point.ix - bounds.minIx) * cellSize,
-      y: (bounds.maxIy + 1 - point.iy) * cellSize
-    }));
-  }
-
-  function miniMapPointsAttr(points = []) {
-    return points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
-  }
-
-  function renderMiniMapPolygon(feature, bounds, cellSize, attrs) {
-    const points = miniMapPointsForFeature(feature, bounds, cellSize);
-    if (!points || points.length < 3) return "";
-    return `<polygon points="${miniMapPointsAttr(points)}" ${attrs}></polygon>`;
-  }
-
-  function renderMiniMapPolyline(feature, bounds, cellSize, attrs) {
-    const points = miniMapPointsForFeature(feature, bounds, cellSize);
-    if (!points || points.length < 2) return "";
-    return `<polyline points="${miniMapPointsAttr(points)}" fill="none" ${attrs}></polyline>`;
-  }
-
-  function pushMiniMapFeatureLayer(target, featureList, maxRendered, renderFeature) {
-    let rendered = 0;
-    for (const feature of Array.isArray(featureList) ? featureList : []) {
-      const markup = renderFeature(feature);
-      if (!markup) continue;
-      target.push(markup);
-      rendered += 1;
-      if (rendered >= maxRendered) return;
-    }
-  }
-
-  function renderMiniMapOsm(bounds, cellSize) {
-    const features = window.GridWildOsmFeaturesLayer?.getFeatures?.({ includeDetail: true }) || {};
-    const showParks = window.__gwState?.showOsmParks ?? true;
-    const showWater = window.__gwState?.showOsmWater ?? true;
-    const showRoads = window.__gwState?.showOsmRoads ?? true;
-    const showTrails = window.__gwState?.showOsmTrails ?? true;
-    const showBuildings = window.__gwState?.showOsmBuildings ?? true;
-    const context = [];
-    const buildings = [];
-
-    if (showParks) {
-      pushMiniMapFeatureLayer(context, features.parks, 36, (feature) =>
-        renderMiniMapPolygon(
-          feature,
-          bounds,
-          cellSize,
-          'fill="rgba(78,92,74,0.20)" stroke="rgba(172,213,139,0.28)" stroke-width="1.1" stroke-linejoin="round"'
-        )
-      );
-    }
-
-    if (showWater) {
-      pushMiniMapFeatureLayer(context, features.water, 42, (feature) =>
-        feature.closed
-          ? renderMiniMapPolygon(
-              feature,
-              bounds,
-              cellSize,
-              'fill="rgba(72,108,138,0.28)" stroke="rgba(139,209,232,0.34)" stroke-width="1.2" stroke-linejoin="round"'
-            )
-          : renderMiniMapPolyline(
-              feature,
-              bounds,
-              cellSize,
-              'stroke="rgba(109,183,218,0.48)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"'
-            )
-      );
-    }
-
-    if (showRoads) {
-      pushMiniMapFeatureLayer(context, features.roads, 80, (feature) =>
-        renderMiniMapPolyline(
-          feature,
-          bounds,
-          cellSize,
-          'stroke="rgba(82,74,68,0.42)" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"'
-        )
-      );
-    }
-
-    if (showTrails) {
-      pushMiniMapFeatureLayer(context, features.trails, 80, (feature) =>
-        renderMiniMapPolyline(
-          feature,
-          bounds,
-          cellSize,
-          'stroke="rgba(194,176,135,0.56)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"'
-        )
-      );
-    }
-
-    if (showBuildings) {
-      pushMiniMapFeatureLayer(buildings, features.buildings, 90, (feature) =>
-        renderMiniMapPolygon(
-          feature,
-          bounds,
-          cellSize,
-          'fill="rgba(92,82,68,0.46)" stroke="rgba(229,206,166,0.30)" stroke-width="1.0" stroke-linejoin="round"'
-        )
-      );
-    }
-
-    return {
-      context: context.join(""),
-      buildings: buildings.join("")
-    };
-  }
-
-  function renderMiniMap(bounds, selectedContext) {
-    const api = gridApi();
-    if (!api) return "";
-
-    const cells = api.cellsForBounds(bounds, { readMetrics: api.hereHeatMetrics });
-    const heatStats = buildHereHeatZStats(cells);
-    const widthCells = bounds.maxIx - bounds.minIx + 1;
-    const heightCells = bounds.maxIy - bounds.minIy + 1;
-    const cell = 12;
-    const gap = 0.8;
-    const w = widthCells * cell;
-    const h = heightCells * cell;
-    const selected = selectionBounds(selectedContext);
-    const selectedKeys = selectionKeySet(selectedContext);
-    const userCell = api.currentUserCell?.();
-    const centerCell = api.centerCell?.();
-    const osm = renderMiniMapOsm(bounds, cell);
-
-    const rects = cells
-      .map((item) => {
-        const selectedCell = isCellSelected(item, selected, selectedKeys);
-        const x = (item.ix - bounds.minIx) * cell;
-        const y = (bounds.maxIy - item.iy) * cell;
-        const style = hereHeatStyleForCell(item, heatStats);
-        const fill = style.fillColor || "rgba(239,230,211,0.12)";
-        const alpha =
-          Math.max(
-            style.heatVisible ? 0.16 : 0.04,
-            Math.min(0.9, Number(style.fillOpacity || 0.18))
-          ) * (selectedKeys && !selectedCell ? 0.38 : 1);
-        const stroke = selectedCell ? ` stroke="#ffe7a3" stroke-width="1.25"` : "";
-        return `<rect x="${x + gap / 2}" y="${y + gap / 2}" width="${cell - gap}" height="${cell - gap}" rx="1.2" fill="${fill}" opacity="${alpha}"${stroke}></rect>`;
-      })
-      .join("");
-
-    const selectionRect = selected
-      ? (() => {
-          const x = (selected.minIx - bounds.minIx) * cell;
-          const y = (bounds.maxIy - selected.maxIy) * cell;
-          const rw = (selected.maxIx - selected.minIx + 1) * cell;
-          const rh = (selected.maxIy - selected.minIy + 1) * cell;
-          return `<rect class="gw-selection-rect" x="${x + 1.2}" y="${y + 1.2}" width="${Math.max(0, rw - 2.4)}" height="${Math.max(0, rh - 2.4)}" rx="2.2"></rect>`;
-        })()
-      : "";
-
-    function markerFor(cellInfo, cls, label, color) {
-      if (!cellInfo) return "";
-      if (
-        cellInfo.ix < bounds.minIx ||
-        cellInfo.ix > bounds.maxIx ||
-        cellInfo.iy < bounds.minIy ||
-        cellInfo.iy > bounds.maxIy
-      )
-        return "";
-
-      const x = (cellInfo.ix - bounds.minIx + 0.5) * cell;
-      const y = (bounds.maxIy - cellInfo.iy + 0.5) * cell;
-      return `
-        <g class="${cls}">
-          <circle cx="${x}" cy="${y}" r="4.3" fill="${color}" stroke="rgba(20,17,15,0.9)" stroke-width="1.3"></circle>
-          <text x="${x}" y="${y + 2.8}" text-anchor="middle" font-size="6.4" font-weight="950" fill="rgba(20,17,15,0.96)">${label}</text>
-        </g>
-      `;
-    }
-
-    return `
-      <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Here minimap">
-        <rect x="0" y="0" width="${w}" height="${h}" fill="rgba(7,9,8,0.58)"></rect>
-        ${osm.context}
-        ${rects}
-        ${osm.buildings}
-        ${selectionRect}
-        ${markerFor(centerCell, "gw-here-center", "+", "#f0d18a")}
-        ${markerFor(userCell, "gw-here-avatar", "A", "#98e6c4")}
-      </svg>
-    `;
-  }
-
-  function hudMirrorBounds(bounds, selectedContext) {
-    if (selectedContext) return bounds;
-    const hudFov = here3dHudFovState(null);
-    return hudFov.expanded ? squareBoundsAround(bounds, hudFov.spanCells) : bounds;
-  }
-
-  function renderHudMirror(bounds, selectedContext) {
-    const mirrorBounds = hudMirrorBounds(bounds, selectedContext);
-
-    return `
-      <div class="gw-here-hud-mirror" aria-label="Top-down map thumbnail">
-        <div class="gw-here-hud-mirror-map">${renderMiniMap(mirrorBounds, selectedContext)}</div>
-        <div class="gw-here-hud-mirror-reticle" aria-hidden="true"></div>
-      </div>
-    `;
-  }
-
   function activeQuestTarget() {
     return window.GridWildQuestLayer?.getActiveQuest?.()?.__gwNormalizedTarget || null;
   }
 
-  function overlappingNiches(bounds) {
-    const niches = window.GridWildLocalNiches?.getNiches?.() || [];
+  function overlappingNiches(bounds, features) {
+    const layer = window.GridWildLocalNiches;
+    if (features && layer?.isVisible?.() === false) return [];
+    const niches = layer?.getNiches?.() || [];
     return niches
+      .filter((niche) => !features || !layer.isDismissedNiche?.(niche))
       .map((niche) => ({
         niche,
+        key: features && layer.nicheKey?.(niche),
+        title: niche?.title || niche?.short_title || "Local niche",
         cells: (Array.isArray(niche?.grid_cell_ids) ? niche.grid_cell_ids : [])
           .map((key) => {
             const [ix, iy] = String(key).split(",").map(Number);
@@ -1690,6 +1354,9 @@
 
   function latLngBoundsOverlap(a, b, pad = 0) {
     if (!a || !b) return false;
+    if (b.getSouthWest) {
+      b = { minLat: b.getSouth(), maxLat: b.getNorth(), minLng: b.getWest(), maxLng: b.getEast() };
+    }
     return !(
       a.maxLat < b.minLat - pad ||
       a.minLat > b.maxLat + pad ||
@@ -1747,7 +1414,8 @@
 
     const saved = window.GridWildPatches?.getPatches?.() || [];
     const raised = hereMap3dImmersed && interactions?.raised();
-    return (raised ? [raised, ...saved] : saved)
+    const previews = options.features ? window.GridWildPatches?.locationPatches?.previewed?.() || [] : [];
+    return [raised, ...previews, ...saved]
       .filter((patch) => patch?.id && !seen.has(String(patch.id)) && seen.add(String(patch.id)))
       .map((patch) => {
         const latLngRings = patchRings(patch);
@@ -2525,7 +2193,7 @@
     const heatBounds = here3dHeatBounds(renderBounds, selectedContext, hudFov);
     const cells = api.cellsForBounds(heatBounds, { includeBounds: false, readMetrics: api.hereHeatMetrics });
     const selectedBounds = selectionBounds(selectedContext);
-    const selectedKeys = selectionKeySet(selectedContext);
+    const selectedKeys = (immersive && pannedSelection?.cellKeys) || selectionKeySet(selectedContext);
     const gridSizeM = Number(api.gridSizeM) || 1;
     const renderLatLngBounds = api.boundsToLatLngBounds?.(renderBounds) || null;
     const featureRenderBounds = largeFeatureFrame
@@ -2554,7 +2222,9 @@
       cameraCell,
       centerCell
     );
+    const features = immersive && interactions && window.GridWildHereFeatures;
     const patchRows = visiblePatch3dRows(featureRenderBounds, {
+      features,
       latLngBounds: featureLatLngBounds
     });
     const rawOsmFeatures =
@@ -2572,7 +2242,15 @@
       }
     );
     const flags = window.__gwState || {};
-    const heatStats = buildHereHeatZStats(cells);
+    const layers = immersive && window.GridWildHereLayers;
+    const showHeat = window.__gwFilters?.showHeat !== false;
+    const coarse = layers && showHeat && flags.coarseHeatEnabled && layers.coarseHeat(
+      api, cells, heatBounds, distance && groundBounds,
+      window.getGridWildCoarseHeatState().savedBinSize, hereHeatStyleForCell, buildHereHeatZStats
+    );
+    const heatStats = coarse ? null : buildHereHeatZStats(cells);
+    const fogReader = layers && flags.showFog && window.GridWildFogCanvas?.opacityReader?.();
+    const fog = fogReader ? (_key, x, y) => ({ state: 0.34 * fogReader(x, y) }) : fogInfoForCell;
     const buildingBounds = featureTier.id === "wide"
       ? squareBoundsAround(renderBounds, 51)
       : featureRenderBounds;
@@ -2599,9 +2277,9 @@
         ? HERE_3D_CAMERA.expandedLinearDetailRadiusCells
         : HERE_3D_CAMERA.linearDetailRadiusCells,
       cells,
-      heat: (item) => hereHeatStyleForCell(item, heatStats),
+      heat: coarse?.heat || ((item) => hereHeatStyleForCell(item, heatStats)),
       selected: (item) => isCellSelected(item, selectedBounds, selectedKeys),
-      fog: fogInfoForCell,
+      fog,
       readPrior: (ix, iy) => window.GridWildOsmPriorsLayer?.getCell?.(ix, iy)?.osm || null,
       features: osmFeatures,
       crs: window.map?.options?.crs,
@@ -2626,19 +2304,24 @@
       questTarget: immersive && navigation && !selectedContext && activeQuestTarget()?.mode === "patch_polygon"
         ? null : activeQuestTarget(),
       questBounds: immersive && navigation && !selectedContext ? groundBounds : null,
-      niches: lightweightMotion ? [] : overlappingNiches(renderBounds)
+      niches: lightweightMotion ? [] : overlappingNiches(renderBounds, features)
     });
+    if (layers) world.layers = layers.prepare(world, flags, showHeat);
+    world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, renderLatLngBounds?.getCenter?.().lat);
+    if (features) {
+      world.features = features.prepare(world, point => latLngToGridPoint(point, gridSizeM), featureLatLngBounds);
+    }
     if (distance) {
       world.distance = distance.prepare(world, {
         limits,
         heatBounds,
-        visit: window.__gwFilters?.showHeat === false ? null : api.visitCachedHeat,
+        visit: showHeat ? coarse?.visit || api.visitCachedHeat : null,
         read(ix, iy) {
-          const metrics = (api.hereHeatMetrics || api.metricsForCell)(ix, iy, { requestMissingRecord: false });
-          if (!metrics) return null;
-          const heat = hereHeatStyleForCell({ metrics }, heatStats);
+          const metrics = coarse ? null : (api.hereHeatMetrics || api.metricsForCell)(ix, iy, { requestMissingRecord: false });
+          if (!metrics && !coarse) return null;
+          const heat = coarse ? coarse.heat({ ix, iy }) : hereHeatStyleForCell({ metrics }, heatStats);
           if (!heat.heatVisible) return null;
-          return { ix, iy, metrics, heat, fog: fogInfoForCell(api.cellKey(ix, iy))?.state };
+          return { ix, iy, metrics, heat, fog: fog(api.cellKey(ix, iy), ix, iy)?.state };
         },
         clip: window.GridWildHereSvg.clipSegmentToCellBounds
       });
@@ -2681,6 +2364,10 @@
   // Only the full-screen, unselected view owns a walking session. GPS and
   // compass providers are shared with the HUD. No polling or idle render loop.
   let walkSession = null;
+  let paintSession = null;
+  // The report keeps its original cells when the Field Map moves the camera away.
+  let pannedSelection = null;
+  let fieldMapYaw = null;
   let walkFrame = null;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
@@ -2691,7 +2378,7 @@
   }
 
   function queueWalkFrame() {
-    if (walkFrame !== null || !walkSession || document.hidden) return;
+    if (paintSession || walkFrame !== null || !walkSession || document.hidden) return;
     walkFrame = requestAnimationFrame(function draw(now) {
       walkFrame = null;
       if (!walkSession || !hereMap3dImmersed || document.hidden) return;
@@ -2714,6 +2401,8 @@
     if (!walkSession) {
       const motion = walkModule.create();
       motion.heading(window.GridWildCompass?.getState?.()?.heading, now, true);
+      if (!locked && fieldMapYaw !== null) motion.look(fieldMapYaw);
+      fieldMapYaw = null;
       walkSession = { motion, locked, lastPaint: now };
     }
     const session = walkSession;
@@ -2753,7 +2442,7 @@
   }
 
   function drawHereViewport3d(host, bounds, selection, immersive, cameraOnly) {
-    const controls = immersive ? "" : renderMapModeToggle() + renderHere3dControls();
+    const controls = immersive ? "" : renderHere3dControls();
     const backend = !terrainDisabled && window.GridWildHereWebGL;
     const walk = walkPose(immersive && !selection);
     if (walk?.following) {
@@ -2785,6 +2474,7 @@
       scene.view.walk = walk;
       walkSession.view = scene.view;
     }
+    if (immersive && scene) window.GridWildOverviewMap?.showHereView?.(scene);
     if (immersive && navigation) {
       if (selection || !scene) navigation.stop();
       else scene.view.navigation = navigation.frame(scene.world, scene.view);
@@ -2816,18 +2506,6 @@
     host.innerHTML = (scene ? window.GridWildHereSvg.render(scene.world, scene.view) : "") + controls;
   }
 
-  function renderMapModeToggle() {
-    const checked = hereMap3dEnabled ? "checked" : "";
-    const label = hereMap3dEnabled ? "Show 2D Original map" : "Show 3D viewport";
-    const title = hereMap3dEnabled ? "3D viewport" : "2D Original";
-    return `
-      <label class="gw-here-map-toggle" title="${title}" aria-label="${label}">
-        <input id="gwHereMap3dToggle" type="checkbox" ${checked}>
-        <span class="gw-here-map-toggle-mark" aria-hidden="true"></span>
-      </label>
-    `;
-  }
-
   function renderImmersionIcon() {
     return `
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -2840,7 +2518,6 @@
   }
 
   function renderHere3dControls() {
-    if (!hereMap3dEnabled) return "";
     const immersionLabel = hereMap3dImmersed ? "Restore top-down HUD" : "Immerse 3D viewport";
     return `
       <button class="gw-here-map-immerse${hereMap3dImmersed ? " is-on" : ""}" type="button" data-here-3d-immerse aria-pressed="${hereMap3dImmersed ? "true" : "false"}" aria-label="${immersionLabel}" title="${immersionLabel}">${renderImmersionIcon()}</button>
@@ -2856,13 +2533,11 @@
     // The puck hides the whole panel. Rebuild the inset only when it reopens.
     if (!hereMap3dImmersed || !mapEl.closest("[hidden]")) {
       syncHereMapClasses(mapEl);
-      if (hereInsetShows3d()) {
+      if (!hereMap3dImmersed) {
         drawHereViewport3d(mapEl, bounds, selection, false, cameraOnly);
       } else {
-        const mirror = hereMap3dImmersed
-          ? renderHudMirror(bounds, selection)
-          : renderMiniMap(bounds, selection);
-        mapEl.innerHTML = standalone3d ? mirror : mirror + renderMapModeToggle() + renderHere3dControls();
+        // The report sits over the full-screen world. Keep a single live map.
+        mapEl.innerHTML = standalone3d ? "" : renderHere3dControls();
       }
     }
     syncHereImmersiveViewport(bounds, selection, cameraOnly);
@@ -3559,30 +3234,37 @@
     heatRequest = null;
   }
 
-  function requestHereHeat(outer, limits) {
+  function requestHereHeat(outer, limits, overview = false) {
     const heat = window.GridWildPMTilesHeat;
-    if (!limits?.tileLimit || !heat?.warmHereHeat || document.hidden ||
+    if ((!overview && (!limits?.tileLimit || !heat?.warmHereHeat)) || document.hidden ||
         navigator.onLine === false || window.__gwFilters?.showHeat === false ||
         window.GridWildMeOverlayFilter?.isActive?.() || window.GridWildIconicOverlayFilter?.isActive?.()) {
       cancelHereHeat();
       return;
     }
-    // Reuse the last area through small GPS changes and camera-only refreshes.
+    // Reuse the last area through GPS jitter, but pick up a new metadata
+    // bundle even if the edge of the frame only moved by one square.
     const previous = heatRequest?.outer;
-    if (previous && heatRequest.limits === limits &&
+    const overviewKey = overview ? gridApi().hereOverviewKey(outer) : null;
+    if (overview && heatRequest?.overviewKey === overviewKey) return;
+    if (!overview && previous && heatRequest.limits === limits && !heatRequest.overviewKey &&
         Math.abs(previous.minIx - outer.minIx) < 12 && Math.abs(previous.minIy - outer.minIy) < 12 &&
         Math.abs(previous.maxIx - outer.maxIx) < 12 && Math.abs(previous.maxIy - outer.maxIy) < 12) return;
     cancelHereHeat();
-    const request = { outer, limits };
+    const request = { outer, limits, overviewKey };
     heatRequest = request;
-    const current = () => heatRequest === request && hereMap3dImmersed &&
+    const current = () => heatRequest === request && (overview || limits === localHeatLimits ? here3dActive() : hereMap3dImmersed) &&
       !document.hidden && navigator.onLine !== false && window.__gwFilters?.showHeat !== false;
     request.timer = setTimeout(async () => {
       if (!current()) return;
       try {
-        await heat.warmHereHeat(gridApi().boundsToLatLngBounds(outer), outer, limits.tileLimit, current);
+        if (overview) await gridApi().warmHereOverviewMetadata(outer, current);
+        else await heat.warmHereHeat(gridApi().boundsToLatLngBounds(outer), outer, limits.tileLimit, current);
       } catch (error) {
-        if (current()) console.warn("Here 3D distant heat unavailable", error);
+        if (current()) {
+          cancelHereHeat();
+          console.warn("Here 3D heat unavailable", error);
+        }
       }
     }, 350);
   }
@@ -3590,13 +3272,18 @@
   function requestHere3dOsmCoverage(bounds, selectedContext = null) {
     if (!here3dActive()) return;
     const api = gridApi();
+    if (!api) return;
+    if (pannedSelection && selectedContext === pannedSelection) {
+      bounds = api.centerAreaBounds(HERE_RADIUS_CELLS);
+      selectedContext = null;
+    }
     const hudFov = here3dHudFovState(selectedContext);
     const baseFeatureTier = here3dFeatureTierFor(hudFov);
     const featureTier = here3dFrameFeatureTier(baseFeatureTier, {
       largeFrame: hereMap3dImmersed
     });
     const renderBounds = here3dRenderBoundsFor(bounds, selectedContext, hudFov);
-    if (!api || !renderBounds) return;
+    if (!renderBounds) return;
     if (cellCountForBounds(renderBounds) > baseFeatureTier.maxOsmCells) return;
 
     const featureBounds = here3dFeatureBoundsFor(renderBounds, featureTier, {
@@ -3607,7 +3294,18 @@
 
     const limits = hereMap3dImmersed && !selectedContext ? distanceProfile() : null;
     const outer = limits?.tileLimit ? expandCellBounds(featureBounds, limits.pad) : null;
-    requestHereHeat(outer, limits);
+    if (!selectedContext && api.preferOverviewLifeHeat?.()) {
+      requestHereHeat(here3dHeatBounds(renderBounds, null, hudFov), limits, true);
+    } else if (api.hereNeedsMetadata?.()) {
+      cancelHereHeat();
+    } else if (!selectedContext && window.GridWildHereLayers && !outer &&
+        window.getGridWildCoarseHeatState?.().enabled) {
+      // With a coarse 2D backdrop, there may be no fine records for the local
+      // terrain. Use the existing tile reader only for the near footprint.
+      requestHereHeat(here3dHeatBounds(renderBounds, null, hudFov), localHeatLimits);
+    } else {
+      requestHereHeat(outer, limits);
+    }
 
     const source = window.GridWildOsmFeaturesLayer;
     if (!source) return;
@@ -3842,22 +3540,33 @@
     else releaseHereTerrain();
   }
 
+  function loadVisibleSurveys() {
+    if (!hereMap3dImmersed || !window.GridWildHereFeatures || navigator.onLine === false ||
+        !window.GridWildSurveyLayer?.isSurveyViewEnabled() || !window.__gwState?.player ||
+        window.__gwState.surveyDataLoaded) return;
+    // Share the Field sheet's cached request. Offline walks can use the last rendered layer.
+    window.ensureGridWildSurveyDataLoaded?.().catch(() => {});
+  }
+
   function setHereMap3dImmersed(immersed, options = {}) {
     standalone3d = immersed === true && options.standalone === true;
-    const next = standalone3d || (immersed === true && herePanelOpen && hereMap3dEnabled);
+    const next = standalone3d || (immersed === true && herePanelOpen);
+    if (next !== hereMap3dImmersed) window.GridWildSelectionTool?.cancelDraft?.();
     if (!next) {
+      pannedSelection = null;
+      fieldMapYaw = null;
       cancelHereHeat();
       navigation?.stop();
       interactions?.stop();
       stopWalkCamera();
       terrainScene = null;
       hereMap3dDrag = null;
-      hereInsetPanDrag = null;
-      hereInsetPointers.clear();
       hereMap3dPointers.clear();
     }
     hereMap3dImmersed = next;
+    window.syncGridWildCoarseHeatControls?.();
     if (next) {
+      loadVisibleSurveys();
       // SVG fragment IDs are document-wide. A hidden inset can steal the
       // immersive sky gradient, tree symbols and road label paths.
       if (standalone3d || showHere3dPuck()) document.getElementById("gwHereMap")?.replaceChildren();
@@ -3877,12 +3586,17 @@
     document.body.classList.toggle("gw-here-3d-immersed", active);
 
     if (!active) {
+      window.GridWildOverviewMap?.hideHereView?.();
       discovery?.stop();
       presence?.stop();
       viewport.innerHTML = "";
       return;
     }
 
+    if (pannedSelection && selectedContext === pannedSelection) {
+      bounds = gridApi().centerAreaBounds(HERE_RADIUS_CELLS);
+      selectedContext = null;
+    }
     drawHereViewport3d(viewport, bounds, selectedContext, true, cameraOnly);
   }
 
@@ -3891,7 +3605,10 @@
       setHereMap3dImmersed(false, { refresh: false });
     }
     herePanelOpen = open === true;
-    if (!herePanelOpen && !hereMap3dImmersed) releaseHereTerrain();
+    if (!herePanelOpen && !hereMap3dImmersed) {
+      cancelHereHeat();
+      releaseHereTerrain();
+    }
     syncHerePanelState();
     if (herePanelOpen && options.refresh !== false) {
       scheduleRefresh(10);
@@ -3899,6 +3616,7 @@
   }
 
   function toggleHerePanel() {
+    if (paintSession) return toast("Tap Done or Cancel to finish selecting squares");
     setHerePanelOpen(!herePanelOpen);
   }
 
@@ -4370,201 +4088,8 @@
     };
   }
 
-  function hereInsetPanViewportForEvent(evt) {
-    return evt.target.closest?.("#gwHereMap.is-immersed-inset") || null;
-  }
-
   function hereLeafletMap() {
     return typeof map !== "undefined" ? map : window.map;
-  }
-
-  function panMainMapFromInsetDelta(dx, dy, mapEl) {
-    const leafletMap = hereLeafletMap();
-    if (!leafletMap?.panBy) return;
-
-    const rect = mapEl?.getBoundingClientRect?.();
-    const size = leafletMap.getSize?.();
-    const scaleX =
-      Math.max(1, Number(size?.x) || window.innerWidth || 1) / Math.max(1, rect?.width || 1);
-    const scaleY =
-      Math.max(1, Number(size?.y) || window.innerHeight || 1) / Math.max(1, rect?.height || 1);
-
-    leafletMap.panBy([-(Number(dx) || 0) * scaleX, -(Number(dy) || 0) * scaleY], {
-      animate: false
-    });
-    scheduleHereMapMotionRefresh();
-  }
-
-  function snapMainMapZoomLevel(zoom) {
-    const leafletMap = hereLeafletMap();
-    const minZoom = Number(leafletMap?.getMinZoom?.());
-    const maxZoom = Number(leafletMap?.getMaxZoom?.());
-    const snap = Number(leafletMap?.options?.zoomSnap);
-    let next = Number(zoom);
-    if (!Number.isFinite(next)) next = Number(leafletMap?.getZoom?.()) || 0;
-
-    if (Number.isFinite(minZoom)) next = Math.max(minZoom, next);
-    if (Number.isFinite(maxZoom)) next = Math.min(maxZoom, next);
-    if (Number.isFinite(snap) && snap > 0) {
-      next = Math.round(next / snap) * snap;
-    }
-    return next;
-  }
-
-  function setMainMapZoomFromInset(zoom, delay = 10) {
-    const leafletMap = hereLeafletMap();
-    if (!leafletMap?.setZoom) return;
-    const nextZoom = snapMainMapZoomLevel(zoom);
-    if (!Number.isFinite(nextZoom)) return;
-    if (Math.abs(nextZoom - (Number(leafletMap.getZoom?.()) || 0)) < 0.001) return;
-
-    leafletMap.setZoom(nextZoom, { animate: false });
-    scheduleHereMapMotionRefresh();
-    scheduleRefresh(delay);
-  }
-
-  function hereInsetGestureMetrics() {
-    const points = Array.from(hereInsetPointers.values());
-    if (!points.length) return null;
-
-    if (points.length === 1) {
-      const point = points[0];
-      return {
-        pointCount: 1,
-        pointerId: point.pointerId,
-        x: point.x,
-        y: point.y,
-        midX: point.x,
-        midY: point.y,
-        distance: 1
-      };
-    }
-
-    const a = points[0];
-    const b = points[1];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    return {
-      pointCount: points.length,
-      midX: (a.x + b.x) / 2,
-      midY: (a.y + b.y) / 2,
-      distance: Math.max(1, Math.hypot(dx, dy))
-    };
-  }
-
-  function beginHereInsetGesture(mapEl) {
-    const metrics = hereInsetGestureMetrics();
-    if (!metrics) {
-      hereInsetPanDrag = null;
-      return;
-    }
-
-    hereInsetPanDrag = {
-      mapEl,
-      mode: metrics.pointCount >= 2 ? "pinch" : "pan",
-      pointerId: metrics.pointerId,
-      x: metrics.x,
-      y: metrics.y,
-      startDistance: metrics.distance,
-      startZoom: Number(hereLeafletMap()?.getZoom?.()) || 0,
-      lastMidX: metrics.midX,
-      lastMidY: metrics.midY
-    };
-  }
-
-  function startHereInsetPan(evt) {
-    if (!hereMap3dImmersed) return;
-    if (evt.pointerType === "mouse" && evt.button !== 0) return;
-    const mapEl = hereInsetPanViewportForEvent(evt);
-    if (!mapEl) return;
-    if (evt.target.closest?.("button, input, label")) return;
-
-    evt.preventDefault();
-    evt.stopPropagation();
-    hereInsetPointers.set(evt.pointerId, {
-      pointerId: evt.pointerId,
-      x: evt.clientX,
-      y: evt.clientY
-    });
-    mapEl.setPointerCapture?.(evt.pointerId);
-    beginHereInsetGesture(mapEl);
-  }
-
-  function moveHereInsetPan(evt) {
-    if (!hereInsetPanDrag || !hereInsetPointers.has(evt.pointerId)) return;
-    evt.preventDefault();
-    evt.stopPropagation();
-
-    hereInsetPointers.set(evt.pointerId, {
-      pointerId: evt.pointerId,
-      x: evt.clientX,
-      y: evt.clientY
-    });
-
-    const metrics = hereInsetGestureMetrics();
-    if (!metrics) return;
-
-    if (hereInsetPanDrag.mode === "pinch" && metrics.pointCount >= 2) {
-      const zoomDelta = Math.log2(metrics.distance / Math.max(1, hereInsetPanDrag.startDistance));
-      setMainMapZoomFromInset(hereInsetPanDrag.startZoom + zoomDelta, 0);
-      panMainMapFromInsetDelta(
-        metrics.midX - hereInsetPanDrag.lastMidX,
-        metrics.midY - hereInsetPanDrag.lastMidY,
-        hereInsetPanDrag.mapEl
-      );
-      hereInsetPanDrag.lastMidX = metrics.midX;
-      hereInsetPanDrag.lastMidY = metrics.midY;
-      return;
-    }
-
-    if (hereInsetPanDrag.mode === "pinch" || metrics.pointCount >= 2) {
-      beginHereInsetGesture(hereInsetPanDrag.mapEl);
-      return;
-    }
-
-    const dx = metrics.x - hereInsetPanDrag.x;
-    const dy = metrics.y - hereInsetPanDrag.y;
-    hereInsetPanDrag.x = metrics.x;
-    hereInsetPanDrag.y = metrics.y;
-    panMainMapFromInsetDelta(dx, dy, hereInsetPanDrag.mapEl);
-  }
-
-  function endHereInsetPan(evt) {
-    if (!hereInsetPointers.has(evt.pointerId)) return;
-    const mapEl = hereInsetPanDrag?.mapEl || hereInsetPanViewportForEvent(evt);
-    try {
-      mapEl?.releasePointerCapture?.(evt.pointerId);
-    } catch (err) {
-      // Pointer capture may already be released by the browser.
-    }
-
-    hereInsetPointers.delete(evt.pointerId);
-    if (hereInsetPointers.size) {
-      beginHereInsetGesture(mapEl);
-      return;
-    }
-
-    hereInsetPanDrag = null;
-    scheduleRefresh(80);
-  }
-
-  function handleHereInsetWheel(evt) {
-    if (!hereMap3dImmersed) return;
-    const mapEl = hereInsetPanViewportForEvent(evt);
-    if (!mapEl) return;
-    if (evt.target.closest?.("button, input, label")) return;
-
-    evt.preventDefault();
-    evt.stopPropagation();
-
-    let deltaY = Number(evt.deltaY || 0);
-    if (evt.deltaMode === 1) deltaY *= 16;
-    if (evt.deltaMode === 2) deltaY *= window.innerHeight || 720;
-
-    const leafletMap = hereLeafletMap();
-    const wheelPxPerZoomLevel = Math.max(1, Number(leafletMap?.options?.wheelPxPerZoomLevel) || 60);
-    const currentZoom = Number(leafletMap?.getZoom?.()) || 0;
-    setMainMapZoomFromInset(currentZoom - deltaY / wheelPxPerZoomLevel, 0);
   }
 
   function beginHere3dGesture(mapEl) {
@@ -4810,19 +4335,6 @@
         return;
       }
 
-      const mapModeToggle = evt.target.closest?.("#gwHereMap3dToggle");
-      if (mapModeToggle) {
-        evt.stopPropagation();
-        hereMap3dEnabled = mapModeToggle.checked === true;
-        if (!hereMap3dEnabled) {
-          releaseHereTerrain();
-          setHereMap3dImmersed(false, { refresh: false });
-        }
-        localStorage.setItem(HERE_MAP_3D_STORAGE_KEY, hereMap3dEnabled ? "true" : "false");
-        scheduleRefresh(10);
-        return;
-      }
-
       const immerse3d = evt.target.closest?.("[data-here-3d-immerse]");
       if (immerse3d) {
         evt.preventDefault();
@@ -4884,11 +4396,6 @@
     panel.addEventListener("pointermove", moveHere3dDrag);
     panel.addEventListener("pointerup", endHere3dDrag);
     panel.addEventListener("pointercancel", endHere3dDrag);
-    panel.addEventListener("pointerdown", startHereInsetPan);
-    panel.addEventListener("pointermove", moveHereInsetPan);
-    panel.addEventListener("pointerup", endHereInsetPan);
-    panel.addEventListener("pointercancel", endHereInsetPan);
-    panel.addEventListener("wheel", handleHereInsetWheel, { passive: false });
     panel.addEventListener("wheel", handleHere3dWheel, { passive: false });
   }
 
@@ -4905,7 +4412,7 @@
 
   function renderHereMapOnlyForCurrentView(options = {}) {
     const api = gridApi();
-    if (!api || !here3dActive()) return;
+    if (!api || !here3dActive() || paintSession) return;
 
     const mapEl = document.getElementById("gwHereMap");
     if (!mapEl) return;
@@ -4932,7 +4439,7 @@
 
   function scheduleHereMapMotionRefresh() {
     if (!here3dActive()) return;
-    if (window.GridWildSelectionTool?.getSelection?.()) return;
+    if (!pannedSelection && window.GridWildSelectionTool?.getSelection?.()) return;
     if (walkSession && (window.__gwState?.lockToLocation || hereMap3dDrag?.intent === "pan")) return;
 
     markHere3dMotion(260);
@@ -4958,7 +4465,7 @@
 
   async function refresh() {
     const api = gridApi();
-    if (!api) return;
+    if (!api || paintSession) return;
 
     ensurePanel();
     if (!herePanelOpen) {
@@ -5267,6 +4774,18 @@
       }
 
       const cells = Array.isArray(nextSelection.cells) ? nextSelection.cells : [];
+      if (nextSelection.source === "paint" && window.L) {
+        // Keep holes and disconnected strokes on return to 2D, with one Leaflet path.
+        const polygons = cells.map(({ ix, iy }) => {
+          const box = api.boundsToLatLngBounds({ minIx: ix, maxIx: ix, minIy: iy, maxIy: iy });
+          return [[box.getSouthWest(), box.getSouthEast(), box.getNorthEast(), box.getNorthWest()]];
+        });
+        return L.polygon(polygons, {
+          pane: "gwSelectionPane", interactive: false, className: "gw-map-selection-rect",
+          color: "#ffe7a3", weight: 1.4, fillOpacity: 0.14
+        }).addTo(layer);
+      }
+
       if (nextSelection.source !== "lasso" && cells.length && cells.length <= 260 && window.L) {
         const group = L.layerGroup([], { pane: "gwSelectionPane" }).addTo(layer);
         cells.forEach((cell) => {
@@ -5299,6 +4818,7 @@
     function applySelection(nextSelection, options = {}) {
       const layer = ensureSelectionLayer();
       if (!layer || !nextSelection) return null;
+      stopPainting();
       if (draftRect) {
         layer.removeLayer(draftRect);
         draftRect = null;
@@ -5340,6 +4860,7 @@
     }
 
     function clearSelection() {
+      stopPainting();
       const layer = ensureSelectionLayer();
       if (draftRect && layer) layer.removeLayer(draftRect);
       if (finalRect && layer) layer.removeLayer(finalRect);
@@ -5356,9 +4877,39 @@
       fireChange();
     }
 
+    function stopPainting() {
+      if (!paintSession) return;
+      paintSession.stop();
+      paintSession = null;
+      scheduleRefresh(10);
+    }
+
+    function finishPainting(cells) {
+      if (!cells?.length) return cancelArm();
+      // An immersive Here puck normally exits 3D on restore. Keep the map open
+      // and use the same report overlay as the direct tool-wheel entry.
+      if (!standalone3d) {
+        hideHere3dPuck({ suppressDismiss: true });
+        standalone3d = true;
+      }
+      applySelection(normalizedSelectionFromCells(cells, { source: "paint" }));
+    }
+
     function arm() {
-      armed = true;
-      if (selection) clearSelection();
+      if (hereMap3dImmersed) {
+        if (hereMap3dPointers.size) return;
+        paintSession = window.GridWildHereSelection?.start(
+          ensureImmersiveViewport(), interactions?.currentScene(), hudCards, MAX_SELECTION_TAXA_CELLS,
+          finishPainting
+        );
+        if (!paintSession) return toast("3D selection unavailable. Try the 2D map.");
+        interactions.cancel();
+        interactions.close(false);
+        if (standalone3d && herePanelOpen) setHerePanelOpen(false);
+        armed = true;
+        syncButton();
+        return;
+      }
       armed = true;
       setMapGesturesLocked(true);
       syncButton();
@@ -5366,6 +4917,7 @@
     }
 
     function cancelArm() {
+      stopPainting();
       armed = false;
       dragging = false;
       startCell = null;
@@ -5500,6 +5052,7 @@
 
     return {
       bind,
+      cancelDraft: () => { if (armed) cancelArm(); },
       clear: clearSelection,
       getSelection: () => selection,
       setSelectionFromCells: (cells, options = {}) =>
@@ -5520,6 +5073,14 @@
     window.GridWildSelectionTool.bind();
 
     window.GridWildHerePanel = window.GridWildHerePanel || {
+      beginFieldMapPan(yaw) {
+        const selection = window.GridWildSelectionTool.getSelection();
+        if (selection && !pannedSelection) {
+          pannedSelection = selection;
+          fieldMapYaw = yaw;
+        }
+        interactions?.close(false);
+      },
       raiseLocationPatch: patch => discovery?.active() && interactions.raiseLocationPatch(patch),
       readGuideArea,
       refresh,
@@ -5539,11 +5100,27 @@
     }
 
     map.on("move zoom", scheduleHereMapMotionRefresh);
+    map.on("moveend", () => {
+      if (hereMap3dImmersed && window.GridWildHereLayers && window.__gwState?.godsEyeEnabled &&
+          !window.__gwState.lockToLocation && !paintSession) window.markCenterMacroVisitedByGodsEye?.();
+    });
+    for (const event of ["gridwild:gpscirclechange", "gridwild:nichesparklechange",
+      "gridwild:linesontopchange", "gridwild:coarsebinsizechange", "gridwild:unitschange"]) {
+      window.addEventListener(event, () => {
+        if (!hereMap3dImmersed || !window.GridWildHereLayers) return;
+        if (event === "gridwild:unitschange") navigation?.invalidate();
+        scheduleHereMapOnlyRefresh(20);
+      });
+    }
     map.on("moveend zoomend resize", () => {
       if (!window.GridWildSelectionTool?.getSelection?.()) scheduleRefresh();
       else scheduleRefresh(200);
     });
-    window.addEventListener("gridwild:selectionchange", () => scheduleRefresh(10));
+    window.addEventListener("gridwild:selectionchange", () => {
+      pannedSelection = null;
+      fieldMapYaw = null;
+      scheduleRefresh(10);
+    });
     if (navigation) {
       const refreshNavigation = () => {
         if (!here3dActive()) return;
@@ -5564,7 +5141,7 @@
       if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
     });
     window.addEventListener("online", () => {
-      if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
+      if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     window.addEventListener("offline", cancelHereHeat);
     window.addEventListener("gridwild:heatchange", () => scheduleRefresh(10));
@@ -5573,19 +5150,27 @@
       if (herePanelOpen || standalone3d) scheduleRefresh(10);
     });
     window.addEventListener("gridwild:heatmetadata", () => {
-      const lens = window.__gwState?.activeLens;
-      if ((herePanelOpen || standalone3d) && (lens === "dominantlife" || lens === "breadth")) {
+      if ((herePanelOpen || standalone3d) && gridApi()?.hereNeedsMetadata?.()) {
         if (here3dActive()) scheduleHereMapOnlyRefresh(60);
         else scheduleRefresh(60);
       }
     });
     window.addEventListener("gridwild:patchviewchange", () => scheduleRefresh(10));
     window.addEventListener("gwPatchesChanged", () => scheduleRefresh(40));
+    for (const event of ["gwBootstrapReady", "gridwild:surveyviewchange", "online"])
+      window.addEventListener(event, loadVisibleSurveys);
+    for (const event of ["gwSurveyGeometryChanged", "gwNicheGeometryChanged", "gwPathRibbonChanged"]) {
+      window.addEventListener(event, () => {
+        if (hereMap3dImmersed && window.GridWildHereFeatures) scheduleHereMapOnlyRefresh(30);
+      });
+    }
     window.addEventListener("gwPatchPreviewsChanged", () => {
       if (hereMap3dImmersed && interactions) scheduleHereMapOnlyRefresh(30);
     });
     document.addEventListener("keydown", (event) => {
-      if (hereMap3dImmersed && event.key === "Escape") interactions?.close();
+      if (!hereMap3dImmersed || event.key !== "Escape") return;
+      if (paintSession) window.GridWildSelectionTool.cancelDraft();
+      else interactions?.close();
     });
     for (const event of [
       "gwBootstrapReady",
@@ -5612,8 +5197,15 @@
       else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     document.getElementById("recenterFab")?.addEventListener("click", () => {
-      if (!walkSession) return;
-      walkSession.motion.recenter();
+      if (!hereMap3dImmersed) return;
+      const tool = window.GridWildSelectionTool;
+      if (paintSession || tool.getSelection()) {
+        if (standalone3d && herePanelOpen) setHerePanelOpen(false);
+        interactions?.cancel();
+        interactions?.close(false);
+        tool.clear();
+      }
+      walkSession?.motion.recenter();
       scheduleHereMapOnlyRefresh();
     });
     document.addEventListener("visibilitychange", () => {
@@ -5622,7 +5214,7 @@
         interactions?.cancel();
         stopWalkCamera();
       }
-      else if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
+      else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     window.addEventListener("gwOsmFeaturesUpdated", () => scheduleRefresh(40));
     window.addEventListener("gwRecentINatUpdated", () => scheduleRefresh(80));
@@ -5642,6 +5234,13 @@
       }, HERE_SKY_REFRESH_MS);
     }
     document.addEventListener("change", (evt) => {
+      if (hereMap3dImmersed && window.GridWildHereLayers && evt.target?.matches?.(
+        "#toggleFog, #toggleFogSmoothing, #toggleGodsEye, #toggleSuperchunkHeat, #toggleOsmBuildings, #toggleLockLocation"
+      )) {
+        if (evt.target.id === "toggleGodsEye" && evt.target.checked)
+          window.markCenterMacroVisitedByGodsEye?.();
+        scheduleHereMapOnlyRefresh(20);
+      }
       if (
         evt.target?.matches?.(
           "[data-iconic], #taxaChecklist input, #toggleHeat, #toggleHeatZThreshold, input[name='heatMetric'], #gwHeatZThresholdInput"

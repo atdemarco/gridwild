@@ -209,9 +209,7 @@
     return 0;
   }
 
-  function buildCellState(ix, iy) {
-    const metrics = displayMetricsForCell(ix, iy);
-    const osm = osmForCell(ix, iy);
+  function buildCellState(ix, iy, metrics = displayMetricsForCell(ix, iy), osm = osmForCell(ix, iy)) {
     const bio = biodiversityScore(metrics);
     const water = waterBoundaryScore(osm);
     const lens = activeLensSignal(metrics, osm);
@@ -1417,6 +1415,15 @@
     ].join("|");
   }
 
+  function sparkleScore(cell, bucket) {
+    if (cell.blocked) return 0;
+    const interesting = cell.score;
+    const quietChance = interesting <= 0.015 ? 0.0012 + cell.quietResidue * 0.0014 : 0;
+    const density = 0.0018 + quietChance + Math.pow(interesting, 1.65) * 0.052;
+    const roll = hash01(`${cell.key}:${bucket}:sparkle`);
+    return roll > density ? 0 : interesting + (1 - roll) * 0.09 + cell.quietResidue * 0.025;
+  }
+
   function sparkleCandidates() {
     if (map.getZoom() < MIN_SPARKLE_ZOOM) return [];
     const bounds = viewportCellBounds(1);
@@ -1431,18 +1438,8 @@
     for (let iy = bounds.minIy; iy <= bounds.maxIy; iy += stride) {
       for (let ix = bounds.minIx; ix <= bounds.maxIx; ix += stride) {
         const cell = buildCellState(ix, iy);
-        if (cell.blocked) continue;
-
-        const interesting = cell.score;
-        const quietChance = interesting <= 0.015 ? 0.0012 + cell.quietResidue * 0.0014 : 0;
-        const density = 0.0018 + quietChance + Math.pow(interesting, 1.65) * 0.052;
-        const roll = hash01(`${cell.key}:${bucket}:sparkle`);
-        if (roll > density) continue;
-
-        candidates.push({
-          cell,
-          score: interesting + (1 - roll) * 0.09 + cell.quietResidue * 0.025
-        });
+        const score = sparkleScore(cell, bucket);
+        if (score) candidates.push({ cell, score });
       }
     }
 
@@ -1590,6 +1587,16 @@
     scheduleSparkles,
     setSparklesVisible,
     sparkleCandidates,
+    sparklesForCells(cells) {
+      const bucket = Math.floor(Date.now() / SPARKLE_BUCKET_MS);
+      const result = [];
+      for (const { ix, iy, key, metrics, osm } of cells) {
+        if (hash01(`${key}:${bucket}:sparkle`) > 0.057) continue;
+        const score = sparkleScore(buildCellState(ix, iy, metrics, normalizeOsm(osm)), bucket);
+        if (score) result.push({ ix, iy, score, delay: hash01(`${key}:delay`) * 22 });
+      }
+      return result.sort((a, b) => b.score - a.score).slice(0, 12);
+    },
     sparklesVisible: () => state.sparkleVisible,
     toggleSparkles,
     claimsMapDoubleClick

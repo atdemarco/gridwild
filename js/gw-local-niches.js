@@ -10968,6 +10968,7 @@
   }
 
   function drawNicheLayer() {
+    window.dispatchEvent(new Event("gwNicheGeometryChanged"));
     if (typeof map === "undefined" || typeof L === "undefined") return;
     const layer = state.layerVisible ? ensureLayer() : state.layer;
     if (!layer) return;
@@ -12433,6 +12434,8 @@
     getHomeNiche: currentHomeNiche,
     getBookmarkedNiches: () => state.bookmarkedNiches.slice(),
     getNiches: () => state.niches.slice(),
+    isDismissedNiche,
+    nicheKey,
     growLocalNiches,
     isBookmarkedNiche,
     isVisible: () => state.layerVisible,

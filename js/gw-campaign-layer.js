@@ -317,8 +317,14 @@
       .openOn(map);
   }
 
-  function bindSurveyHudInfo(target, survey) {
+  // Reuse the actual visible Leaflet geometry (including imported GeoJSON rings).
+  let mapFeatures = [];
+  function bindSurveyHudInfo(target, survey, kind = "boundary") {
     if (!target?.on || !survey?.id) return target;
+    if (target.getLatLngs) {
+      mapFeatures.push({ survey, kind, points: target.getLatLngs(), bounds: target.getBounds(), style: target.options,
+        polygon: target instanceof L.Polygon });
+    }
 
     target.on("click", (evt) => openSurveyHudInfo(survey, evt));
     target.on("dblclick", (evt) => openSurveyHudInfo(survey, evt));
@@ -341,7 +347,7 @@
           bubblingMouseEvents: false
         }
       ).addTo(layer),
-      survey
+      survey, kind
     );
   }
 
@@ -393,7 +399,7 @@
             bubblingMouseEvents: false
           }
         ).addTo(layer),
-        c
+        c, "route"
       );
     });
 
@@ -430,6 +436,7 @@
       marker.on("dblclick", (evt) => openSurveyHudInfo(c, evt));
 
       marker.addTo(layer);
+      mapFeatures.push({ survey: c, kind: "asset", asset: a, point: latlng });
     });
   }
 
@@ -439,15 +446,18 @@
 
     l.clearLayers();
 
-    if (!isSurveyViewEnabled()) return;
-
-    const surveys = window.GridWildSurveyDesigner?.loadSurveys?.() || [];
-    surveys.forEach((c) => {
-      if (isVisible(c.id)) renderSurvey(c);
-    });
+    mapFeatures = [];
+    if (isSurveyViewEnabled()) {
+      const surveys = window.GridWildSurveyDesigner?.loadSurveys?.() || [];
+      surveys.forEach((c) => {
+        if (isVisible(c.id)) renderSurvey(c);
+      });
+    }
+    window.dispatchEvent(new Event("gwSurveyGeometryChanged"));
   }
 
   window.GridWildSurveyLayer = {
+    getMapFeatures: () => mapFeatures,
     loadState,
     getSurveyState,
     setSurveyState,
@@ -467,4 +477,6 @@
   });
 
   window.addEventListener("gwSurveyStateChanged", render);
+  window.addEventListener("gwSurveyDataReady", render);
+  window.addEventListener("gwBootstrapReady", render);
 })();

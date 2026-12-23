@@ -3,10 +3,13 @@ const assert = require("node:assert/strict");
 const { anchor, build } = require("../js/gw-here-world");
 const { render } = require("../js/gw-here-svg");
 const walk = require("../js/gw-here-walk");
-const { groundAt } = require("../js/gw-here-interactions");
+const { groundAt, groundGrid } = require("../js/gw-here-interactions");
+const { trace } = require("../js/gw-here-selection");
 const { projection } = require("../js/gw-here-svg");
 const { prepare } = require("../js/gw-here-distance");
+const { coarseHeat } = require("../js/gw-here-layers");
 const navigation = require("../js/gw-here-navigation");
+const roads = require("../js/gw-here-roads");
 const presence = require("../js/gw-here-presence");
 const discovery = require("../js/gw-here-discovery");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
@@ -14,6 +17,41 @@ const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
 const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
+
+test("manual heat reuses cached rows, handles negative anchors and never overlaps the fine mesh", () => {
+  const dense = { minIx: -1, minIy: -1, maxIx: 1, maxIy: 1 };
+  const cells = [];
+  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++)
+    cells.push({ ix: x, iy: y, metrics: { count: 1 } });
+  let reads = 0;
+  const api = {
+    visitCachedHeat(area, add) {
+      for (let x = -5; x <= 5; x++) for (let y = -5; y <= 5; y++) {
+        add(x, y);
+        add(x, y);
+      }
+    },
+    hereHeatMetrics(ix, iy, options) {
+      assert.equal(options.requestMissingRecord, false);
+      reads++;
+      return { count: 1 };
+    },
+    coarseMetrics: rows => ({ count: rows.length })
+  };
+  const result = coarseHeat(api, cells, dense, bounds, 3, b => b.metrics, bins => bins.length);
+  assert.equal(reads, 27);
+  assert.equal(result.heat(point(-1, -1)).count, 9);
+  assert.equal(result.heat(point(0, 1)), result.heat(point(1, 1)));
+  const visited = new Set(cells.map(c => c.ix + "," + c.iy));
+  result.visit(bounds, (x,y,w,h) => {
+    for (let i=x; i<x+w; i++) for (let j=y; j<y+h; j++) {
+      assert.equal(visited.has(i + "," + j), false);
+      visited.add(i + "," + j);
+    }
+  });
+  assert.equal(visited.size, 121);
+  assert.equal(reads, 27, "distant bins stay lazy");
+});
 
 test("personal pins group colocated records and bound work for a large history", () => {
   const grid = { latLngToCell: ([lat, lng]) => point(lng, lat), cellKey: (x,y) => x + "," + y };
@@ -663,6 +701,20 @@ test("walking moves both cameras together without changing gameplay cells or reb
   assert.deepEqual(geometry(world).data, initial);
 });
 
+test("3D paint traces all crossed cells, including negative indices and exact corners", () => {
+  function stroke(a, b) {
+    const result = [];
+    trace(point(...a), point(...b), (x, y) => result.push([x, y]));
+    return result;
+  }
+  assert.deepEqual(stroke([0, 0], [0, 0]), [[0, 0]]);
+  assert.deepEqual(stroke([-1.5, 0.5], [1.5, 3.5]), [[-2, 0], [-1, 1], [0, 2], [1, 3]]);
+  assert.deepEqual(stroke([0.5, 2.5], [0.5, -0.5]), [[0, 2], [0, 1], [0, 0], [0, -1]]);
+  const expected = [[-1, 0], [0, 0], [1, 0], [1, 1], [2, 1]];
+  assert.deepEqual(stroke([-0.5, 0.1], [2.5, 1.6]), expected);
+  assert.deepEqual(stroke([2.5, 1.6], [-0.5, 0.1]), expected.reverse());
+});
+
 test("3D taps recover the original location with yaw, zoom, fractional walking and slopes", () => {
   const world = build(fixture());
   world.cells = [point(-5, -5), point(5, 5)];
@@ -683,6 +735,7 @@ test("3D taps recover the original location with yaw, zoom, fractional walking a
       walk: { focus: point(-0.2, 0.19) }
     };
     const { project } = projection(world, view);
+    const frozen = groundGrid(world, project);
     for (const [x, y] of [
       [-0.2, 0.19],
       [-1.86, 1.5],
@@ -690,10 +743,63 @@ test("3D taps recover the original location with yaw, zoom, fractional walking a
       [2.65, 1.74]
     ]) {
       const hit = groundAt(world, project, project(x, y, world.elevation.zAt(x, y)));
+      assert.deepEqual(groundAt(world, project, project(x, y, world.elevation.zAt(x, y)), frozen), hit);
       assert.ok(Math.abs(hit.ix - x) < 1e-7 && Math.abs(hit.iy - y) < 1e-7);
     }
     assert.equal(groundAt(world, project, { x: 130, y: -10000 }), null);
+    assert.equal(groundAt(world, project, { x: 130, y: -10000 }, frozen), null);
   }
+});
+
+test("road widths scale with ground units and stay bounded at duplicate points and reversals", () => {
+  function width(cls, highway, latitude = 0) {
+    const frame = roads.prepare(6, latitude)(p => ({ x: p.ix * 100, y: p.iy * 100 }), "", 1);
+    const a = point(0, 0), b = point(3, 0);
+    frame.add({ cls, sourceFeature: { tags: { highway } } }, "",
+      [{ a, b: a }, { a, b }, { a: b, b: a }], "M0 0L300 0", 0, false);
+    const svg = frame.render();
+    assert.doesNotMatch(svg, /NaN|Infinity/);
+    return Number(svg.match(/data-surface="\w+" d="M0.0 ([\d.]+)/)[1]);
+  }
+  assert.ok(width("major") > width("street"));
+  assert.ok(width("street") > width("service"));
+  assert.ok(width("service") > width("trail", "footway"));
+  assert.ok(Math.abs(width("street", "residential", 60) - 2 * width("street")) < 0.2);
+});
+
+test("3D street intersections share a curb pass, with paths, bridges and tunnels in order", () => {
+  const input = fixture();
+  input.gridSizeM = 6;
+  const line = (highway, y, extra) => ({
+    tags: { highway, ...extra }, points: [point(-3, y), point(3, y)]
+  });
+  input.features.roads = [
+    line("primary", 0),
+    { tags: { highway: "residential" }, points: [point(0, -4), point(0, 3)] },
+    line("service", -1, { bridge: "yes" }), line("secondary", 1, { tunnel: "yes" })
+  ];
+  input.features.trails = [line("footway", 2), line("path", -2)];
+  const world = build(input);
+  const view = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52, interactive: {} };
+  const original = render(world, view);
+  world.roadSurfaces = roads.prepare(input.gridSizeM, 39);
+  for (const layer of [null, {}]) {
+    const svg = render(world, view, layer);
+    const order = ['data-pick="road:3"', 'data-pick="road:0"', 'data-pick="road:1"',
+      'data-surface="walkway"', 'data-surface="trail"', 'data-pick="road:2"'].map(s => svg.indexOf(s));
+    assert.ok(order[0] > 0 && order.every((v,i) => !i || v > order[i - 1]));
+    assert.equal(svg.match(/data-surface="pavement"/g).length, 3);
+    assert.ok(svg.indexOf('data-layer="selection-edges"') > order[5]);
+    assert.ok(svg.indexOf('data-layer="patch-outline"') > order[5]);
+    assert.doesNotMatch(svg.slice(order[1],order[2]), /stroke="#514537"/);
+    assert.doesNotMatch(svg, /NaN|Infinity/);
+  }
+  world.roadSurfaces = null;
+  assert.equal(render(world, view), original);
+  input.layers.roads = input.layers.trails = false;
+  const hidden = build(input);
+  hidden.roadSurfaces = roads.prepare(input.gridSizeM, 39);
+  assert.doesNotMatch(render(hidden, view), /road-surfaces|data-surface=/);
 });
 
 test("3D hit identifiers and inspection markers are opt-in and shared by both renderers", () => {

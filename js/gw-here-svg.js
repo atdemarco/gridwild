@@ -319,7 +319,7 @@
     );
     const selected = item.selected;
     const fog = item.fog;
-    const fogAlpha =
+    const fogAlpha = typeof fog === "number" ? fog :
       fog && (fog === "unknown" || fog === "expired") ? 0.34 : fog === "surveyed" ? 0.12 : 0;
     const landTint = slim
       ? ""
@@ -425,6 +425,9 @@
     const hit = (kind, index) => view.interactive ? ' data-pick="' + kind + ':' + index + '"' : "";
     // Existing marker, occlusion and quest tether calculations add half a cell.
     const point = view.walk?.point;
+    const soften = world.layers?.soften;
+    const muted = soften ? ' opacity="0.52"' : "";
+    const edge = soften ? ' stroke-opacity="0.52"' : "";
     const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
     const art = landscape.create(world.look, world.sky, headingDeg);
     const sky = renderHereSky(w, h, headingDeg, world.sky, art);
@@ -652,6 +655,7 @@
     function renderRaisedOsmLines() {
       if (!featureTier.showLinear) return "";
 
+      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom);
       const groups = [
         { kind: "road", features: world.roads },
         { kind: "trail", features: world.trails }
@@ -712,7 +716,8 @@
           if (usedFeatures >= maxFeatures) break;
           if (drawnSegments >= maxSegments) break;
           const { name: labelName, points, cls, isBridge, isTunnel } = feature;
-          const lift = cls === "trail" ? 0.33 : cls === "major" ? 0.52 : 0.43;
+          const lift = surfaces ? (isBridge ? 0.35 : 0.08) :
+            cls === "trail" ? 0.33 : cls === "major" ? 0.52 : 0.43;
           const width =
             cls === "major" ? 2.7 : cls === "street" ? 2.1 : cls === "trail" ? 1.35 : 1.75;
           const pathHint = view.discovery?.highlightPath(feature.sourceFeature);
@@ -743,12 +748,12 @@
             )
               continue;
 
-            const groundA = project(
+            const groundA = !surfaces && project(
               clipped.a.ix,
               clipped.a.iy,
               terrainZAt(clipped.a.ix, clipped.a.iy, 0.04)
             );
-            const groundB = project(
+            const groundB = !surfaces && project(
               clipped.b.ix,
               clipped.b.iy,
               terrainZAt(clipped.b.ix, clipped.b.iy, 0.04)
@@ -763,7 +768,11 @@
               clipped.b.iy,
               terrainZAt(clipped.b.ix, clipped.b.iy, lift)
             );
-            if (!isVisibleLine([groundA, groundB, raisedA, raisedB])) continue;
+            if (surfaces) {
+              // Long roads can cross the entire view with both endpoints off screen.
+              if (Math.max(raisedA.x, raisedB.x) < -35 || Math.min(raisedA.x, raisedB.x) > w + 35 ||
+                  Math.max(raisedA.y, raisedB.y) < -35 || Math.min(raisedA.y, raisedB.y) > h + 45) continue;
+            } else if (!isVisibleLine([groundA, groundB, raisedA, raisedB])) continue;
 
             const screenLength = Math.hypot(raisedB.x - raisedA.x, raisedB.y - raisedA.y);
 
@@ -787,7 +796,8 @@
               });
             }
 
-            appendLinePart(groundParts, groundA, groundB);
+            if (surfaces) groundParts.push(clipped);
+            else appendLinePart(groundParts, groundA, groundB);
             appendLinePart(raisedParts, raisedA, raisedB);
             depthSum += (raisedA.forward + raisedB.forward) / 2;
             depthCount += 1;
@@ -796,14 +806,19 @@
           }
 
           if (drewFeature && raisedParts.length) {
-            const dGround = groundParts.map(linePartPath).filter(Boolean).join(" ");
             const dRaised = raisedParts.map(linePartPath).filter(Boolean).join(" ");
+            if (surfaces) {
+              surfaces.add(feature, hit(group.kind, index), groundParts, dRaised, lift, pathHint);
+              usedFeatures++;
+              continue;
+            }
+            const dGround = groundParts.map(linePartPath).filter(Boolean).join(" ");
             const shadowJoin = "bevel";
             const lineJoin = "round";
             segments.push({
               depth: depthSum / Math.max(1, depthCount),
               markup: `
-                <g data-layer="osm-${cls}"${hit(group.kind, index)}${pathHint ? ' data-path-hint=""' : ""}>
+                <g data-layer="osm-${cls}"${hit(group.kind, index)}${pathHint ? ' data-path-hint=""' : muted}>
                   <path d="${dGround}" fill="none" stroke="rgba(0,0,0,0.26)" stroke-width="${(width + 2.2).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
                   ${isTunnel ? `<path d="${dRaised}" fill="none" stroke="rgba(8,10,10,0.60)" stroke-width="${(width + 4.4).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}" stroke-dasharray="2.4 2.2"></path>` : ""}
                   <path d="${dRaised}" fill="none" stroke="rgba(255,231,163,0.18)" stroke-width="${(width + 3.1).toFixed(1)}" stroke-linecap="${shadowCap}" stroke-linejoin="${shadowJoin}"></path>
@@ -821,6 +836,7 @@
         if (drawnSegments >= maxSegments) break;
       }
 
+      if (surfaces) return surfaces.render();
       return segments
         .sort((a, b) => a.depth - b.depth)
         .map((segment) => segment.markup)
@@ -1075,7 +1091,7 @@
             const poly = featurePolygonPoints(points, 0.035);
             if (!isVisiblePoly(poly)) return "";
             return `
-              <g data-layer="osm-habitat">
+              <g data-layer="osm-habitat"${edge}>
                 <polygon points="${pointsAttr(poly)}" fill="${theme.fill}" stroke="${theme.stroke}" stroke-width="0.55" stroke-linejoin="round"></polygon>
               </g>
             `;
@@ -1088,7 +1104,7 @@
           });
           if (!lines.length) return "";
           return `
-            <g data-layer="osm-habitat-line">
+            <g data-layer="osm-habitat-line"${muted}>
               ${lines
                 .map(
                   (segment) =>
@@ -1130,7 +1146,7 @@
           if (!fill && !lines.length) return "";
 
           return `
-            <g data-layer="osm-water">
+            <g data-layer="osm-water"${edge}>
               ${fill}
               ${lines
                 .map(
@@ -1727,26 +1743,42 @@
     const barrierEdges = lightweightMotion ? "" : renderBarrierEdges();
     const patchOutlines = renderPatchOutlines();
     const osmLines = renderRaisedOsmLines();
+    // Solid pavement can cover a selected square completely. Keep the outline
+    // above it on both terrain backends, using one path for the whole selection.
+    const paved = world.roadSurfaces && osmLines;
+    let selectionEdges = "";
+    if (paved) {
+      for (const cell of cells) {
+        if (!cell.selected) continue;
+        const poly = terrainCellPolygon(cell.ix, cell.iy);
+        if (isVisiblePoly(poly)) selectionEdges += "M" + pointsAttr(poly) + "Z";
+      }
+    }
     const roadLabels = renderRoadLabels();
     const placeLabels = renderPlaceLabels();
     const buildings = renderBuildingExtrusions();
     const trees = renderTreeSprites();
 
+    const features = world.features?.render({ project, terrainZAt, hit, esc, w, h });
     const niches = lightweightMotion
       ? ""
       : world.niches
           .slice(0, 4)
           .map((entry, index) => {
+            const selected = entry.key && entry.key === view.interactive?.nicheKey;
             const polys = entry.cells
               .slice(0, 90)
               .map((cell) => {
                 if (isSlimCell(cell)) return "";
                 const poly = terrainCellPolygon(cell.ix, cell.iy, 0.02, 0.72 + index * 0.12);
                 if (!isVisiblePoly(poly)) return "";
-                return `<polygon points="${pointsAttr(poly)}" fill="rgba(118,231,191,0.13)" stroke="rgba(118,231,191,0.38)" stroke-width="0.5"></polygon>`;
+                const style = selected
+                  ? 'fill="rgba(255,209,108,0.26)" stroke="#ffe199" stroke-width="1.1"'
+                  : 'fill="rgba(118,231,191,0.13)" stroke="rgba(118,231,191,0.38)" stroke-width="0.5"';
+                return `<polygon points="${pointsAttr(poly)}" ${style}></polygon>`;
               })
               .join("");
-            return `<g data-layer="niches">${polys}</g>`;
+            return `<g data-layer="niches"${entry.key ? hit("niche", index) : ""}>${polys}</g>`;
           })
           .join("");
     const patchLabels = featureTier.showPatchLabels ? renderPatchLabels() : "";
@@ -1824,15 +1856,21 @@
         ${waterFeatures}
         ${groundDetails}
         ${barrierEdges}
-        ${patchOutlines}
+        ${paved ? "" : patchOutlines}
+        ${features ? niches : ""}
         ${distance?.roads || ""}${osmLines}
-        ${niches}
+        ${paved ? patchOutlines : ""}
+        ${selectionEdges ? `<path data-layer="selection-edges" d="${selectionEdges}" fill="none" stroke="#ffe7a3" stroke-width="1.2"/>` : ""}
+        ${features ? "" : niches}
+        ${features?.ground || ""}
+        ${world.layers?.render(world, view, project, inBounds(userCell) ? userCell : null) || ""}
         ${view.navigation?.render(project) || ""}
         ${buildings}
         ${trees}
         ${roadLabels}
         ${placeLabels}
         ${patchLabels}
+        ${features?.pins || ""}
         ${questMarker}
         ${centerMarker}${inspection}
         ${view.discovery?.render(project) || ""}

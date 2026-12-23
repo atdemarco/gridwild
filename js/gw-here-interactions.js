@@ -20,20 +20,33 @@
     };
   }
 
-  function groundAt(world, project, p) {
+  function projectRow(world, project, bounds, iy, step, lift) {
+    const result = [];
+    for (let ix = bounds.minIx; ix <= bounds.maxIx + 1; ix += step) {
+      const vertex = project(ix, iy, world.elevation.zAt(ix, iy) + lift);
+      vertex.ix = ix;
+      vertex.iy = iy;
+      result.push(vertex);
+    }
+    return result;
+  }
+
+  // A frozen frame can reuse its projected corners for the whole paint session.
+  function groundGrid(world, project) {
+    const first = world.cells[0], last = world.cells.at(-1);
+    const rows = [];
+    for (let iy = first.iy; iy <= last.iy + 1; iy++)
+      rows.push(projectRow(world, project, { minIx: first.ix, maxIx: last.ix }, iy, 1, 0));
+    return rows;
+  }
+
+  function groundAt(world, project, p, gridRows = null) {
     // Scan two rows at a time, using the same triangle strip as WebGL.
     // Shared cell boundaries include the small visual gaps between grid lines.
     function mesh(bounds, step, lift) {
       let best = null;
       function row(iy) {
-        const result = [];
-        for (let ix = bounds.minIx; ix <= bounds.maxIx + 1; ix += step) {
-          const vertex = project(ix, iy, world.elevation.zAt(ix, iy) + lift);
-          vertex.ix = ix;
-          vertex.iy = iy;
-          result.push(vertex);
-        }
-        return result;
+        return gridRows ? gridRows[iy - bounds.minIy] : projectRow(world, project, bounds, iy, step, lift);
       }
       let prev = row(bounds.minIy);
       for (let iy = bounds.minIy + step; iy <= bounds.maxIy + 1; iy += step) {
@@ -61,7 +74,7 @@
       last = world.cells.at(-1);
     const grid =
       first && mesh({ minIx: first.ix, minIy: first.iy, maxIx: last.ix, maxIy: last.iy }, 1, 0);
-    if (grid) return grid;
+    if (grid || gridRows) return grid;
     const b = world.groundBounds;
     const step = Math.max(2, Math.ceil((Math.max(b.maxIx - b.minIx, b.maxIy - b.minIy) + 1) / 28));
     return mesh(
@@ -78,17 +91,22 @@
 
   // Inspect the actual painted SVG in reverse order. The terrain backend may be
   // SVG or WebGL. Neither needs a hit canvas or a listener for each map object.
-  function featureAt(svg, world, p, radius) {
+  function featuresAt(svg, world, p, radius) {
     const nodes = svg.querySelectorAll("[data-pick]");
     const groups = {
       building: world.buildings,
       road: world.roads,
       trail: world.trails,
-      patch: world.patches
+      patch: world.patches,
+      niche: world.niches,
+      survey: world.features?.surveys,
+      path: world.features?.paths
     };
-    let near = null;
+    const direct = [], areas = [], near = [];
+    const seen = new Set();
     for (let i = nodes.length - 1; i >= 0; i--) {
       const group = nodes[i];
+      if (seen.has(group.dataset.pick)) continue;
       const box = group.getBBox();
       if (
         p.x < box.x - radius ||
@@ -101,34 +119,66 @@
       const value = groups[kind]?.[index];
       if (!value) continue;
       const feature = { kind, value };
+      const accept = () => {
+        seen.add(group.dataset.pick);
+        direct.push(feature);
+      };
       if (group.dataset.layer.endsWith("-label")) {
-        const text = group.querySelector("text");
-        if (text && text.getCharNumAtPosition(p) >= 0) return feature;
+        for (const text of group.querySelectorAll("text")) {
+          const transform = text.transform.baseVal[0]?.matrix;
+          if (text.getCharNumAtPosition(transform ? p.matrixTransform(transform.inverse()) : p) >= 0) {
+            accept();
+            break;
+          }
+        }
         continue;
       }
-      if (kind === "building") {
+      if (kind === "building" || kind === "niche") {
         if ([...group.querySelectorAll("polygon")].some((poly) => poly.isPointInFill(p)))
-          return feature;
+          accept();
         continue;
       }
-      const path =
-        kind === "patch" || group.dataset.layer === "distance-line"
+      if (kind === "survey" && value.point) {
+        if (group.querySelector("circle").isPointInFill(p)) accept();
+        continue;
+      }
+      const surface = group.querySelector("[data-surface]");
+      const path = surface || group.querySelector("[data-center]") || (
+        kind === "survey" ? group.querySelector("[data-stroke]") :
+        kind === "patch" || kind === "path" || group.dataset.layer === "distance-line"
           ? group.querySelector("path")
-          : group.querySelectorAll("path")[1];
+          : group.querySelectorAll("path")[1]);
+      const contains = point => surface?.isPointInFill(point) || path?.isPointInStroke(point);
+      if (contains(p)) {
+        accept();
+        continue;
+      }
+      // Broad translucent survey fills should not intercept a tap on a visible street.
+      if (kind === "survey" && value.opacity && group.querySelector("[data-area]")?.isPointInFill(p)) {
+        areas.push(feature);
+        continue;
+      }
       if (!path) continue;
-      if (path.isPointInStroke(p)) return feature;
       if (
-        !near &&
         [
           [radius, 0],
           [-radius, 0],
           [0, radius],
           [0, -radius]
-        ].some(([x, y]) => path.isPointInStroke(new DOMPoint(p.x + x, p.y + y)))
+        ].some(([x, y]) => contains(new DOMPoint(p.x + x, p.y + y)))
       )
-        near = feature;
+        near.push(feature);
     }
-    return near;
+    const ids = new Set();
+    const matches = [...direct, ...near, ...areas].filter(({ kind, value }) => {
+      const id = value.sourceFeature?.basemap_id || value.sourceFeature?.id;
+      if (!id) return true;
+      const key = kind + ":" + id;
+      if (ids.has(key)) return false;
+      ids.add(key);
+      return true;
+    });
+    return world.features ? matches : matches.slice(0, 1);
   }
 
   function pick(host, scene, x, y, includeMarkers = false) {
@@ -146,7 +196,8 @@
       return { cell: marker, latlng, x, y, marker: true };
     }
     const ground = groundAt(world, window.GridWildHereSvg.projection(world, view).project, p);
-    const feature = featureAt(svg, world, p, 4 / Math.hypot(matrix.a, matrix.b));
+    const matches = featuresAt(svg, world, p, 4 / Math.hypot(matrix.a, matrix.b));
+    const feature = matches[0];
     if (!ground && !feature) return null;
     const cell = ground && { ix: Math.floor(ground.ix), iy: Math.floor(ground.iy) };
     if (cell) cell.key = window.GridWildGrid.cellKey(cell.ix, cell.iy);
@@ -155,10 +206,10 @@
       window.map.options.crs.unproject(
         window.L.point(ground.ix * world.gridSizeM, ground.iy * world.gridSizeM)
       );
-    return { feature, cell, latlng, x, y };
+    return { feature, matches, cell, latlng, x, y };
   }
 
-  function create({ redraw, openGenus, aggregate }) {
+  function create({ hudCards, redraw, openGenus, aggregate }) {
     let scene, host, press, tap, card, active, raisedId;
     let revision = 0;
     const toast = (message) => window.showGridWildToast?.(message);
@@ -287,6 +338,8 @@
         });
       }
     }
+    const kindNames = { building: "Building", patch: "Patch", trail: "Trail", road: "Road",
+      path: "Path", survey: "Survey", niche: "Niche" };
     function inspect(hit) {
       close(false);
       if (!hit) return redraw();
@@ -294,46 +347,12 @@
       card = document.createElement("aside");
       card.id = "gwHereInspect";
       card.setAttribute("aria-label", "Inspect 3D map");
-      const head = block(card, "div", "", "head");
-      const copy = block(head, "div", "");
-      const { kind, value } = hit.feature || {};
-      const name = value?.title || value?.name;
-      const kindName = { building: "Building", patch: "Patch", trail: "Trail", road: "Road" }[kind];
-      const label = name && name !== "OSM building" ? name : kindName;
-      const height = value?.heightM ? " · " + Math.round(value.heightM) + " m" : "";
-      block(
-        copy,
-        "small",
-        kind
-          ? (label === kindName ? "" : kindName + " · ") +
-              (kind === "patch"
-                ? value.patch.source_label || value.patch.source || "GridWild"
-                : "OpenStreetMap") +
-              height
-          : "GridWild · Biodiversity"
-      );
-      block(copy, "strong", label || (hit.marker ? "My field records" : "Grid square"));
-      if (kind === "patch") {
-        button(head, "Details", () => {
-          const latest = raised();
-          window.GridWildPatches.locationPatches.details(
-            latest?.id === value.patch.id ? latest : value.patch
-          );
-        });
-      }
-      if (kind === "road" || kind === "trail") {
-        const path = window.GridWildPaths?.pathAtFeature?.(value.sourceFeature, hit.latlng);
-        if (path)
-          button(head, "Path details", () => {
-            close();
-            window.GridWildPaths.openPath(path);
-          });
-      }
-      button(head, "×", () => close(), "close").ariaLabel = "Close inspection";
+      const header = block(card, "div", "");
+      showFeature(header, hit);
       if (hit.cell) {
         scene.view.discovery?.appendRecords(card, hit.cell.key);
         const square = block(card, "div", "", "square");
-        if (kind) block(square, "small", "Ground square");
+        if (hit.feature) block(square, "small", "Ground square");
         const summary = block(square, "span", "Loading square records…");
         summary.setAttribute("role", "status");
         const links = block(card, "div", "", "links");
@@ -347,12 +366,84 @@
           },
           "primary"
         );
-        if (kind !== "patch") button(tools, "Raise patch", () => raise(hit));
+        const raiseButton = button(tools, "Raise patch", () => raise(hit), "raise");
+        raiseButton.hidden = hit.feature?.kind === "patch";
         button(tools, "Actions", () => actions(hit));
         loadSquare(hit, summary, links, revision);
       }
-      document.body.append(card);
+      hudCards.append(card);
       redraw();
+    }
+    // Switching features keeps the ground data and any pending request intact.
+    function showFeature(header, hit) {
+      header.replaceChildren();
+      const head = block(header, "div", "", "head");
+      const copy = block(head, "div", "");
+      const { kind, value } = hit.feature || {};
+      const name = value?.title || value?.name;
+      const kindName = kindNames[kind];
+      const source = { survey: value?.subtitle, niche: "GridWild", path: "Selected" }[kind];
+      const label = name && name !== "OSM building" ? name : kindName;
+      const height = value?.heightM ? " · " +
+        (window.GridWildUnits?.formatDistance(value.heightM) || Math.round(value.heightM) + " m") : "";
+      block(
+        copy,
+        "small",
+        kind
+          ? (label === kindName ? "" : kindName + " · ") +
+              (kind === "patch"
+                ? value.patch.source_label || value.patch.source || "GridWild"
+                : source || "OpenStreetMap") +
+              height
+          : "GridWild · Biodiversity"
+      );
+      block(copy, "strong", label || (hit.marker ? "My field records" : "Grid square"));
+      if (kind === "patch") {
+        if (scene.world.features && raisedId !== value.patch.id)
+          button(head, "Raise", () => raiseLocationPatch(value.patch, hit));
+        button(head, "Details", () => {
+          const latest = raised();
+          window.GridWildPatches.locationPatches.details(
+            latest?.id === value.patch.id ? latest : value.patch
+          );
+        });
+      }
+      if (kind === "niche")
+        button(head, "Details", () => window.GridWildLocalNiches.openNicheDetail(value.key));
+      if (kind === "survey")
+        button(head, "Details", () => window.GridWildQuests.openSurveyInfo(value.survey.id));
+      if (kind === "path")
+        button(head, "Path details", () => {
+          close();
+          window.GridWildPaths.showSelected();
+        });
+      if (kind === "road" || kind === "trail") {
+        const path = window.GridWildPaths?.pathAtFeature?.(value.sourceFeature, hit.latlng);
+        if (path)
+          button(head, "Path details", () => {
+            close();
+            window.GridWildPaths.openPath(path);
+          });
+      }
+      button(head, "×", () => close(), "close").ariaLabel = "Close inspection";
+      const others = hit.matches?.filter(f => f !== hit.feature &&
+        !(kind === "patch" && f.value.patch?.id === value.patch.id));
+      if (others?.length) {
+        const matches = block(header, "div", "", "matches");
+        matches.setAttribute("aria-label", "Also here");
+        for (const feature of others) {
+          const row = feature.value;
+          const type = kindNames[feature.kind];
+          const title = row.title || row.name;
+          const text = [type, row.subtitle, title && title !== type ? title : ""].filter(Boolean).join(" · ");
+          button(matches, text === label ? "Another " + type.toLowerCase() : text, () => {
+            hit.feature = feature;
+            card.querySelector(".raise")?.toggleAttribute("hidden", feature.kind === "patch");
+            showFeature(header, hit);
+            redraw();
+          });
+        }
+      }
     }
 
     function down(e, count) {
@@ -370,7 +461,9 @@
       press.timer = setTimeout(() => {
         if (!press || !host) return;
         press.held = true;
-        actions(pick(host, scene, x, y));
+        const hit = pick(host, scene, x, y);
+        if (hit?.latlng && scene.world.layers) window.GridWildHudActionMenu?.hapticFeedback?.();
+        actions(hit);
       }, 540);
     }
     function move(e) {
@@ -406,18 +499,40 @@
     function frame(nextHost, nextScene) {
       host = nextHost;
       scene = nextScene;
-      return { cell: active?.cell, raisedId };
+      if (active?.feature?.value.heightM && active.metric !== window.GridWildUnits?.metricEnabled()) {
+        active.metric = window.GridWildUnits?.metricEnabled();
+        showFeature(card.firstElementChild, active);
+      }
+      if (active && scene.world.features) {
+        const world = scene.world;
+        const visible = ({ kind, value }) => {
+          if (kind === "survey") return world.features.surveys.some(row =>
+            row.survey.id === value.survey.id && row.kind === value.kind);
+          if (kind === "path") return world.features.paths.some(row => row.line === value.line);
+          if (kind === "niche") return world.detail.lightweightMotion ||
+            world.niches.some(row => row.key === value.key);
+          if (kind === "patch") return window.GridWildPatches.isVisible();
+          return true;
+        };
+        if (active.feature && !visible(active.feature)) close(false);
+        else if (active.matches?.some(match => !visible(match))) {
+          active.matches = active.matches.filter(visible);
+          showFeature(card.firstElementChild, active);
+        }
+      }
+      return { cell: active?.cell, raisedId,
+        nicheKey: active?.feature?.kind === "niche" ? active.feature.value.key : null };
     }
-    function raiseLocationPatch(patch) {
+    function raiseLocationPatch(patch, hit) {
       if (!host || !scene || !patch?.id) return false;
       window.GridWildPatches.locationPatches.raise(patch, { preserveHereView: true });
       raisedId = patch.id;
-      inspect({ feature: { kind: "patch", value: { patch, title: patch.name || patch.title || "Patch" } } });
+      inspect({ ...hit, feature: { kind: "patch", value: { patch, title: patch.name || patch.title || "Patch" } } });
       return true;
     }
-    return { frame, stop, cancel, down, move, up, raised, close, raiseLocationPatch };
+    return { frame, stop, cancel, down, move, up, raised, close, raiseLocationPatch, currentScene: () => scene };
   }
-  const api = { create, groundAt, intersect };
+  const api = { create, groundGrid, groundAt, intersect };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereInteractions = api;
 })();

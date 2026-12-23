@@ -1021,6 +1021,7 @@
 
   window.GridWildHudActionMenu = {
     bind,
+    hapticFeedback,
     close: closeMenu,
     openMenu,
     openFieldNote: openFieldNoteModal,

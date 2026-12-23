@@ -1710,8 +1710,8 @@
           ${discoveryAvailable ? layerToggle("toggleDiscoveryHints", "Discovery hints", "In full-screen 3D, suggest a genus recorded in your GPS square that is missing from the iNaturalist history saved on this device. At most once a minute. Tap to open the Field Guide.", discovery.hints) : ""}
           ${layerToggle("togglePoints", "Show points", "Draws a dot for each loaded iNaturalist observation. Tap a dot for its name and date. Turn on Live iNat to fetch observations as you move the map.")}
           ${layerToggle("toggleHeat", "Show heat", "Colors the grid using your selected lens. Turn it off to see the base map more clearly without changing lenses.", true)}
-          ${layerToggle("toggleSuperchunkHeat", "Coarse median heat", "Groups nearby squares into larger blocks so broader patterns stand out. GridWild does this automatically when you zoom out. Zoom in to choose for yourself.")}
-          ${layerToggle("toggleLinesOnTop", "Lines on top", "Draws roads, trails, streams, shorelines, and park and habitat outlines above the heat on the main map. Area colors stay underneath. Zoom in to see more detail.", true)}
+          ${layerToggle("toggleSuperchunkHeat", "Coarse median heat", "Groups heat colors into larger blocks. This happens automatically when you zoom out in 2D. Full-screen 3D only groups colors when you switch this on. You can still inspect individual squares.")}
+          ${layerToggle("toggleLinesOnTop", "Lines on top", "Draws roads, trails, streams, shorelines, and park and habitat outlines above the heat. Turn it off to soften map lines in 3D. Selected paths and quest directions stay clear.", true)}
           ${layerToggle("toggleOsmBuildings", "Buildings / Roofs", "Shows building footprints and other mapped features over the grid. Zoom in to see individual roofs.", true)}
           ${layerToggle("toggleSurveyView", "Survey view", "Shows the boundaries, paths and markers of visible surveys. Hiding them keeps you enrolled in any surveys you’ve joined.", true)}
           ${layerToggle("toggleSmartQuestRoute", "Smart quest route", "Sends your position and quest target to a routing service to find a walking route. When this is off or a route is unavailable, a straight line points toward the target.", true)}
@@ -2260,6 +2260,7 @@
       linesOnTop.dataset.bound = "true";
       linesOnTop.addEventListener("change", () => {
         window.__gwState.osmLinesOnTop = linesOnTop.checked;
+        window.dispatchEvent(new Event("gridwild:linesontopchange"));
         window.saveUIState?.();
         window.GridWildOsmFeaturesLayer?.scheduleRender();
       });

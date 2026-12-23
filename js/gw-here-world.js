@@ -708,7 +708,7 @@
         metrics,
         heat: input.heat(item),
         selected: input.selected(item),
-        fog: input.fog(key)?.state,
+        fog: input.fog(key, ix, iy)?.state,
         osm,
         tree
       };

@@ -56,7 +56,7 @@
     </g>`;
   }
 
-  function create(toGrid) {
+  function create(toGrid, hudCards) {
     let hud, arrow, title, text, action;
     let state, overlay, previousBounds, previousTarget, dirty = true;
     const projected = new WeakMap();
@@ -106,7 +106,7 @@
         else window.GridWildDraftObservations?.startCaptureForNewObservation?.();
       };
       document.body.classList.add("gw-here-guiding");
-      document.body.appendChild(hud);
+      hudCards.prepend(hud);
     }
 
     function updateHud() {

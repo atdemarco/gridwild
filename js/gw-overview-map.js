@@ -11,6 +11,7 @@
   let baseLayer = null;
   let baseLayerTimer = null;
   let viewportRect = null;
+  let hereView = null;
   let patchLayer = null;
   let userDot = null;
   let userAccuracy = null;
@@ -162,6 +163,25 @@
         filter: drop-shadow(0 0 3px rgba(255,216,90,0.36));
       }
 
+      .gw-overview-camera {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 1;
+        pointer-events: none;
+      }
+      .gw-overview-shell.has-camera:not(.is-expanded) .gw-overview-title {
+        display: none;
+      }
+      .gw-overview-shell.has-camera #gwOverviewMap {
+        cursor: grab;
+        touch-action: none;
+      }
+      .gw-painting-3d .gw-overview-shell.has-camera #gwOverviewMap {
+        cursor: default;
+      }
+
       .gw-overview-patch-inat {
         filter: drop-shadow(0 0 3px rgba(125,223,255,0.38));
       }
@@ -228,7 +248,7 @@
     shell.innerHTML = `
       <div class="gw-overview-title">Field Map</div>
       <button class="gw-overview-minimize" type="button" aria-label="Close expanded field map" title="Close">&times;</button>
-      <div id="gwOverviewMap"></div>
+      <div id="gwOverviewMap" aria-label="Field Map"></div>
     `;
 
     document.body.appendChild(shell);
@@ -351,6 +371,35 @@
     return clamp(mainZoom - OVERVIEW_ZOOM_OFFSET, MIN_OVERVIEW_ZOOM, MAX_OVERVIEW_ZOOM);
   }
 
+  // Reuse the inset, basemap cache and drag lifecycle. Orbit and pitch changes
+  // update the SVG alone and never ask Leaflet to redraw the basemap.
+  function showHereView(scene) {
+    if (!overviewMap || !window.GridWildHereFieldMap) return;
+    if (!hereView) {
+      overviewMap.dragging.disable();
+      viewportRect.hidden = true;
+      hereView = window.GridWildHereFieldMap.create(overviewMap, {
+        begin(yaw) {
+          window.GridWildHerePanel?.beginFieldMapPan(yaw);
+          beginOverviewDrag();
+        },
+        move: moveMainCenter,
+        end: endOverviewDrag
+      });
+      syncFromMainMap();
+    }
+    hereView.update(scene);
+  }
+
+  function hideHereView() {
+    if (!hereView) return;
+    hereView.stop();
+    hereView = null;
+    viewportRect.hidden = false;
+    overviewMap.dragging.enable();
+    syncFromMainMap();
+  }
+
   function sizeViewportRect() {
     const scale = overviewMap.getZoomScale(overviewMap.getZoom(), map.getZoom());
     const size = map.getSize();
@@ -375,8 +424,12 @@
 
   function followOverviewDrag() {
     if (!draggingOverview) return;
+    moveMainCenter(overviewMap.getCenter());
+  }
+
+  function moveMainCenter(center) {
     // panTo/setView would fire moveend and reload the HUD for every pointer move.
-    centerMapPane(map, overviewMap.getCenter());
+    centerMapPane(map, center);
     map.fire("move");
   }
 
@@ -384,15 +437,19 @@
     if (!draggingOverview) return;
     draggingOverview = false;
     map.fire("moveend");
+    if (hereView) scheduleSync();
   }
 
   function syncFromMainMap() {
     if (!overviewMap || draggingOverview) return;
 
-    const center = map.getCenter();
-    overviewMap.setView(center, getOverviewZoom(), { animate: false });
+    const center = hereView ? (userDot?.getLatLng() || overviewMap.getCenter()) : map.getCenter();
+    const zoom = getOverviewZoom();
+    if (!hereView || overviewMap.getZoom() !== Math.round(zoom) || !overviewMap.getCenter().equals(center))
+      overviewMap.setView(center, zoom, { animate: false });
     centerMapPane(overviewMap, center);
-    sizeViewportRect();
+    if (hereView) hereView.draw();
+    else sizeViewportRect();
     renderPatchLayer();
   }
 
@@ -510,6 +567,7 @@
     if (!overviewMap) return;
 
     const latlng = [lat, lng];
+    if (hereView) scheduleSync();
 
     if (!userDot) {
       const icon = L.divIcon({
@@ -545,6 +603,8 @@
 
   window.GridWildOverviewMap = {
     init,
+    showHereView,
+    hideHereView,
     syncFromMainMap,
     updateUserLocation
   };

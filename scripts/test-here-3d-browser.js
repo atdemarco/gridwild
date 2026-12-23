@@ -8,11 +8,17 @@
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
+// --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
+// --features checks visible 3D patch, path, survey and niche interactions.
+// --roads compares projected road surfaces with the --no-roads fallback.
+// --selection checks 3D paint, erase, 2D handoff and GPS return.
+// --field-map checks the explorer-centered 3D inset and expanded map.
 // --presence tests the real presence bridge against synthetic signed-in responses.
 // --discovery checks personal pins, GPS entry hints, path and patch controls.
 // --distance exercises the settings slider and bounded full-screen tile requests.
 // --life compares the fine HUD and Here after a live change to Dominant Life.
 // --scales checks the richness and breadth ramps, plus cached 3D life groups.
+// --analytical compares nearby and distant 3D cells to the fine 2D analytical lenses.
 // --compass checks Android readings in the shared HUD and Here camera.
 // --interactive checks full-screen picking and actions with the same simulator.
 // The local walk simulator reads public map tiles and uses a disposable account.
@@ -27,7 +33,14 @@ const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const walking = process.argv.includes("--walking");
 const hudSwitch = process.argv.includes("--switch");
+const analytical = process.argv.includes("--analytical");
 const quests = process.argv.includes("--quests");
+const cards = process.argv.includes("--cards");
+const features = process.argv.includes("--features");
+const roads = process.argv.includes("--roads");
+const layers = process.argv.includes("--layers");
+const selection = process.argv.includes("--selection");
+const fieldMap = process.argv.includes("--field-map");
 const presence = process.argv.includes("--presence");
 const discovery = process.argv.includes("--discovery");
 const compass = process.argv.includes("--compass");
@@ -94,7 +107,7 @@ function probe(source, name) {
           }
         }
       }
-      herePanelOpen = hereMap3dEnabled = true;
+      herePanelOpen = true;
       hereMap3dImmersed = mode === "immersive";
       hereMap3dYawOffsetDeg = yaw;
       hereMap3dPitchDeg = pitch;
@@ -127,7 +140,10 @@ async function main() {
       viewport: { width: 390, height: 844 }
     });
     const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("pageerror", (e) => {
+      if (!errors.length) console.error(e);
+      errors.push(e.message);
+    });
     await page.route("**/*", (r) =>
       r
         .request()
@@ -148,20 +164,58 @@ async function main() {
     if (webgl) params.set("here3d", "webgl");
     if (process.argv.includes("--no-presence")) params.set("presence3d", "off");
     if (process.argv.includes("--no-discovery")) params.set("discovery3d", "off");
-    if (!hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (process.argv.includes("--no-features")) params.set("features3d", "off");
+    if (process.argv.includes("--no-layers")) params.set("layers3d", "off");
+    if (process.argv.includes("--no-roads")) params.set("roads3d", "off");
+    if (!roads && !layers && !features && !fieldMap && !selection && !cards && !analytical && !hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (roads) {
+      await require("./walk-simulator/test-here-roads")(page, webgl, params.has("roads3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (layers) {
+      await require("./walk-simulator/test-here-layers")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (features) {
+      await require("./walk-simulator/test-here-features")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (fieldMap) {
+      await require("./walk-simulator/test-here-field-map")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (selection) {
+      await require("./walk-simulator/test-hud-selection")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (cards) {
+      await require("./walk-simulator/test-hud-cards")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (analytical) {
+      await require("./walk-simulator/test-analytical-heat")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (hudSwitch) {
       await require("./walk-simulator/test-hud-switch")(page, webgl);
       assert.deepEqual(errors, []);
       return;
     }
     await page.evaluate(() => GridWildHerePanel.open());
-    await page.waitForSelector("#gwHereMap3dToggle", { state: "attached" });
-    await page.evaluate(() => document.getElementById("gwHereMap3dToggle").click());
+    await page.waitForSelector("#gwHereMap.is-3d svg");
+    assert.equal(await page.locator("#gwHereMap3dToggle").count(), 0);
     await page.waitForSelector("[data-here-3d-immerse]", { state: "attached" });
     assert.equal(await page.locator("[data-here-3d-expand]").count(), 0);
     await page.evaluate(() => document.querySelector("[data-here-3d-immerse]").click());
@@ -233,29 +287,9 @@ async function main() {
         window.lifeWorld?.cells.some((cell) => breadth ? cell.metrics?.iconic_n > 0 :
           cell.metrics?.dominant_iconic === "Plantae"), scales
       );
-      const result = await page.evaluate(() => {
-        const world = window.lifeWorld;
-        const chunks = [...new Set(window.__gwMetadataShardCache.values())];
-        const { items } = window.collectMetadataFilteredHeatItems(chunks, world.groundBounds);
-        const expected = new Map(items.map(({ key, metrics }) => [key, window.metricsToFill(metrics).fillColor]));
-        const groups = new Set(items.map(({ metrics }) =>
-          window.__gwState.activeLens === "breadth" ? metrics.iconic_n : metrics.dominant_iconic));
-        let near = 0, outer = 0, wrong = 0;
-        function compare(ix, iy, heat) {
-          if (!heat?.heatVisible) return false;
-          const key = ix + "," + iy;
-          if (expected.get(key) !== heat.fillColor) wrong++;
-          expected.delete(key);
-          return true;
-        }
-        for (const { ix, iy, heat } of world.cells) if (compare(ix, iy, heat)) near++;
-        for (const { ix, iy } of world.distance.heat) {
-          if (compare(ix, iy, world.distance.read(ix, iy)?.heat)) outer++;
-        }
-        return { near, outer, wrong, missing: expected.size, groups: [...groups] };
-      });
+      const result = await page.evaluate(require("./walk-simulator/test-analytical-heat").compareHeat);
       console.log({ webgl, ...result });
-      assert.ok(result.groups.length >= 2 && result.near > 0 && result.outer > 0);
+      assert.ok(result.groups >= 2 && result.near > 0 && result.outer > 0);
       assert.equal(result.wrong, 0);
       assert.equal(result.missing, 0);
       assert.deepEqual(errors, []);

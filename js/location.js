@@ -51,6 +51,8 @@ function removeGpsAccuracyCircle() {
   accuracyCircle = null;
 }
 
+window.gridWildGpsRadius = accuracyMeters => Math.max(accuracyMeters || 0, 5);
+
 function syncGpsAccuracyCircle(latlng, accuracyMeters) {
   if (!gpsCircleEnabled()) {
     removeGpsAccuracyCircle();
@@ -59,13 +61,13 @@ function syncGpsAccuracyCircle(latlng, accuracyMeters) {
 
   if (!accuracyCircle) {
     accuracyCircle = L.circle(latlng, {
-      radius: Math.max(accuracyMeters || 0, 5)
+      radius: window.gridWildGpsRadius(accuracyMeters)
     }).addTo(map);
     return;
   }
 
   accuracyCircle.setLatLng(latlng);
-  accuracyCircle.setRadius(Math.max(accuracyMeters || 0, 5));
+  accuracyCircle.setRadius(window.gridWildGpsRadius(accuracyMeters));
 }
 
 function timeLocationVerbose(label, fn, detail = null) {

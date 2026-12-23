@@ -110,10 +110,19 @@ async function ensureGridWildHerePanelLoaded() {
     loadGridWildScript("js/gw-here-landscape.js"),
     loadGridWildScript("js/gw-here-walk.js").catch(() => null),
     loadGridWildScript("js/gw-here-distance.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("roads3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-roads.js").catch(() => null),
     loadGridWildScript("js/gw-here-navigation.js").catch(() => null),
     new URLSearchParams(window.location.search).get("discovery3d") === "off"
       ? null : loadGridWildScript("js/gw-here-discovery.js").catch(() => null),
     loadGridWildScript("js/gw-here-interactions.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("layers3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-layers.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("features3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-features.js").catch(() => null),
+    loadGridWildScript("js/gw-here-selection.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("fieldmap3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-field-map.js").catch(() => null),
     // The character is optional. Here can still use its original marker offline.
     loadGridWildScript("js/gw-here-character.js").catch(() => null),
     new URLSearchParams(window.location.search).get("presence3d") === "off"
@@ -1837,6 +1846,7 @@ window.GridWildHudCoarseHeatControl = (function () {
     window.__gwState = window.__gwState || {};
     window.__gwState.coarseHeatBinSize = Math.max(2, Math.min(64, Math.round(Number(value) || 8)));
     localStorage.setItem("gwCoarseHeatBinSize", String(window.__gwState.coarseHeatBinSize));
+    window.dispatchEvent(new Event("gridwild:coarsebinsizechange"));
 
     try {
       const state = JSON.parse(localStorage.getItem("gw_ui_state") || "{}");
@@ -1882,7 +1892,8 @@ window.GridWildHudCoarseHeatControl = (function () {
       real.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    realCheckbox()?.addEventListener("change", sync);
+    // Read the user's choice after the sidebar has committed the new manual state.
+    realCheckbox()?.addEventListener("change", () => window.queueMicrotask(sync));
     binButton()?.addEventListener("click", promptForBinSize);
     window.addEventListener("DOMContentLoaded", () => setTimeout(sync, 0));
     setTimeout(sync, 0);
