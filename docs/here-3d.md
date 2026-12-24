@@ -131,7 +131,7 @@ the distant 3D lines are unchanged.
 
 Widths are estimates by road class, scaled for latitude. They do not
 establish lane counts, sidewalk availability or public access. Sidewalks
-are never inferred from streets. The renderer projects rounded segments
+are never inferred from streets. The renderer projects ground-width strips
 within the existing feature budgets and paints curbs before pavement so
 adjoining roads meet cleanly. Tunnels use dashed lines beneath the ground
 network and bridges draw last. Solid pavement covers heat beneath it.
@@ -139,8 +139,8 @@ Turning off Lines on top softens the group when heat is active.
 
 Run `node scripts/test-here-3d-browser.js --roads` with the simulator's
 Chrome setup. Add `--webgl` for the GPU terrain backend or `--no-roads`
-to test fallback. The two timing columns compare the line and surface
-renderers on the same camera angles. They measure synchronous updates,
+to test fallback. By default the two timing columns compare the 12A and
+12G.5 surfaces on the same camera angles. They measure synchronous updates,
 excluding browser paint and compositing. Set `GW_ROAD_PREVIEW` to a file
 prefix to save walking, overview and close-up screenshots.
 
@@ -239,8 +239,8 @@ Both renderers use the same heights for the grid and ground picking. Solar
 or lunar direction shades the existing ground mesh. Building density shifts
 earth tones toward stone. Mapped woods, grass, parks and farmland receive
 different washes. At walking zoom, up to 56 small marks share two SVG paths.
-Motion frames skip those marks. A visible non-bridge road or trail can gain
-a midpoint at a crest or dip, capped at 12 extra bends in Here and 36 in
+Motion frames skip those marks. A visible ground road or trail can gain
+samples at crests or dips, capped at 12 extra bends in Here and 36 in
 full screen. This pass adds no terrain tiles or animation loop.
 
 In the walking simulator, compare `?walkSite=creek&hills=1` with
@@ -400,6 +400,41 @@ Limits are four names in the inset and nine in full screen.
 
 Run `node scripts/test-here-3d-browser.js --labels --webgl` and repeat
 without `--webgl` for SVG. Use `--switch --classic-labels` to check rollback.
+
+## Phase 12G.4 · Full-screen landscape framing
+
+When the viewport is wider than tall, the 3D camera widens its horizontal
+field of view. It transitions smoothly from square framing to a focal length
+based on screen height at aspect ratios of 1.5 and above. At normal walking
+zoom that leaves about a fifth of a typical phone screen for the sky on flat
+ground. Short screens lift the explorer slightly to clear the camera button.
+Manual zoom, tilt and heading keep their existing values through rotation.
+Portrait and the Here inset retain the original 52° field of view.
+
+Both renderers, ground picking, two-finger panning and the Field Map cone
+use the same camera settings. Framing doesn't increase the terrain cell or
+tile budgets. Use `?framing3d=classic` for the earlier width-based camera.
+Run `node scripts/test-here-3d-browser.js --framing --webgl`, repeat without
+`--webgl` for SVG, or append `--classic-framing` to compare the previous view.
+
+## Phase 12G.5 · Road intersections and slopes
+
+In both 3D views, streets cover ordinary paths at the same level. Mapped
+sidewalks use the pale walkway surface. A mapped crossing gets a translucent
+band. This is a map symbol and says nothing about paint or right of way.
+Path highlights and inspection targets retain their original feature IDs.
+
+Major road markings pause at shared vertices with three or more distinct
+directions in the same road layer. A visual overlap alone cannot create a
+junction. Gaps in the source geometry can still leave markings uninterrupted.
+Roads share projected edges at bends and split at gaps and tight reversals.
+Long visible ground segments also check the two quarter points for hills
+that cancel at the midpoint. Bridges and tunnels skip this subdivision.
+The limits on geometry and tile requests stay the same.
+
+Compare `?junctions3d=classic` with the default at Rabaut Park or use
+`?walkSite=creek&hills=1` for synthetic slopes. Append `--classic-junctions`
+to the roads browser test to check the rollback.
 
 ## Landscape style
 

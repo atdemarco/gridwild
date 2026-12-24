@@ -33,6 +33,8 @@
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const optimizeCamera = new URLSearchParams(window.location.search).get("camera3d") !== "classic";
+  const adaptFraming = new URLSearchParams(window.location.search).get("framing3d") !== "classic";
+  const refineRoads = new URLSearchParams(window.location.search).get("junctions3d") !== "classic";
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
     ? null : window.GridWildHereInteractions?.create({
         hudCards,
@@ -2338,7 +2340,7 @@
       niches: lightweightMotion ? [] : overlappingNiches(renderBounds, features)
     });
     if (layers) world.layers = layers.prepare(world, flags, showHeat);
-    world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, latitude);
+    world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, latitude, refineRoads);
     if (features) {
       world.features = features.prepare(world, point => latLngToGridPoint(point, gridSizeM), featureLatLngBounds);
     }
@@ -2385,7 +2387,17 @@
     // The HUD scale is already bounded. Only a deliberate zoom-out adds tilt.
     const zoom = manualZoom / hudFov.scale;
     const screenScale = immersive ? Math.min(window.innerWidth / w, window.innerHeight / h) : null;
-    return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg, classicBuildings, optimizeCamera, screenScale };
+    const view = { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg, classicBuildings, optimizeCamera, screenScale };
+    if (adaptFraming && immersive && w > h) {
+      // At walking zoom the normal horizon lands around one fifth of the
+      // screen. Ease out of square framing, then expand sideways with width.
+      const blend = smoothStep01((w / h - 1) / 0.5);
+      const focal = h * ((0.5 / Math.tan(degToRad(view.fovDeg / 2))) * (1 - blend) + 0.86 * blend);
+      view.fovDeg = 2 * Math.atan(w / (2 * focal)) * 180 / Math.PI;
+      // Keep the explorer's feet above the camera button on short screens.
+      view.targetRatio = clamp(1 - 119 / window.innerHeight, 0.5, 0.62);
+    }
+    return view;
   }
 
   // The optional backend owns one context across inset, expanded and immersed views.

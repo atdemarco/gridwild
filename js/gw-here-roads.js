@@ -3,9 +3,15 @@
   "use strict";
 
   // Nominal widths in ground metres for visual hierarchy, not surveyed boundaries.
-  function style(feature) {
-    const highway = feature.sourceFeature?.tags?.highway;
+  function style(feature, refine = true) {
+    const tags = feature.sourceFeature?.tags;
+    const highway = tags?.highway;
     if (feature.cls === "trail") {
+      // Vector tiles use kind_detail as highway. Raw OSM also uses footway subtypes.
+      if (refine && (highway === "crossing" || tags?.footway === "crossing" || tags?.cycleway === "crossing"))
+        return { type: "crossing", width: 2.2 };
+      if (refine && highway === "sidewalk")
+        return { type: "walkway", width: 1.8, fill: "#e4cdaa" };
       if (highway === "footway" || highway === "steps" || highway === "cycleway")
         return { type: "walkway", width: highway === "cycleway" ? 2.5 : 1.8, fill: "#e4cdaa" };
       return { type: "trail", width: highway === "track" ? 2.8 : 1.45, fill: "#c28e52" };
@@ -33,16 +39,123 @@
       "L" + vertex(a, -1) + "C" + vertex(a, -1, -end) + " " + vertex(a, 1, -end) + " " + vertex(a, 1) + "Z";
   }
 
-  function radiusCells(feature, meters, width = style(feature).width) {
+  // Vegetation calls this without a width. Keep its existing exclusion zones
+  // independent of how we style crossings and sidewalks in the renderer.
+  function radiusCells(feature, meters, width = style(feature, false).width) {
     return Math.min(1.6, width / (2 * meters));
   }
 
-  function prepare(gridSizeM, latitude = 0) {
+  function connected(a, b) {
+    return Math.abs(a.ix - b.ix) < 1e-6 && Math.abs(a.iy - b.iy) < 1e-6;
+  }
+
+  // Share the projected shoulders at bends and terrain samples. Split the
+  // strip at gaps, hairpins and short corners where a miter would fold back.
+  function strip(parts, radius, project, lift, flatEnds) {
+    if (!flatEnds && parts.length === 1) return ribbon(parts[0].a, parts[0].b, radius, project, lift);
+    function vertex(p, x, y) {
+      const q = project({ix: p.ix + x * radius, iy: p.iy + y * radius}, lift);
+      return q.x.toFixed(1) + " " + q.y.toFixed(1);
+    }
+    function cap(p, x, y) {
+      if (flatEnds) return "L" + vertex(p, y, -x);
+      return "C" + vertex(p, -y + 4*x/3, x + 4*y/3) + " " +
+        vertex(p, y + 4*x/3, -x + 4*y/3) + " " + vertex(p, y, -x);
+    }
+    let d = "", left, right, start, prev;
+    function finish() {
+      if (!prev) return;
+      const {b, x, y} = prev;
+      d += left + "L" + vertex(b, -y, x) + cap(b, x, y) + right + start + "Z";
+    }
+    for (const {a,b} of parts) {
+      const dx = b.ix - a.ix, dy = b.iy - a.iy, length = Math.hypot(dx, dy);
+      if (length < 1e-6) continue;
+      const x = dx / length, y = dy / length;
+      const dot = prev && prev.x*x + prev.y*y;
+      if (prev && connected(prev.b, a) && dot > -0.4 &&
+          radius * Math.abs(prev.x*y - prev.y*x) <= Math.min(length,prev.length) * (1+dot) / 2) {
+        const nx = -(prev.y+y)/(1+dot), ny = (prev.x+x)/(1+dot);
+        left += "L" + vertex(a, nx, ny);
+        right = "L" + vertex(a, -nx, -ny) + right;
+      } else {
+        finish();
+        left = "M" + vertex(a, -y, x);
+        right = "L" + vertex(a, y, -x);
+        start = flatEnds ? "" : cap(a, -x, -y);
+      }
+      prev = { b, x, y, length };
+    }
+    finish();
+    return d;
+  }
+
+  // Only shared ground vertices with at least three distinct arms are
+  // junctions. Never join projected crossings or duplicate tile fragments.
+  function junctionMarks(project) {
+    const nodes = new Map(), lines = [];
+    function arm(p, q, layer, radius) {
+      const key = layer + ":" + p.ix.toFixed(5) + ":" + p.iy.toFixed(5);
+      let node = nodes.get(key);
+      if (!node) nodes.set(key, node = {arms: new Set(), radius});
+      const angle = Math.atan2(q.iy-p.iy, q.ix-p.ix);
+      node.arms.add(Math.round((angle / (2*Math.PI) + 1) * 360) % 360);
+      node.radius = Math.max(radius, node.radius);
+      return node;
+    }
+    function add(feature, parts, radius, lift, tier) {
+      const layer = (feature.isBridge ? "b" : "g") + (feature.sourceFeature?.tags?.layer || 0);
+      const segments = [];
+      for (const {a,b} of parts) {
+        if (connected(a,b)) continue;
+        const from = arm(a,b,layer,radius), to = arm(b,a,layer,radius);
+        if (feature.cls === "major") segments.push({a,b,from,to,length:Math.hypot(b.ix-a.ix,b.iy-a.iy)});
+      }
+      if (segments.length) lines.push({segments, lift, tier, radius});
+    }
+    function gap(node) {
+      return node.arms.size >= 3 ? node.radius * 1.5 : 0;
+    }
+    function render() {
+      for (const {segments, lift, tier, radius} of lines) {
+        // Trim whole runs so a gap can span several short terrain samples.
+        let d = "";
+        for (let i = 0; i < segments.length;) {
+          const start = gap(segments[i].from);
+          let end = i, total = segments[i].length;
+          while (segments[end].to === segments[end+1]?.from && !gap(segments[end].to)) {
+            total += segments[++end].length;
+          }
+          const stop = total - gap(segments[end].to);
+          let offset = 0;
+          for (; i <= end; i++) {
+            const {a,b,length} = segments[i];
+            const token = t => {
+              const p = project({ix:a.ix+(b.ix-a.ix)*t, iy:a.iy+(b.iy-a.iy)*t},lift);
+              return p.x.toFixed(1) + " " + p.y.toFixed(1);
+            };
+            if (stop-start >= radius && offset+length > start && offset < stop) {
+              if (offset <= start) d += "M" + token((start-offset)/length);
+              d += "L" + token(Math.min(1, (stop-offset)/length));
+            }
+            offset += length;
+          }
+        }
+        if (d) tier.marks += '<path data-road-mark="" d="' + d +
+          '" fill="none" stroke-width=".7" stroke="#ffe2a1" stroke-dasharray="4 3"/>';
+      }
+      lines.length = 0;
+    }
+    return {add, render};
+  }
+
+  function prepare(gridSizeM, latitude = 0, refine = true) {
     const meters = gridSizeM * Math.cos(latitude * Math.PI / 180);
     if (!(meters > 0)) return null;
 
     return function frame(project, muted, zoom, water, colors) {
-      const tiers = Array.from({ length: 4 }, () => ({ edges: "", fills: "", marks: "" }));
+      const tiers = Array.from({ length: 4 }, () => ({ edges: "", fills: "", marks: "", crossings: "" }));
+      const marks = refine && zoom >= 0.65 && junctionMarks(project);
       let tunnels = "", hints = "";
 
       function add(feature, ref, parts, center, lift, highlight) {
@@ -51,21 +164,27 @@
           tunnels += group + '<path data-center d="' + center +
             '" fill="none" stroke="#594c43" stroke-width="2.4" stroke-dasharray="3 2"/></g>';
         } else {
-          const { type, width, fill: base } = style(feature);
+          const { type, width, fill: base } = style(feature, refine);
           const fill = colors?.[type] || base;
           const radius = radiusCells(feature, meters, width);
-          let d = "";
-          for (const { a, b } of parts) d += ribbon(a, b, radius, project, lift);
+          let d = refine ? strip(parts, radius, project, lift, type === "crossing") : "";
+          if (!refine) for (const { a, b } of parts) d += ribbon(a, b, radius, project, lift);
           if (!d) return;
           const pedestrian = type !== "pavement";
           const tier = tiers[(feature.isBridge ? 2 : 0) + Number(pedestrian)];
-          tier.edges += d;
-          tier.fills += group + '<path data-surface="' + type + '" d="' + d +
-            '" fill="' + fill + '" stroke="' + fill + '" stroke-width=".35"/></g>';
-          if (zoom >= 0.65 && (feature.cls === "major" || type === "trail")) {
-            const paint = pedestrian ? 'stroke="#f6db99" stroke-dasharray="1 2.3"' :
-              'stroke="#ffe2a1" stroke-dasharray="4 3"';
-            tier.marks += '<path d="' + center + '" fill="none" stroke-width=".7" ' + paint + '/>';
+          if (type === "crossing") {
+            tiers[feature.isBridge ? 2 : 0].crossings += group + '<path data-surface="crossing" d="' +
+              d + '" fill="#fff1ce" fill-opacity=".35"/></g>';
+          } else {
+            tier.edges += d;
+            tier.fills += group + '<path data-surface="' + type + '" d="' + d +
+              '" fill="' + fill + '" stroke="' + fill + '" stroke-width=".35"/></g>';
+            if (marks && !pedestrian) marks.add(feature, parts, radius, lift, tier);
+            else if (zoom >= 0.65 && (feature.cls === "major" || type === "trail")) {
+              const paint = pedestrian ? 'stroke="#f6db99" stroke-dasharray="1 2.3"' :
+                'stroke="#ffe2a1" stroke-dasharray="4 3"';
+              tier.marks += '<path d="' + center + '" fill="none" stroke-width=".7" ' + paint + '/>';
+            }
           }
         }
         if (highlight) {
@@ -77,8 +196,13 @@
 
       function render() {
         let result = tunnels;
-        for (const [i, tier] of tiers.entries()) {
-          if (!tier.edges) continue;
+        if (marks) marks.render();
+        for (const i of refine ? [1,0,3,2] : [0,1,2,3]) {
+          const tier = tiers[i];
+          if (!tier.edges) {
+            result += tier.crossings;
+            continue;
+          }
           // Draw every curb before any pavement so intersections have no interior seams.
           const path = '<path fill="none" d="' + tier.edges + '"';
           if (water && i >= 2) {
@@ -87,13 +211,13 @@
           result += path + ' stroke="#514537" stroke-width="' + [2.6, 1.55, 4, 2.5][i] + '"/>';
           if (water && i >= 2) result += path + ' stroke="#f5e0b4" stroke-width="' + (i === 2 ? 2.55 : 1.6) + '"/>';
           else if (i % 2 === 0) result += path + ' stroke="#ddccac" stroke-width="1.65"/>';
-          result += tier.fills + tier.marks;
+          result += tier.fills + tier.marks + tier.crossings;
         }
         return result ? '<g data-layer="road-surfaces" stroke-linejoin="round"' + muted + '>' +
           result + '</g>' + hints : "";
       }
 
-      return { add, render };
+      return { add, render, refine };
     };
   }
 

@@ -790,6 +790,12 @@ test("Terrain keeps ground picking aligned and only bends a long road over a vis
   const bend = y => world.terrain.bend(segment, {x:10,y:30}, {x:90,y:30}, () => ({x:50,y}), 0);
   assert.equal(bend(30.2), null);
   assert.deepEqual(bend(36).mid, point(0,0));
+  // A crest then a dip can cancel exactly at the midpoint.
+  const rolling = budget => world.terrain.bend({a:point(-8,0), b:point(8,0)},
+    {x:0,y:0}, {x:80,y:0}, p => ({x:40+p.ix*5, y:p.ix === 4 ? 6 : p.ix === -4 ? -6 : 0}), 0, budget);
+  assert.equal(rolling(2), null);
+  assert.equal(rolling(3).first.p.y, -6);
+  assert.equal(rolling(3).last.p.y, 6);
   segment.b = point(-2,0);
   assert.equal(bend(36), null);
 });
@@ -1189,6 +1195,24 @@ test("3D paint traces all crossed cells, including negative indices and exact co
   assert.deepEqual(stroke([2.5, 1.6], [-0.5, 0.1]), expected.reverse());
 });
 
+test("a wide camera keeps the WebGL center, taps and sideways two-finger pans aligned", () => {
+  const world = build(fixture());
+  const focus = point(0.35, 0.45);
+  const view = { w: 688, h: 260, headingDeg: 35, pitchDeg: 48, zoom: 1, fovDeg: 114,
+    targetRatio: 0.59, walk: { focus } };
+  const camera = projection(world, view);
+  const layer = {};
+  render(world, view, layer);
+  assert.equal(layer.camera.focal, camera.focal);
+  assert.equal(layer.camera.targetScreenY, view.h * view.targetRatio);
+  const delta = walk.pan(view, camera.cameraDepth, 70, 0, view.w);
+  const p = camera.project(focus.ix + delta.ix, focus.iy + delta.iy, 0);
+  assert.ok(Math.abs(p.x - (view.w / 2 - 70)) < 1e-6);
+  assert.ok(Math.abs(p.y - camera.targetScreenY) < 1e-6);
+  const tapped = groundAt({ ...world, cells: [point(-5, -5), point(5, 5)] }, camera.project, p);
+  assert.ok(Math.hypot(tapped.ix - focus.ix - delta.ix, tapped.iy - focus.iy - delta.iy) < 1e-6);
+});
+
 test("3D taps recover the original location with yaw, zoom, fractional walking and slopes", () => {
   const world = build(fixture());
   world.cells = [point(-5, -5), point(5, 5)];
@@ -1241,6 +1265,45 @@ test("road widths scale with ground units and stay bounded at duplicate points a
   assert.ok(Math.abs(width("street", "residential", 60) - 2 * width("street")) < 0.2);
 });
 
+test("3D centerlines stop at shared junctions, keeping bends, bridges and duplicate roads intact", () => {
+  const project = p => ({x: p.ix * 10, y: p.iy * 10});
+  const a = point(-6,0), b = point(0,0), c = point(6,0);
+  function draw(branch, extra = {}) {
+    const frame = roads.prepare(5)(project, "", 1);
+    const near = point(-0.5,0);
+    frame.add({cls:"major"}, "", [{a,b:near},{a:near,b},{a:b,b:c}], "", 0);
+    frame.add({cls:"street",...extra}, "", branch, "", 0);
+    const svg = frame.render();
+    assert.equal(frame.render(), svg);
+    return svg.match(/data-road-mark="" d="([^"]+)"/)[1];
+  }
+  const branch = [{a:b,b:point(0,4)}];
+  assert.equal(draw(branch), "M-60.0 0.0L-15.0 0.0M15.0 0.0L60.0 0.0");
+  const whole = "M-60.0 0.0L-5.0 0.0L0.0 0.0L60.0 0.0";
+  assert.equal(draw(branch, {isBridge:true}), whole);
+  assert.equal(draw(branch, {sourceFeature:{tags:{layer:1}}}), whole);
+  assert.equal(draw([{a:b,b:a}]), whole);
+  assert.equal(draw([{a:point(0,-3),b:point(0,4)}]), whole);
+});
+
+test("3D strips join sloping bends, preserve gaps and draw only mapped crossings over asphalt", () => {
+  const frame = roads.prepare(5)(p => ({x:p.ix*10, y:p.iy*10+p.ix}), "", 1);
+  const a = point(0,0), b = point(4,0);
+  const parts = [{a,b},{a:b,b:point(4,4)},{a:point(8,8),b:point(9,9)}];
+  frame.add({cls:"street"}, "", parts, "", 0);
+  for (const tags of [{highway:"sidewalk"}, {highway:"crossing"}, {highway:"footway",footway:"crossing"}])
+    frame.add({cls:"trail",sourceFeature:{tags}}, "", [{a,b}], "", 0);
+  const svg = frame.render();
+  const d = svg.match(/data-surface="pavement" d="([^"]+)"/)[1];
+  assert.equal(d.match(/M/g).length, 2);
+  assert.equal(d.match(/C/g).length, 4);
+  assert.match(d, /L33.6 9.8/);
+  assert.equal(svg.match(/data-surface="crossing"/g).length, 2);
+  assert.ok(svg.indexOf('data-surface="walkway"') < svg.indexOf('data-surface="pavement"'));
+  assert.ok(svg.indexOf('data-surface="pavement"') < svg.indexOf('data-surface="crossing"'));
+  assert.doesNotMatch(svg, /NaN|Infinity|stroke-dasharray/);
+});
+
 test("3D street intersections share a curb pass, with paths, bridges and tunnels in order", () => {
   const input = fixture();
   input.gridSizeM = 6;
@@ -1259,13 +1322,13 @@ test("3D street intersections share a curb pass, with paths, bridges and tunnels
   world.roadSurfaces = roads.prepare(input.gridSizeM, 39);
   for (const layer of [null, {}]) {
     const svg = render(world, view, layer);
-    const order = ['data-pick="road:3"', 'data-pick="road:0"', 'data-pick="road:1"',
-      'data-surface="walkway"', 'data-surface="trail"', 'data-pick="road:2"'].map(s => svg.indexOf(s));
+    const order = ['data-pick="road:3"', 'data-surface="walkway"', 'data-surface="trail"',
+      'data-pick="road:0"', 'data-pick="road:1"', 'data-pick="road:2"'].map(s => svg.indexOf(s));
     assert.ok(order[0] > 0 && order.every((v,i) => !i || v > order[i - 1]));
     assert.equal(svg.match(/data-surface="pavement"/g).length, 3);
     assert.ok(svg.indexOf('data-layer="selection-edges"') > order[5]);
     assert.ok(svg.indexOf('data-layer="patch-outline"') > order[5]);
-    assert.doesNotMatch(svg.slice(order[1],order[2]), /stroke="#514537"/);
+    assert.doesNotMatch(svg.slice(order[3],order[4]), /stroke="#514537"/);
     assert.doesNotMatch(svg, /NaN|Infinity/);
   }
   world.roadSurfaces = null;

@@ -362,7 +362,7 @@
     const headingRad = (headingDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
     const fovRad = (fovDeg * Math.PI) / 180;
-    const targetScreenY = h * (largeFeatureFrame ? 0.62 : 0.66);
+    const targetScreenY = h * (view.targetRatio ?? (largeFeatureFrame ? 0.62 : 0.66));
     const focal = ((w * 0.5) / Math.tan(fovRad / 2)) * zoom;
     const cameraDepth = cameraDistance(renderBounds, zoom);
 
@@ -831,11 +831,20 @@
             }
 
             const bend = bends && !isBridge && !isTunnel && screenLength > 20 &&
-              world.terrain.bend(clipped, raisedA, raisedB, terrainPoint, lift);
+              world.terrain.bend(clipped, raisedA, raisedB, terrainPoint, lift, surfaces.refine ? bends : 1);
             if (bend) {
-              bends--;
-              groundParts.push({ a: clipped.a, b: bend.mid }, { a: bend.mid, b: clipped.b });
-              raisedParts.push({ points: [raisedA, bend.p, raisedB], end: raisedB });
+              let a = clipped.a;
+              const samples = [raisedA];
+              for (const sample of [bend.first, bend, bend.last]) {
+                if (!sample) continue;
+                bends--;
+                groundParts.push({a, b:sample.mid});
+                samples.push(sample.p);
+                a = sample.mid;
+              }
+              groundParts.push({a, b:clipped.b});
+              samples.push(raisedB);
+              raisedParts.push({ points: samples, end: raisedB });
             } else {
               if (surfaces) groundParts.push(clipped);
               else appendLinePart(groundParts, groundA, groundB);

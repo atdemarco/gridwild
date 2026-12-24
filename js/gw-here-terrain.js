@@ -25,13 +25,20 @@
 
   // A long road can span a crest or dip even when its endpoints are level.
   // Sample the middle only on long, visible segments. Leave bridges straight.
-  function bend({a, b}, pa, pb, project, lift) {
+  function bend({a, b}, pa, pb, project, lift, budget = 1) {
     const dx = b.ix - a.ix, dy = b.iy - a.iy;
     if (dx * dx + dy * dy < 25) return null;
     const mid = { ix: a.ix + dx / 2, iy: a.iy + dy / 2 };
     const p = project(mid, lift);
     const x = pb.x - pa.x, y = pb.y - pa.y;
     const cross = (p.x - pa.x) * y - (p.y - pa.y) * x;
+    // One long span may cross both a crest and a dip with a level midpoint.
+    // Subdivide just once more, retaining only visible deviations.
+    if (budget >= 3 && dx * dx + dy * dy >= 100 && x * x + y * y > 1600) {
+      const first = bend({a, b:mid}, pa, p, project, lift);
+      const last = bend({a:mid, b}, p, pb, project, lift);
+      if (first || last) return {mid, p, first, last};
+    }
     return cross * cross > x * x + y * y ? { mid, p } : null;
   }
 

@@ -1,7 +1,7 @@
 /* global window, document */
 const assert = require("node:assert/strict");
 
-module.exports = async function checkRoads(page, webgl, legacy) {
+module.exports = async function checkRoads(page, webgl, legacy, classic) {
   page.setDefaultTimeout(15000);
   const root = page.locator("#gwHereImmersiveViewport");
   await page.evaluate(() => document.getElementById("gwHudViewSwitch").click());
@@ -19,15 +19,30 @@ module.exports = async function checkRoads(page, webgl, legacy) {
   else {
     assert.ok(await root.locator('[data-surface="pavement"]').count());
     assert.ok(await root.locator('[data-pick^="trail:"] [data-surface]').count());
+    assert.equal(await root.locator('[data-surface="crossing"]').count() > 0, !classic);
+    assert.equal(await root.locator('[data-road-mark]').count() > 0, !classic);
   }
-  const stats = await page.evaluate(() => {
+  const stats = await page.evaluate(compare => {
     const times = [[], []], nodes = [];
     const viewport = document.getElementById("gwHereImmersiveViewport");
     const svg = window.GridWildHereSvg;
     const draw = svg.render;
+    // Keep the same world and camera, switching only the surface renderer.
+    const roads = window.GridWildHereRoads;
+    const prepare = roads?.prepare;
+    let previous;
+    if (compare) {
+      roads.prepare = (size, latitude, refine) => {
+        previous = prepare(size, latitude, false);
+        return prepare(size, latitude, refine);
+      };
+      window.drawCurrent(0, 48, 1, true, "immersive", false, false);
+      roads.prepare = prepare;
+      if (!previous) throw new Error("Missing comparison road surfaces");
+    }
     let enabled = 1, headingDeg = 0;
     svg.render = (world, view, layer) => draw(
-      enabled ? world : { ...world, roadSurfaces: null }, { ...view, headingDeg }, layer
+      enabled ? world : { ...world, roadSurfaces: previous }, { ...view, headingDeg }, layer
     );
     for (let i = 0; i < 18; i++) {
       headingDeg = i * 10;
@@ -39,8 +54,10 @@ module.exports = async function checkRoads(page, webgl, legacy) {
       }
     }
     svg.render = draw;
-    return { medianMs: times.map(t => +t.sort((a,b) => a-b)[7].toFixed(2)), nodes };
-  });
+    const median = t => +t.sort((a,b) => a-b)[7].toFixed(2);
+    const pairedDeltaMs = median(times[1].map((t,i) => t-times[0][i]));
+    return { baseline: compare ? "classic" : "lines", medianMs: times.map(median), pairedDeltaMs, nodes };
+  }, !legacy && !classic);
   for (const [yaw, zoom, name] of [[35, 0.5, "overview"], [90, 1.4, "street"]]) {
     await page.evaluate(([y,z]) => window.drawCurrent(y, 48, z, false), [yaw, zoom]);
     if (!legacy) assert.ok(await surfaces.count());

@@ -9,11 +9,12 @@
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --camera measures idle, repeated heading, turning and GPS walking redraws.
 // --labels checks projected name collisions, orientation, size and tap handling.
+// --framing checks rotation, horizon visibility and gesture continuity.
 // --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
 // --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
 // --features checks visible 3D patch, path, survey and niche interactions.
-// --roads compares projected road surfaces with the --no-roads fallback.
+// --roads compares revised and classic surfaces. --no-roads checks the line fallback.
 // --buildings compares Atlas facades with the --classic-buildings fallback.
 // --vegetation checks seasonal Atlas planting and the --classic-vegetation fallback.
 // --water checks waterways and bridges at three DC sites. Compare with --classic-water.
@@ -40,7 +41,8 @@ const { createServer } = require("./walk-simulator/server");
 const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const camera = process.argv.includes("--camera");
-const walking = camera || process.argv.includes("--walking");
+const framing = process.argv.includes("--framing");
+const walking = camera || framing || process.argv.includes("--walking");
 const hudSwitch = process.argv.includes("--switch");
 const analytical = process.argv.includes("--analytical");
 const quests = process.argv.includes("--quests");
@@ -179,6 +181,8 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (process.argv.includes("--classic-framing")) params.set("framing3d", "classic");
+    if (framing) params.set("sky", "day");
     if (process.argv.includes("--classic-camera")) params.set("camera3d", "classic");
     if (process.argv.includes("--classic-labels")) params.set("labels3d", "classic");
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
@@ -189,6 +193,7 @@ async function main() {
     if (process.argv.includes("--no-features")) params.set("features3d", "off");
     if (process.argv.includes("--no-layers")) params.set("layers3d", "off");
     if (process.argv.includes("--no-roads")) params.set("roads3d", "off");
+    if (process.argv.includes("--classic-junctions")) params.set("junctions3d", "classic");
     if (process.argv.includes("--classic-buildings")) params.set("buildings3d", "off");
     if (process.argv.includes("--classic-vegetation")) params.set("vegetation3d", "off");
     if (process.argv.includes("--classic-water")) params.set("water3d", "off");
@@ -206,6 +211,11 @@ async function main() {
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (framing) {
+      await require("./walk-simulator/test-here-framing")(page, webgl, params.has("framing3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (atmosphere) {
       await require("./walk-simulator/test-here-atmosphere")(page, webgl, params.has("atmosphere3d"));
       assert.deepEqual(errors, []);
@@ -232,7 +242,7 @@ async function main() {
       return;
     }
     if (roads) {
-      await require("./walk-simulator/test-here-roads")(page, webgl, params.has("roads3d"));
+      await require("./walk-simulator/test-here-roads")(page, webgl, params.has("roads3d"), params.has("junctions3d"));
       assert.deepEqual(errors, []);
       return;
     }
