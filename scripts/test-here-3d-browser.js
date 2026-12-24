@@ -16,6 +16,7 @@
 // --lighting samples finished lens colors under three sun angles.
 // --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
+// --quest-start checks Field Actions with a delayed quest save and a stale list.
 // --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
 // --features checks visible 3D patch, path, survey and niche interactions.
 // --roads compares revised and classic surfaces. --no-roads checks the line fallback.
@@ -52,7 +53,8 @@ const walking = camera || endurance || framing || process.argv.includes("--walki
 const hudSwitch = process.argv.includes("--switch");
 const analytical = process.argv.includes("--analytical");
 const lighting = process.argv.includes("--lighting");
-const quests = process.argv.includes("--quests");
+const questStart = process.argv.includes("--quest-start");
+const quests = questStart || process.argv.includes("--quests");
 const cards = process.argv.includes("--cards");
 const features = process.argv.includes("--features");
 const roads = process.argv.includes("--roads");
@@ -300,6 +302,11 @@ async function main() {
     }
     if (analytical) {
       await require("./walk-simulator/test-analytical-heat")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (questStart) {
+      await require("./walk-simulator/test-quest-start")(page);
       assert.deepEqual(errors, []);
       return;
     }

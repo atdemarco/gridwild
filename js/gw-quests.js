@@ -795,7 +795,7 @@
     );
   }
 
-  async function acceptAndEmbarkQuest(quest) {
+  async function acceptAndEmbarkQuest(quest, pending = null) {
     if (!quest) return null;
     const owner = questOwner();
 
@@ -827,9 +827,11 @@
       window.refreshQuestBadge?.();
       renderQuestListIntoPage();
 
+      const keepStatus = pending && pendingStatus()?.dataset.pendingQuest === pending.id;
       if (window.GridWildQuestLayer) {
         window.GridWildQuestLayer.embark(quest);
       }
+      if (keepStatus) openQuestStatus(questId);
 
       window.dispatchEvent(
         new CustomEvent("gwQuestEmbarked", {
@@ -1220,6 +1222,8 @@
 
   function clearOptimisticQuest(quest) {
     if (!quest?._optimistic) return;
+    const status = pendingStatus();
+    if (status?.dataset.pendingQuest === quest.id) status.remove();
     if (String(window.__gwState?.activeQuestId || "") !== String(quest.id || "")) return;
 
     window.__gwState.activeQuestId = null;
@@ -1251,11 +1255,10 @@
     }
 
     const optimisticQuest =
-      options.optimisticEmbark === true && options.autoEmbark === true
-        ? beginOptimisticQuest(quest)
-        : null;
+      options.optimisticEmbark === true && options.autoEmbark === true ? quest : null;
 
     try {
+      if (optimisticQuest) beginOptimisticQuest(optimisticQuest);
       const result = await window.GridWildAPI.createQuest({
         title: quest.title,
         description: quest.description,
@@ -1270,17 +1273,24 @@
       if (!Array.isArray(data?.quests))
         throw new Error("Quest refresh returned no quest data. Your saved quest has been kept.");
 
-      window.__gwState = window.__gwState || {};
-      window.__gwState.quests = data.quests || [];
-      window.__gwState.questEvidence = (data.quests || []).flatMap((q) => q.quest_evidence || []);
-
       const dbQuest = result.quest;
+      // The list may lag the create response. Keep the issued row available
+      // for Quest Status and offline progress when the real ID replaces the preview.
+      const rows = data.quests.some(row => String(row.id) === String(dbQuest.id))
+        ? data.quests : [dbQuest, ...data.quests];
+      window.__gwState = window.__gwState || {};
+      window.__gwState.quests = rows;
+      window.__gwState.questEvidence = rows.flatMap((q) => q.quest_evidence || []);
+
       const normalized = normalizeDbQuest(dbQuest);
 
       renderQuestListIntoPage();
 
       if (options.autoEmbark === true) {
-        await acceptAndEmbarkQuest(normalized);
+        if (!(await acceptAndEmbarkQuest(normalized, optimisticQuest))) {
+          clearOptimisticQuest(optimisticQuest);
+          return null;
+        }
       } else if (options.openStatus !== false) {
         openQuestStatus(normalized.id);
       }
@@ -1802,10 +1812,34 @@
     });
   }
 
+  const pendingStatus = () => document.querySelector(".gw-quest-modal-backdrop[data-pending-quest]");
+  window.addEventListener("gwAccountChanged", () => pendingStatus()?.remove());
+
+  function openPendingStatus(quest) {
+    const root = document.createElement("div");
+    root.className = "gw-quest-modal-backdrop";
+    root.dataset.pendingQuest = quest.id;
+    root.innerHTML = `
+      <div class="gw-quest-modal" role="dialog" aria-modal="true" aria-labelledby="gwStartingQuest">
+        <div class="gw-quest-modal-title" id="gwStartingQuest">${esc(quest.title)}</div>
+        <div class="gw-quest-modal-subtitle">${esc(quest.description)}</div>
+        <p role="status">Starting quest… You can claim evidence once it’s saved.</p>
+        <button class="gw-quest-btn secondary" id="gwQuestCloseBtn">Close</button>
+      </div>`;
+    root.onclick = event => {
+      if (event.target === root || event.target.id === "gwQuestCloseBtn") closeModal(root);
+    };
+    document.body.appendChild(root);
+    root.querySelector("button").focus();
+  }
+
   function openQuestStatus(questId) {
     document.querySelectorAll(".gw-quest-modal-backdrop").forEach((el) => el.remove());
 
     injectStyles();
+
+    const active = window.GridWildQuestLayer?.getActiveQuest?.();
+    if (active?._optimistic && active.id === questId) return openPendingStatus(active);
 
     const quest =
       getVisibleQuests().find((q) => q.id === questId) ||

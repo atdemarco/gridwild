@@ -1342,6 +1342,11 @@
     });
 
     document.body.appendChild(hudChip);
+    // Temporary IDs must never reach evidence or abandon requests.
+    if (quest._optimistic) {
+      hudChip.querySelector(".gw-active-quest-abandon-btn").remove();
+      hudChip.querySelector(".gw-active-quest-evidence-btn").remove();
+    }
     syncHudCollapsed();
   }
 

@@ -169,10 +169,15 @@
   }
   function hudLabel(id) {
     if (!owns() || !id) return "";
-    if (state.error) return "Offline quest copy needs attention";
     const quest = window.GridWildQuests?.getVisibleQuests?.().find(
       (row) => idOf(row) === String(id)
     );
+    // Field Actions draws the target before the server has assigned a quest ID.
+    if (!quest) {
+      const active = window.GridWildQuestLayer?.getActiveQuest?.();
+      return active?._optimistic && idOf(active) === String(id) ? "Starting quest…" : "";
+    }
+    if (state.error) return "Offline quest copy needs attention";
     const progress = window.GridWildQuests?.isIdentificationQuest?.(quest)
       ? window.GridWildIdentify?.getQuestProgress?.(quest)
       : window.GridWildQuestEvidence?.getQuestProgress?.(quest);
@@ -400,6 +405,10 @@
   }
   function reconcile() {
     if (!owns()) return;
+    // A quest-list response cannot contain the client-only ID while Start Quest
+    // is pending. Let the save replace it or the failure handler clear it.
+    const active = window.GridWildQuestLayer?.getActiveQuest?.();
+    if (active?._optimistic && idOf(active) === String(runtime().activeQuestId)) return;
     fresh = true;
     if (!loaded)
       restore().then(() => {

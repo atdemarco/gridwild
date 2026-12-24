@@ -112,7 +112,7 @@
     function updateHud() {
       if (!hud) mount();
       const { quest, inside, distance, route } = state;
-      const label = quest.title || "Field quest";
+      const label = (quest._optimistic ? "Starting… " : "") + (quest.title || "Field quest");
       const detail = inside ? "Arrived" : !distance ? "Waiting for GPS" :
         (route ? "Route" : "Direct") + " · " + distance + " to target";
       if (title.textContent !== label) title.textContent = label;

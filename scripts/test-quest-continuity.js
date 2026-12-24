@@ -159,6 +159,22 @@ function fixture(records = new Map(), options = {}) {
     }
   };
 }
+test("a temporary quest can render before it has a saved evidence record", async () => {
+  const app = fixture();
+  await app.seed();
+  const previous = app.snapshot();
+  const pending = { id: "pending-grid", _optimistic: true };
+  app.window.__gwState.activeQuestId = pending.id;
+  app.window.GridWildQuestLayer.embark(pending);
+  assert.equal(app.api.hudLabel(pending.id), "Starting quest…");
+  assert.equal(app.api.hudLabel("unknown"), "");
+  assert.equal(await app.api.capture(), false);
+  app.window.dispatchEvent(new CustomEvent("gwQuestDataReady"));
+  assert.equal(app.layer(), pending);
+  assert.equal(app.window.__gwState.activeQuestId, pending.id);
+  assert.deepEqual(app.snapshot(), previous);
+});
+
 test("an offline restart restores the exact target, instructions and verified progress", async () => {
   const first = fixture();
   await first.seed();
