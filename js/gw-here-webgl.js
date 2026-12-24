@@ -217,6 +217,8 @@
       gl.vertexAttribDivisor(i, 1);
     }
     let retainedCells = null,
+      surface = null,
+      lastSky = null,
       ground = 0,
       controlsHtml = null,
       disposed = false;
@@ -226,6 +228,7 @@
       disposed = true;
       canvas.removeEventListener("webglcontextlost", onLoss);
       retainedCells = null;
+      surface = lastSky = null;
       root.remove();
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
@@ -240,6 +243,7 @@
     function draw(host, scene, controls = "") {
       if (disposed || gl.isContextLost()) throw new Error("Here lost the WebGL context");
       if (root.parentNode !== host || controls !== controlsHtml) {
+        surface = null;
         host.replaceChildren(root);
         if (controls) host.insertAdjacentHTML("beforeend", controls);
         controlsHtml = controls;
@@ -250,11 +254,14 @@
       const overlay = svg.render(world, view, layer);
       const { sinHeading, cosHeading, sinPitch, cosPitch, focal, targetScreenY, cameraDepth } =
         layer.camera;
-      const [width, height] = resolution(
-        host.clientWidth || w,
-        host.clientHeight || h,
-        window.devicePixelRatio
-      );
+      // Avoid a synchronous layout read after the HUD and Field Map update.
+      // A resize rebuilds the scene. Remeasure on host, scene, aspect or DPR changes.
+      const dpr = window.devicePixelRatio;
+      if (!view.optimizeCamera || !surface || retainedCells !== world.cells ||
+          surface.w !== w || surface.h !== h || surface.dpr !== dpr) {
+        surface = { w, h, dpr, size: resolution(host.clientWidth || w, host.clientHeight || h, dpr) };
+      }
+      const [width, height] = surface.size;
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       // Match SVG's centered, aspect-preserving viewBox in every panel shape.
@@ -284,7 +291,10 @@
       batch(0, ground);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       batch(ground, retainedCells.length);
-      back.innerHTML = layer.background;
+      if (!view.optimizeCamera || lastSky !== layer.background) {
+        back.innerHTML = layer.background;
+        lastSky = layer.background;
+      }
       front.innerHTML = overlay;
     }
     return { draw, dispose };

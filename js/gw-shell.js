@@ -135,6 +135,8 @@ async function ensureGridWildHerePanelLoaded() {
     loadGridWildScript("js/gw-here-character.js").catch(() => null),
     new URLSearchParams(window.location.search).get("presence3d") === "off"
       ? null : loadGridWildScript("js/gw-here-presence.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("labels3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-labels.js").catch(() => null),
     loadGridWildScript("js/gw-here-svg.js"),
     new URLSearchParams(window.location.search).get("here3d") !== "svg"
       ? loadGridWildScript("js/gw-here-webgl.js").catch(() => null)

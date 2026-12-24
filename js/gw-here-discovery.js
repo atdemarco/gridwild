@@ -295,7 +295,7 @@
         hit(p) {
           return pins.find((pin) => Math.hypot(p.x - pin.x, p.y - pin.y) <= 15)?.cell;
         },
-        render(project) {
+        render(project, reserve) {
           pins = [];
           if (!active || !candidates.length || settings().markers === false) return "";
           const { w, h, walk } = view;
@@ -323,6 +323,7 @@
             if (x < 12 || x > w - 12 || pins.some((p) => Math.hypot(p.x - x, p.y - y) < 28))
               continue;
             pins.push({ x, y, cell: { ix, iy, key } });
+            reserve?.(x, y, 16, 15);
             const kind = items[0].kind,
               color = colors[kind];
             const count =

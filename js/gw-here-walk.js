@@ -50,8 +50,10 @@
         immediate || next === null ? 0 : Math.min(480, 140 + Math.abs(turn(facing, next)) * 2);
     }
     function heading(value, now, immediate = false) {
+      const previous = desired;
       compass = Number.isFinite(value) ? wrap(value) : null;
       aim(now, immediate);
+      return desired !== previous;
     }
     function fix(point, accuracy, metersPerCell, now, reduced = false) {
       if (!Number.isFinite(point?.ix) || !Number.isFinite(point?.iy) || !(metersPerCell > 0))

@@ -103,7 +103,7 @@
     return { paths, surveys, render };
   }
 
-  function render({ project, terrainZAt, hit, esc, w, h }) {
+  function render({ project, terrainZAt, hit, esc, w, h, reserve }) {
     const at = p => project(p.ix, p.iy, terrainZAt(p.ix, p.iy, 0.44));
     const xy = p => p.x.toFixed(1) + " " + p.y.toFixed(1);
     const visible = p => p.x >= -14 && p.y >= -14 && p.x <= w + 14 && p.y <= h + 14;
@@ -119,6 +119,7 @@
       if (row.point) {
         const p = at(row.point);
         if (!visible(p)) return;
+        reserve?.(p.x, p.y, 12, 12);
         pins += group + `<circle cx="${p.x}" cy="${p.y}" r="10" fill="#282019" stroke="${row.stroke}" stroke-width="2"/>
           <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" font-size="11" fill="#fff2da">${esc(row.icon)}</text></g>`;
         return;

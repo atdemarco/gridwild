@@ -357,6 +357,50 @@ Run `node scripts/test-here-3d-browser.js --renderer` for startup and fallback
 checks. The other mobile browser benchmarks pin SVG for historical comparisons.
 Append `--webgl` to run them with the default renderer at device scale factor 3.
 
+## Phase 12G.2 · Camera and walking
+
+Use `?camera3d=classic` to restore the previous camera update behavior on
+either renderer. This switch leaves WebGL enabled by default. Add
+`&here3d=svg` to compare the older SVG path too.
+
+Walking still uses the same compass, GPS filtering, animation timing and
+draw intervals. A pending gesture frame can also sample the walk pose.
+Repeated compass targets no longer request another draw. When following GPS,
+a Leaflet move ending within the current cell needn't rebuild the world.
+Changes to data, zoom, size and selection still refresh the scene.
+
+During camera movement the renderer computes only the ridge coordinates
+it needs. WebGL reuses foreground and selection lists for the current grid,
+keeps an unchanged sky in place and measures the drawing surface again on
+scene or viewport changes.
+
+Run `node scripts/test-here-3d-browser.js --camera --webgl` and repeat with
+`--classic-camera` to compare idle, repeated compass events, four turns and
+a four-second walk. The benchmark counts changes of the cell array as world
+rebuilds. Its median measures SVG generation on frames that reuse the grid,
+excluding DOM insertion and browser paint. For camera draw times including
+DOM insertion, use `node scripts/test-here-3d-browser.js a005bf71f --landscape --webgl`.
+
+## Phase 12G.3 · Map names
+
+The Here inset and full screen share `js/gw-here-labels.js` on WebGL and SVG.
+Use `?labels3d=classic` to skip it for one page load. The previous layout also
+works if the module cannot load.
+
+The raised patch gets first choice of space, followed by nearby patches,
+natural landmarks, other places, trails and roads. Patch and place names stay
+level. Patch stats appear only when the second line fits. Road and trail names
+follow the visible part of a segment, with common street abbreviations where
+needed. Tapping a labeled road or patch still uses the original feature.
+
+The layout reserves space for the player, quest beacon, nearby explorer
+markers, field and survey pins and common HUD controls. It uses projected
+boxes and estimated text widths without reading DOM geometry during movement.
+Limits are four names in the inset and nine in full screen.
+
+Run `node scripts/test-here-3d-browser.js --labels --webgl` and repeat
+without `--webgl` for SVG. Use `--switch --classic-labels` to check rollback.
+
 ## Landscape style
 
 Illustrated Atlas is the default for both SVG and WebGL.

@@ -17,6 +17,7 @@ const atmosphere = require("../js/gw-here-atmosphere");
 const presence = require("../js/gw-here-presence");
 const discovery = require("../js/gw-here-discovery");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
+const labelLayout = require("../js/gw-here-labels");
 
 const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
@@ -324,6 +325,43 @@ function waterFixture() {
 }
 
 const waterView = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52, interactive: {} };
+
+test("3D names prioritize raised patches, escape titles and keep only one copy of a landmark", () => {
+  const input = fixture();
+  Object.assign(input.featureTier, { showPlaceLabels: true, showPatchLabels: true });
+  input.patches[0].patch.id = 1;
+  input.patches.push({ ...input.patches[0], title: "Oak & <Pine>", stats: "OSM / 80 m",
+    patch: { id: 2 } });
+  const world = build(input);
+  world.player = null;
+  world.questRegions = [];
+  world.places.habitat.push({ name: "Oak & <Pine>", kind: "habitat", center: point(0, 0) });
+  const view = { ...waterView, interactive: { raisedId: 2 } };
+  const svg = render(world, view, {});
+  assert.match(svg, /data-layer="patch-label" data-pick="patch:1" aria-label="Oak &amp; &lt;Pine&gt;"/);
+  assert.match(svg, />OSM \/ 80 m<\/text>/);
+  assert.doesNotMatch(svg, /<Pine>|data-layer="osm-place-label"/);
+});
+
+test("a tight patch label loses its second line before its name", () => {
+  const labels = labelLayout.create(waterView, true, String, clipSegmentToCellBounds);
+  labels.reserve(130, 231, 60, 1);
+  const svg = labels.landmark("Fox Park", { x: 130, y: 220 }, "patch", "", "#fff", "Home / 10 m");
+  assert.match(svg, />Fox Park<\/text>/);
+  assert.doesNotMatch(svg, /Home/);
+});
+
+test("3D labels prioritize trails, fit visible road spans and avoid reserved space", () => {
+  const labels = labelLayout.create(waterView, true, String, clipSegmentToCellBounds);
+  const road = { name: "Bee Road", cls: "street", a: {x: -50, y: 280}, b: {x: 330, y: 280},
+    ref: ' data-pick="road:0"', distance: 2 };
+  const trail = { ...road, name: "Fern Trail", cls: "trail", ref: ' data-pick="trail:0"' };
+  const svg = labels.roads([road, trail, { ...trail, name: "FERN TRAIL" }]);
+  assert.match(svg, /^<g data-layer="osm-road-label" data-pick="trail:0"/);
+  assert.doesNotMatch(svg, /FERN TRAIL/);
+  labels.reserve(130, 390, 130, 22);
+  assert.equal(labels.roads([{ ...road, name: "Brook Street", a: {x: 5, y: 390}, b: {x: 220, y: 390} }]), "");
+});
 
 test("Atlas water overlays heat once, beneath bridge picks, on both terrain backends", () => {
   const input = waterFixture();
@@ -1031,6 +1069,38 @@ test("Here defaults to Illustrated Atlas in SVG and WebGL without a valid previe
     assert.equal(render(world, view), render(atlas, view));
     assert.deepEqual(geometry(world).data, geometry(atlas).data);
   }
+});
+
+test("camera-only WebGL foreground matches the full scan across turns, settling and selection changes", () => {
+  const input = waterFixture();
+  input.cells.push({ ...point(1, 0), key: "1,0" });
+  input.readPrior = ix => ix ? { landuseClass: "park" } : {
+    landuseClass: "grass", barrierBetweenNeighbors: { any: true, north: true }
+  };
+  for (const selected of [true, false]) {
+    const world = build({ ...input, selected: () => selected });
+    world.roadSurfaces = roads.prepare(input.gridSizeM, input.latitude);
+    for (const [headingDeg, lightweightMotion] of [[0, false], [38, true], [181, true], [38, false]]) {
+      const scene = { ...world, detail: { ...world.detail, lightweightMotion } };
+      const view = { ...waterView, headingDeg };
+      const reference = render(scene, view, {});
+      assert.equal(render(scene, { ...view, optimizeCamera: true }, {}), reference);
+      if (!headingDeg) assert.equal(reference.includes('data-layer="selection-edges"'), selected);
+    }
+  }
+});
+
+test("only changed compass targets request another frame and duplicate readings preserve the turn", () => {
+  const motion = walk.create();
+  assert.equal(motion.heading(0, 0, true), true);
+  assert.equal(motion.heading(360, 10), false);
+  assert.equal(motion.heading(90, 100), true);
+  assert.equal(motion.heading(90, 260), false);
+  assert.equal(motion.sample(260).yaw, 45);
+  assert.equal(motion.sample(420).yaw, 90);
+  assert.equal(motion.sample(420).active, false);
+  assert.equal(motion.heading(null, 430), true);
+  assert.equal(motion.heading(null, 440), false);
 });
 
 test("walking smooths fractional grid movement, filters drift and snaps after sleep or relocation", () => {

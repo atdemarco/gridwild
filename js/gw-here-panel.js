@@ -32,6 +32,7 @@
     ? null : window.GridWildHereNavigation?.create(latLngToGridPoint, hudCards);
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
+  const optimizeCamera = new URLSearchParams(window.location.search).get("camera3d") !== "classic";
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
     ? null : window.GridWildHereInteractions?.create({
         hudCards,
@@ -2068,6 +2069,11 @@
       [origin.ix + 0.5, origin.iy + 0.5]
     ].forEach((point) => addHereElevationSample(samples, point[0], point[1]));
 
+    return { samples, ridgeBands: hereRidgeBands(headingRad, origin, samples) };
+  }
+
+  // Camera-only draws need grid coordinates, not a new elevation request list.
+  function hereRidgeBands(headingRad, origin, samples) {
     const cos = Math.cos(headingRad);
     const sin = Math.sin(headingRad);
     const largeFrame = hereMap3dImmersed;
@@ -2086,7 +2092,9 @@
         const right = t * lateralMax;
         const dx = right * cos + forward * sin;
         const dy = -right * sin + forward * cos;
-        const sample = addHereElevationSample(samples, origin.ix + dx, origin.iy + dy);
+        const sample = samples
+          ? addHereElevationSample(samples, origin.ix + dx, origin.iy + dy)
+          : hereElevationSampleFor(origin.ix + dx, origin.iy + dy);
         bandSamples.push(sample);
       }
 
@@ -2097,7 +2105,7 @@
       });
     });
 
-    return { samples, ridgeBands };
+    return ridgeBands;
   }
 
   function buildHereElevationModel(bounds, headingRad, cameraCell, centerCell, terrain) {
@@ -2376,12 +2384,14 @@
     const pitchDeg = hereCameraPitch(hereOverviewTilt(manualZoom));
     // The HUD scale is already bounded. Only a deliberate zoom-out adds tilt.
     const zoom = manualZoom / hudFov.scale;
-    return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg, classicBuildings };
+    const screenScale = immersive ? Math.min(window.innerWidth / w, window.innerHeight / h) : null;
+    return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg, classicBuildings, optimizeCamera, screenScale };
   }
 
   // The optional backend owns one context across inset, expanded and immersed views.
   let terrainRenderer = null;
   let terrainScene = null;
+  let insetScale = 0;
   let terrainDisabled = false;
 
   // Only the full-screen, unselected view owns a walking session. GPS and
@@ -2405,6 +2415,8 @@
     walkFrame = requestAnimationFrame(function draw(now) {
       walkFrame = null;
       if (!walkSession || !hereMap3dImmersed || document.hidden) return;
+      // A pending touch draw will sample the latest walk pose and continue the animation.
+      if (optimizeCamera && hereCameraFrame !== null) return;
       const interval = terrainRenderer ? 40 : walkSession.view?.zoom < 0.65 ? 140 : 80;
       if (now - walkSession.lastPaint < interval) {
         queueWalkFrame();
@@ -2481,17 +2493,26 @@
         terrainScene.large === hereMap3dImmersed && terrainScene.selection === selection) {
       const { world, heading, hudFov } = terrainScene;
       const view = hereCameraView(walk?.yaw ?? (heading + hereMap3dYawOffsetDeg), hudFov, immersive);
-      const elevation = world.elevation.hasElevation
-        ? { ...world.elevation, ridgeBands: collectHereElevationSamples(
-            world.renderBounds, view.headingDeg * Math.PI / 180, world.cameraCell
-          ).ridgeBands }
-        : world.elevation;
+      let elevation = world.elevation;
+      if (elevation.hasElevation && (!optimizeCamera || view.headingDeg !== terrainScene.view.headingDeg)) {
+        const radians = view.headingDeg * Math.PI / 180;
+        const ridgeBands = optimizeCamera
+          ? hereRidgeBands(radians, world.cameraCell)
+          : collectHereElevationSamples(world.renderBounds, radians, world.cameraCell).ridgeBands;
+        elevation = { ...elevation, ridgeBands };
+      }
       const detail = { ...world.detail, lightweightMotion: !walk || walk.active || here3dUsesLightweightMotion() };
       scene = { world: { ...world, elevation, detail }, view };
     } else {
       scene = buildHereScene(bounds, selection, { immersive, walk });
       terrainScene = (backend || walk) && scene ? { ...scene, host, large: hereMap3dImmersed,
         minIx: bounds.minIx, minIy: bounds.minIy, selection } : null;
+    }
+    if (!immersive && scene && window.GridWildHereLabels) {
+      // The mobile inset is much narrower than the 220-unit viewBox.
+      // Resize triggers a full refresh, so orbit frames can reuse this scale.
+      if (!cameraOnly || !insetScale) insetScale = host.clientWidth / scene.view.w;
+      scene.view.screenScale = insetScale;
     }
     if (walk && scene) {
       scene.view.walk = walk;
@@ -5135,7 +5156,16 @@
         scheduleHereMapOnlyRefresh(20);
       });
     }
-    map.on("moveend zoomend resize", () => {
+    map.on("moveend zoomend resize", (event) => {
+      // GPS also pans the underlying Leaflet map. A move within the same cell
+      // is already handled by the walk pose. Keep zoom, resize, new cells,
+      // selections and independent data notifications on the full refresh path.
+      if (optimizeCamera && event.type === "moveend" && walkSession?.view?.walk?.following &&
+          window.__gwState?.lockToLocation && !window.GridWildSelectionTool?.getSelection?.()) {
+        const center = gridApi()?.centerCell?.();
+        const previous = terrainScene?.world.centerCell;
+        if (center && previous && center.ix === previous.ix && center.iy === previous.iy) return;
+      }
       if (!window.GridWildSelectionTool?.getSelection?.()) scheduleRefresh();
       else scheduleRefresh(200);
     });
@@ -5211,8 +5241,8 @@
     });
     function walkHeading(value) {
       if (!walkSession) return;
-      walkSession.motion.heading(value, performance.now(), reducedMotion?.matches);
-      queueWalkFrame();
+      const changed = walkSession.motion.heading(value, performance.now(), reducedMotion?.matches);
+      if (!optimizeCamera || changed !== false) queueWalkFrame();
     }
     window.addEventListener("gwHereHeading", (event) => walkHeading(event.detail));
     window.addEventListener("gwCompassReady", () => {

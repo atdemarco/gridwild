@@ -11,6 +11,8 @@
       ? require("./gw-here-character")
       : window.GridWildHereCharacter;
   const HERE_3D_PATCH_MAX_LABELS = 5;
+  const labelLayout = typeof module !== "undefined" && module.exports
+    ? require("./gw-here-labels") : window.GridWildHereLabels;
   const landscape =
     typeof module !== "undefined" && module.exports
       ? require("./gw-here-landscape")
@@ -399,6 +401,23 @@
     return { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project };
   }
 
+  // Like the GPU buffer, these small lists live only as long as the scene's
+  // cells. Keep the original grid order for ties when sorting by camera depth.
+  const foregroundByCells = new WeakMap();
+  function foregroundCells(cells) {
+    let result = foregroundByCells.get(cells);
+    if (!result) {
+      result = { details: [], trees: [], selected: [] };
+      for (const item of cells) {
+        if (item.tree || item.osm) result.details.push(item);
+        if (item.tree) result.trees.push(item);
+        if (item.selected) result.selected.push(item);
+      }
+      foregroundByCells.set(cells, result);
+    }
+    return result;
+  }
+
   function render(world, view, terrainLayer = null) {
     const { w, h, headingDeg } = view;
     const {
@@ -438,6 +457,7 @@
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
     const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
+    const labels = labelLayout?.create(view, largeFeatureFrame, esc, clipSegmentToCellBounds);
     function inBounds(cellInfo) {
       return (
         cellInfo &&
@@ -619,7 +639,11 @@
           ? "1 target cell"
           : `${primary.cells.length} connected target cells`;
 
-      const beacon = isVisibleLine([base, top])
+      const visible = isVisibleLine([base, top]);
+      if (labels && visible) {
+        labels.reserve(base.x, (base.y + top.y) / 2, haloR + 3, Math.abs(base.y - top.y) / 2 + 8);
+      }
+      const beacon = visible
         ? `
           <g data-layer="quest-target-beacon" aria-label="${esc(label)}">
             <path d="M${top.x.toFixed(1)} ${top.y.toFixed(1)} L${base.x.toFixed(1)} ${base.y.toFixed(1)}" stroke="url(#gwHereQuestBeam)" stroke-width="${(largeFeatureFrame ? 16 : 10).toFixed(1)}" stroke-linecap="round" opacity="0.86"></path>
@@ -648,7 +672,12 @@
     // alone. Compute it once per cell, preserving row order for ties.
     // GPU terrain is already depth-tested. Only the optional OSM details
     // and fallback trees need painter ordering in that foreground.
-    const paintCells = terrainLayer ? cells.filter(item => item.osm || item.tree) : cells;
+    const foreground = terrainLayer && view.optimizeCamera ? foregroundCells(cells) : null;
+    // During motion both ground details and barriers are suppressed. Only
+    // fallback trees still consume the sorted foreground on WebGL.
+    const paintCells = foreground
+      ? (lightweightMotion ? foreground.trees : foreground.details)
+      : terrainLayer ? cells.filter(item => item.osm || item.tree) : cells;
     const sorted = paintCells
       .map((item) => ({ item, forward: worldToCamera(item.ix + 0.5, item.iy + 0.5).forward }))
       .sort((a, b) => a.forward - b.forward)
@@ -1449,9 +1478,16 @@
           if (candidates.length > before) added++;
         }
       }
-      addVisibleNamedCandidates("place", 32, 30);
+      if (!labels) addVisibleNamedCandidates("place", 32, 30);
       addVisibleNamedCandidates("water", 24, 18);
       addVisibleNamedCandidates("habitat", 22, 22);
+
+      if (labels) {
+        addVisibleNamedCandidates("place", 12, 30);
+        return candidates.sort((a,b) => Number(a.kind === "place") - Number(b.kind === "place") || b.score - a.score)
+          .slice(0, placeLabelLimit)
+          .map(c => labels.landmark(c.name, c.p, c.kind)).join("");
+      }
 
       return candidates
         .sort((a, b) => b.score - a.score)
@@ -1483,6 +1519,7 @@
     function renderRoadLabels() {
       if (!featureTier.showRoadLabels) return "";
       if (!roadLabelCandidates.length) return "";
+      if (labels) return labels.roads(roadLabelCandidates);
 
       const byFeature = new Map();
       roadLabelCandidates.forEach((candidate) => {
@@ -1699,6 +1736,14 @@
       const title = row.title;
       const stats = row.stats;
       const theme = patch3dTheme(row.patch);
+      if (labels) {
+        const ref = hit("patch", patchRows.indexOf(row));
+        const at = p => labels.landmark(title, p, "patch", ref, theme.text, stats);
+        const center = at(terrainPoint(row.center, 0.44));
+        if (center) return center;
+        const edge = patchLabelEdge(row);
+        return edge ? at({ x: (edge.a.x + edge.b.x) / 2, y: (edge.a.y + edge.b.y) / 2 }) : "";
+      }
       const edge = patchLabelEdge(row);
       if (!edge) return "";
 
@@ -1757,6 +1802,8 @@
         .slice()
         .sort(
           (a, b) =>
+            (labels && view.interactive?.raisedId ?
+              Number(b.patch?.id === view.interactive.raisedId) - Number(a.patch?.id === view.interactive.raisedId) : 0) ||
             distanceFromCamera(a.center.ix, a.center.iy) -
             distanceFromCamera(b.center.ix, b.center.iy)
         )
@@ -1831,18 +1878,16 @@
     const paved = world.roadSurfaces && osmLines;
     let selectionEdges = "";
     if (paved) {
-      for (const cell of cells) {
+      for (const cell of foreground?.selected ?? cells) {
         if (!cell.selected) continue;
         const poly = terrainCellPolygon(cell.ix, cell.iy);
         if (isVisiblePoly(poly)) selectionEdges += "M" + pointsAttr(poly) + "Z";
       }
     }
-    const roadLabels = renderRoadLabels();
-    const placeLabels = renderPlaceLabels();
     const buildings = renderBuildingExtrusions();
     const trees = renderTreeSprites();
 
-    const features = world.features?.render({ project, terrainZAt, hit, esc, w, h });
+    const features = world.features?.render({ project, terrainZAt, hit, esc, w, h, reserve: labels?.reserve });
     const niches = lightweightMotion
       ? ""
       : world.niches
@@ -1864,8 +1909,6 @@
             return `<g data-layer="niches"${entry.key ? hit("niche", index) : ""}>${polys}</g>`;
           })
           .join("");
-    const patchLabels = featureTier.showPatchLabels ? renderPatchLabels() : "";
-
     const questMarker = renderQuestTarget3d(world.questRegions);
 
     const userAvatar = inBounds(userCell)
@@ -1873,6 +1916,10 @@
           const ux = userCell.ix + 0.5;
           const uy = userCell.iy + 0.5;
           const ground = project(ux, uy, terrainZAt(ux, uy, 0.02));
+          if (labels) {
+            const height = (largeFeatureFrame ? 42 : 23) * (character?.zoomScale(view.zoom) ?? 1);
+            labels.reserve(ground.x, ground.y - height * 0.44, height * 0.57, height * 0.65);
+          }
           const player = view.walk ? { ...world.player, heading: view.walk.heading } : world.player;
           const figure = character?.render(player, view, ground, largeFeatureFrame);
           if (figure) return `\n        ${figure}\n      `;
@@ -1900,6 +1947,11 @@
         })()
       : "";
 
+    const discovery = view.discovery?.render(project, labels?.reserve) || "";
+    // Reserve shared space in priority order, independently of SVG paint order.
+    const patchLabels = featureTier.showPatchLabels ? renderPatchLabels() : "";
+    const placeLabels = renderPlaceLabels();
+    const roadLabels = renderRoadLabels();
     const picked = view.interactive?.cell;
     const inspection = picked
       ? `<polygon data-layer="inspected-cell" points="${pointsAttr(terrainCellPolygon(picked.ix, picked.iy, 0.02, 0.08))}" stroke="#fff2a5" stroke-width="1.5" fill="#ffd85c" fill-opacity=".26"/>`
@@ -1956,7 +2008,7 @@
         ${features?.pins || ""}
         ${questMarker}
         ${centerMarker}${inspection}
-        ${view.discovery?.render(project) || ""}
+        ${discovery}
         ${userAvatar}
         <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
         ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">${elevationModel.simulated ? "Simulated hills" : "Copernicus DEM"}</text>` : ""}

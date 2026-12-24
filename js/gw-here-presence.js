@@ -247,7 +247,13 @@
       people = placed = [];
       layer = scene = host = null;
     }
-    return { frame, tap, stop };
+    function reserveLabels(reserve, scale) {
+      for (const p of placed) {
+        const height = 48 * p.size + (p.party ? 22 : 0);
+        reserve(p.x / scale, (p.y - height / 2) / scale, 32 / scale, (height / 2 + 6) / scale);
+      }
+    }
+    return { frame, tap, stop, reserveLabels };
   }
   if (typeof module !== "undefined" && module.exports) module.exports = { arrange, eligible };
   else window.GridWildHerePresence = { create };

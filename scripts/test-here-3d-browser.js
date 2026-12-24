@@ -7,6 +7,8 @@
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
+// --camera measures idle, repeated heading, turning and GPS walking redraws.
+// --labels checks projected name collisions, orientation, size and tap handling.
 // --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
 // --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
@@ -37,7 +39,8 @@ const { createServer } = require("./walk-simulator/server");
 
 const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
-const walking = process.argv.includes("--walking");
+const camera = process.argv.includes("--camera");
+const walking = camera || process.argv.includes("--walking");
 const hudSwitch = process.argv.includes("--switch");
 const analytical = process.argv.includes("--analytical");
 const quests = process.argv.includes("--quests");
@@ -55,7 +58,8 @@ const fieldMap = process.argv.includes("--field-map");
 const presence = process.argv.includes("--presence");
 const discovery = process.argv.includes("--discovery");
 const compass = process.argv.includes("--compass");
-const interactive = process.argv.includes("--interactive");
+const labels = process.argv.includes("--labels");
+const interactive = labels || process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
 const coverage = process.argv.includes("--coverage");
 const landscape = coverage || process.argv.includes("--landscape");
@@ -175,6 +179,8 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (process.argv.includes("--classic-camera")) params.set("camera3d", "classic");
+    if (process.argv.includes("--classic-labels")) params.set("labels3d", "classic");
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (!webgl) params.set("here3d", "svg");
@@ -407,8 +413,18 @@ async function main() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (camera) {
+      await require("./walk-simulator/test-camera-performance")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (walking) {
       await require("./walk-simulator/test-here")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (labels) {
+      await require("./walk-simulator/test-here-labels")(page, webgl);
       assert.deepEqual(errors, []);
       return;
     }
@@ -466,7 +482,8 @@ async function main() {
               const player = el.querySelector("[data-character]");
               if (!player) throw Error("Missing character");
               if (hills) return player.dataset.character + player.dataset.yaw;
-              const routes = Array.from(el.querySelectorAll('[data-layer^="osm-"] path'), (node) =>
+              // Older labels used invisible text paths. Compare the mapped geometry only.
+              const routes = Array.from(el.querySelectorAll('[data-layer^="osm-"]:not([data-layer$="-label"]) path'), (node) =>
                 node.getAttribute("d")
               );
               return (
