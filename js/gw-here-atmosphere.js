@@ -121,7 +121,7 @@
     const mist = mistEnd > 0 ? `<g data-layer="horizon-mist" pointer-events="none">
       <defs><linearGradient id="gwFarMist" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${px(mistStart)}" y2="${px(mistEnd)}">
         <stop stop-color="${sky}" stop-opacity="0"/>
-        <stop offset=".36" stop-color="${sky}" stop-opacity=".78"/>
+        <stop offset=".36" stop-color="${sky}" stop-opacity="${world.distance?.blend ? ".97" : ".78"}"/>
         <stop offset=".58" stop-color="${sky}" stop-opacity=".38"/>
         <stop offset="1" stop-color="${sky}" stop-opacity="0"/>
       </linearGradient></defs>

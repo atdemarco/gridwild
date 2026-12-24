@@ -23,6 +23,7 @@
   const hereDistance = new URLSearchParams(window.location.search).get("distance3d") === "off"
     ? null : window.GridWildHereDistance;
   const distanceProfile = () => hereDistance?.profile(window.GridWildRenderDistance?.level());
+  const smoothDistance = new URLSearchParams(window.location.search).get("transitions3d") !== "classic";
   let heatRequest = null;
   const localHeatLimits = { tileLimit: 4 };
   // Keep transient controls outside the viewport that is redrawn on camera moves.
@@ -2346,6 +2347,7 @@
     }
     if (distance) {
       world.distance = distance.prepare(world, {
+        smooth: smoothDistance,
         limits,
         heatBounds,
         visit: showHeat ? coarse?.visit || api.visitCachedHeat : null,
@@ -2531,6 +2533,7 @@
       walkSession.view = scene.view;
     }
     if (immersive && scene) window.GridWildOverviewMap?.showHereView?.(scene);
+    if (immersive && scene && !selection) scene.view.obstructions = window.GridWildHereObstructions;
     if (immersive && navigation) {
       if (selection || !scene) navigation.stop();
       else scene.view.navigation = navigation.frame(scene.world, scene.view);

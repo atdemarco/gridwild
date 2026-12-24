@@ -147,7 +147,9 @@
       const flip = shadowX > 0 ? -1 : 1;
       const shadow = `<ellipse cx="${(shadowX * 0.76).toFixed(2)}" cy="${(shadowY * 0.32).toFixed(2)}" rx="1.12" ry=".32" fill="#0d2423" opacity=".32"/>`;
       const cluster = !small && r > 3 && cls === "wood" && seed % 4 === 0;
-      return `<g data-layer="tree" transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${r.toFixed(2)})" opacity="${obstructed ? 0.28 : 0.91}">
+      const coverage = typeof obstructed === "function" ? obstructed(p, r * 1.4, r * 3.2) : 0;
+      const opacity = obstructed === true ? 0.28 : coverage ? (0.91 * (1 - 0.84 * coverage)).toFixed(2) : 0.91;
+      return `<g data-layer="tree" transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${r.toFixed(2)})" opacity="${opacity}">
       ${shadow}<g transform="scale(${flip} 1)">${cluster ? '<use href="#gwCrown0" transform="translate(-.89 -.1) scale(.64)"/>' : ""}<use href="#gwCrown${shape}"/></g></g>`;
     }
     // A few static sky shapes give the horizon depth without an animation loop.

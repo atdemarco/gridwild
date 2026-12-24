@@ -436,6 +436,51 @@ Compare `?junctions3d=classic` with the default at Rabaut Park or use
 `?walkSite=creek&hills=1` for synthetic slopes. Append `--classic-junctions`
 to the roads browser test to check the rollback.
 
+## Phase 12G.6 · Full-screen distance transitions
+
+Use `?transitions3d=classic` for the earlier rendering at the same distance.
+The Here inset and selected-area views skip these transitions. Standard,
+Far and Horizon retain the same tile requests, ground extents and draw limits.
+
+The outer road pass draws continuations first. Pavement and paths taper
+from their existing ground width into a thin stroke at the same elevation.
+The stroke and taper share a single tappable path per feature. Ground
+coordinates are reused as the camera turns. Mapped crossing bands and
+tunnels do not gain pavement. Missing tiles can still interrupt roads.
+
+Buildings, cast shadows and plants soften near the feature boundary and
+as the last drawing slots fill. Small plants also fade near their minimum
+projected size. The existing sky gradient covers the far edge more strongly.
+Outer heat keeps the lens colors and individual squares, with six opacity
+steps as squares approach the size, distance or drawing limits. Fog remains
+independent. These are spatial fades, so a late tile can still appear suddenly.
+
+Run `node scripts/test-here-3d-browser.js --transitions --webgl` for the
+four Rabaut Park views and paired camera timing. Add `--horizon` for the
+largest area. Omit `--webgl` to exercise
+SVG or add `--classic-transitions` to check rollback. Set
+`GW_TRANSITION_PREVIEW` to a filename prefix to capture the views.
+
+## Phase 12G.7 · Foreground obstructions
+
+In full-screen 3D, buildings and plants soften where they overlap the explorer,
+the next 1.5 grid squares along their heading, or the first nearby stretch of a
+Smart Quest Route within five squares. When the heading is missing the camera
+direction stands in. A dashed bearing alone does not clear a path through walls.
+
+The optional `gw-here-obstructions.js` module tests at most 18 points per
+camera frame. It checks depth and screen bounds before testing projected
+walls and roofs. Plants use their rendered crown size. Opacity follows the
+amount of overlap, so it returns as you turn without a separate animation
+loop. Buildings keep their inspection targets. Decorative vegetation still
+passes taps through to the map. The Here inset, area selections and 2D HUD
+keep their previous behavior.
+
+Use `?obstructions3d=classic` for the original rectangular check. Run
+`node scripts/test-here-3d-browser.js --obstructions --webgl` to exercise a
+moving test wall and tap it through the actual inspection interface.
+Omit `--webgl` to test SVG or add `--classic-obstructions` for comparison.
+
 ## Landscape style
 
 Illustrated Atlas is the default for both SVG and WebGL.
@@ -499,7 +544,8 @@ budgets can leave gaps. Longer ranges can cost more data and battery.
 `gw-here-distance.js` visits cached observations outside the dense grid,
 deduplicates overlapping sources and uses the active lens, filters and nearby
 threshold scale. Equally colored squares share an SVG path but keep separate
-corners. Projected squares smaller than 0.42 square viewBox units are skipped.
+corners. Projected squares smaller than 0.14 square viewBox units are skipped
+(0.42 in the classic view).
 The table lists the outer drawing limits per frame. The shared SVG overlay
 works with either terrain renderer.
 The extra strokes exclude the near portion and retain the original feature

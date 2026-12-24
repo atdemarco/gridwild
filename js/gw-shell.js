@@ -121,6 +121,8 @@ async function ensureGridWildHerePanelLoaded() {
     new URLSearchParams(window.location.search).get("roads3d") === "off"
       ? null : loadGridWildScript("js/gw-here-roads.js").catch(() => null),
     loadGridWildScript("js/gw-here-navigation.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("obstructions3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-obstructions.js").catch(() => null),
     new URLSearchParams(window.location.search).get("discovery3d") === "off"
       ? null : loadGridWildScript("js/gw-here-discovery.js").catch(() => null),
     loadGridWildScript("js/gw-here-interactions.js").catch(() => null),

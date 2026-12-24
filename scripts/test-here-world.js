@@ -9,6 +9,7 @@ const { projection } = require("../js/gw-here-svg");
 const { prepare } = require("../js/gw-here-distance");
 const { coarseHeat } = require("../js/gw-here-layers");
 const navigation = require("../js/gw-here-navigation");
+const obstructions = require("../js/gw-here-obstructions");
 const roads = require("../js/gw-here-roads");
 const vegetation = require("../js/gw-here-vegetation");
 const waterStyle = require("../js/gw-here-water");
@@ -214,6 +215,66 @@ test("distant heat preserves separate squares, skips near and filtered data, and
     assert.match(outer, /255,238,0/);
   }
   assert.deepEqual(reads, [6, 7, 8]);
+});
+
+test("distance transitions taper pavement on both ends, retain picks and leave the near mesh alone", () => {
+  const input = fixture();
+  input.gridSizeM = 6;
+  input.groundBounds = {minIx:-32,minIy:-32,maxIx:32,maxIy:32};
+  input.features.roads = [
+    {tags:{highway:"residential"}, points:[point(0,-35),point(0,35)]},
+    {tags:{highway:"secondary",tunnel:"yes"}, points:[point(1,2),point(1,33)]}
+  ];
+  const world = build(input);
+  world.roadSurfaces = roads.prepare(6,39);
+  const opts = {heatBounds:bounds, clip:clipSegmentToCellBounds};
+  const view = {w:260,h:560,headingDeg:0,pitchDeg:48,zoom:0.5,fovDeg:52,interactive:{}};
+  world.distance = prepare(world,opts);
+  const classic = render(world,view);
+  assert.doesNotMatch(classic,/data-surface="extension"/);
+  const {lines,limits} = world.distance;
+  world.distance = prepare(world,{...opts,smooth:true});
+  assert.equal(world.distance.lines.length,lines.length);
+  assert.equal(world.distance.limits,limits);
+  const {blend} = world.distance;
+  assert.equal(blend.detail(0,0,0,100),1);
+  assert.ok(blend.detail(5.8,0,0,100) < blend.detail(5,0,0,100));
+  assert.ok(blend.detail(0,0,99,100) < blend.detail(0,0,90,100));
+  for (const headingDeg of [0,180]) {
+    for (const layer of [null,{}]) {
+      const svg = render(world,{...view,headingDeg},layer);
+      assert.match(svg,/data-layer="distance-line" data-pick="road:0"><path data-surface="extension"[^>]+Z/);
+      assert.doesNotMatch(svg,/NaN|Infinity|data-pick="road:1"><path data-surface="extension"/);
+    }
+  }
+  for (const line of world.distance.lines.filter(l=>l.index===0)) {
+    const {start,end} = line.strip;
+    const width = pair => Math.abs(pair[0][0] - pair[1][0]);
+    assert.equal(Math.min(width(start),width(end)),0);
+    assert.ok(Math.abs(Math.max(width(start),width(end)) - line.surface.radius*2) < 1e-6);
+    assert.equal(start[0][2],0.08);
+  }
+  world.distance = prepare(world,opts);
+  assert.equal(render(world,view),classic);
+});
+
+test("outer heat fades only toward size, area and budget limits while retaining lens color and fog", () => {
+  const input = fixture();
+  input.groundBounds = {minIx:-24,minIy:-24,maxIx:24,maxIy:24};
+  const world = build(input);
+  world.distance = prepare(world,{
+    smooth:true,heatBounds:bounds,clip:clipSegmentToCellBounds,
+    visit(outer,add) { add(0,6); add(0,24); },
+    read(ix,iy) {return {ix,iy,metrics:{count:3},heat:input.heat(),fog:"surveyed"};}
+  });
+  const {blend} = world.distance;
+  assert.equal(blend.heat(0,6,4,100),1);
+  for (const strength of [blend.heat(0,24,4,100),blend.heat(0,6,0.3,100),blend.heat(0,6,4,3)])
+    assert.ok(strength > 0 && strength < 1);
+  const svg = render(world,{w:260,h:560,headingDeg:0,pitchDeg:48,zoom:1,fovDeg:52});
+  const heat = svg.match(/data-layer="distance-heat">(.+?)<\/g>/)[1];
+  assert.equal(heat.match(/255,238,0/g).length,2);
+  assert.match(heat,/rgba\(9,12,14,0.12\)/);
 });
 
 test("distant lines subtract the near stroke, retain tap identifiers and honor road visibility", () => {
@@ -818,6 +879,52 @@ test("measured buildings take precedence, extreme heights compress and foregroun
   assert.match(render(build(input), view), /data-layer="buildings"[^>]*opacity="0.96"/);
 });
 
+test("occlusion follows zoom, depth, steps and the nearby walking route without connecting gaps", () => {
+  const project = (ix,iy,z) => ({x:100+ix*20,y:100-iy*16-z*4,forward:iy});
+  function make({height=40,heading=90,route=[],routed=true,feet=project(0,0,0)}={}) {
+    return obstructions.create({w:200,h:200,headingDeg:180,walk:{heading},navigation:{line:route,routed}},
+      point(0,0),feet,height,project,(x,y,lift)=>lift);
+  }
+  const block = (s,x,y,depth) => s.tree({x,y,forward:depth},1,3);
+  const s = make();
+  assert.equal(block(s,100,83,-1),1);
+  assert.equal(block(s,100,83,2),0);
+  assert.equal(block(s,100,83,1),0);
+  assert.ok(block(s,100,83,-0.1) < block(s,100,83,-1));
+  assert.ok(block(s,115,83,-1)>0 && block(s,115,83,-1)<1);
+  assert.equal(block(make({height:18}),115,83,-1),0);
+  assert.ok(block(s,130,100,-1)>0.6, "next steps follow heading during an orbit");
+  assert.equal(block(make({heading:270}),130,100,-1),0);
+  assert.equal(block(make({feet:project(-9,0,0)}),100,83,-1),0);
+  const route = [{ix:0,iy:0,z:0.62,move:true},{ix:-3,iy:0,z:0.62}];
+  assert.ok(block(make({route}),50,100,-1)>0.8);
+  assert.equal(block(make({route,routed:false}),50,100,-1),0);
+  assert.equal(block(make({route:[route[0],{...route[1],move:true}]}),50,100,-1),0);
+  const far = [{ix:0,iy:6,z:0.62,move:true},{ix:1,iy:6,z:0.62}];
+  assert.equal(block(make({route:far}),110,4,5),0);
+});
+
+test("projected building silhouettes leave open corners clear and keep blocked walls tappable", () => {
+  const s = obstructions.create({w:200,h:200,headingDeg:0},
+    point(0,0),{x:100,y:100,forward:0},30,()=>({x:100,y:100,forward:0}),()=>0);
+  const polygon = coords => coords.map(([x,y])=>({x,y,forward:-2}));
+  const coverage = roof => s.building(20,20,150,150,-2,
+    roof.map(p=>({...p,y:p.y+10})),roof);
+  assert.equal(coverage(polygon([[20,20],[150,20],[150,40],[40,40],[40,140],[20,140]])),0);
+  assert.equal(coverage(polygon([[20,20],[150,20],[150,140],[20,140]])),1);
+  const input = fixture();
+  input.largeFrame = true;
+  const world = build(input);
+  const view = {w:260,h:560,headingDeg:0,pitchDeg:48,zoom:1,fovDeg:52,interactive:{}};
+  for (const layer of [null,{}]) {
+    const classic = render(world,view,layer);
+    assert.match(classic,/data-pick="building:0"[^>]*opacity="0.24"/);
+    const blocked = render(world,{...view,obstructions},layer);
+    assert.match(blocked,/data-pick="building:0"[^>]*opacity="0.15"/);
+    assert.equal(render(world,view,layer),classic);
+  }
+});
+
 function habitatFixture() {
   const input = fixture();
   input.vegetation = vegetation;
@@ -841,6 +948,20 @@ function habitatFixture() {
 function plants(world) {
   return [...world.trees.flatMap(g => [...g.candidates()]), ...world.cells.map(c => c.tree).filter(Boolean)];
 }
+
+test("Atlas tree crowns fade over the explorer, keeping distant and off-axis trees visible", () => {
+  const world = build(habitatFixture());
+  const tree = {ix:0.5, iy:0, cls:"wood", seed:1, key:"test"};
+  world.trees = [{limit:1,candidates:()=>[tree]}];
+  const view = {w:260,h:560,headingDeg:0,pitchDeg:48,zoom:1,fovDeg:52,obstructions};
+  const opacity = () => Number(render(world,view).match(/data-layer="tree"[^>]*opacity="([\d.]+)"/)[1]);
+  assert.ok(opacity() > 0 && opacity() < 0.2);
+  tree.ix = 3;
+  assert.equal(opacity(),0.9);
+  tree.ix = 0.5;
+  tree.iy = 4;
+  assert.equal(opacity(),0.9);
+});
 
 test("Atlas roots avoid mapped pavement, paths, buildings and water, including land-cover fallback", () => {
   const input = habitatFixture();

@@ -451,6 +451,7 @@
     const edge = soften ? ' stroke-opacity="0.52"' : "";
     const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
     const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings, world.vegetation, world.terrain, world.atmosphere);
+    const blend = world.distance?.blend;
     const sky = world.atmosphere
       ? world.atmosphere.frame(world, view, camera, renderHereSkyStars, signedAngleDeg)
       : renderHereSky(w, h, headingDeg, world.sky, art);
@@ -996,6 +997,9 @@
         )
       : null;
     const clearance = largeFeatureFrame ? 42 : 23;
+    const avatarHeight = clearance * (character?.zoomScale(view.zoom) ?? 1);
+    const sight = feet && view.obstructions?.create(view,
+      {ix:userCell.ix + 0.5, iy:userCell.iy + 0.5}, feet, avatarHeight, project, terrainZAt);
     function obstructs(left, top, right, bottom, forward) {
       return (
         feet &&
@@ -1095,7 +1099,8 @@
           bottom = Math.max(bottom, p.y);
         }
         const depth = worldToCamera(center.ix, center.iy).forward;
-        const fade = obstructs(left, top, right, bottom, closest);
+        const fade = !sight && obstructs(left, top, right, bottom, closest);
+        const obstruction = sight ? sight.building(left, top, right, bottom, closest, base, roof) : 0;
         const detailed = right - left > 10 && bottom - top > 6 && detailBudget > 0 && !fade;
         if (detailed) detailBudget--;
         const walls = [];
@@ -1172,18 +1177,22 @@
             facets += `<polygon points="${pointsAttr([roof[i], roof[j], peak])}" fill="${lit > 0 ? palette?.stone || "#ffe3a5" : "#25182b"}" opacity="${strength.toFixed(2)}"/>`;
           }
         }
+        const strength = (blend?.detail(center.ix, center.iy, rows.length, maxRendered) ?? 1) *
+          (1 - 0.84 * obstruction);
+        const opacity = fade ? 0.24 : sky.opacity?.(depth) ?? 0.96;
         let shadow = "";
         if (!fade && !lightweightMotion && right - left > 4) {
           const reach = Math.min(1.8, lift * art.shadowLength);
           const cast = ring.map((p) =>
             project(p.ix - art.lx * reach, p.iy - art.ly * reach, terrainZAt(p.ix, p.iy, 0.02))
           );
-          shadow = `<polygon points="${pointsAttr(cast)}" fill="#192434" opacity="${palette ? ".14" : ".22"}"/>`;
+          const alpha = palette ? ".14" : ".22";
+          shadow = `<polygon points="${pointsAttr(cast)}" fill="#192434" opacity="${strength === 1 ? alpha : (alpha * strength).toFixed(2)}"/>`;
         }
         rows.push({
           depth,
           shadow,
-          markup: `<g data-layer="buildings"${hit("building", index)} aria-label="${esc(name)}" opacity="${fade ? 0.24 : sky.opacity?.(depth) ?? 0.96}">
+          markup: `<g data-layer="buildings"${hit("building", index)} aria-label="${esc(name)}" opacity="${strength === 1 ? opacity : (opacity * strength).toFixed(2)}">
           ${walls
             .sort((a, b) => b.depth - a.depth)
             .map((row) => row.markup)
@@ -1399,11 +1408,11 @@
       return marks.length ? `<g data-layer="osm-ground-detail">${marks.join("")}</g>` : "";
     }
 
-    function treeSpriteAt(ix, iy, cls, seed) {
+    function treeSpriteAt(ix, iy, cls, seed, used, cap) {
       const p = project(ix, iy, terrainZAt(ix, iy, 0.025));
       if (p.x < -18 || p.x > w + 18 || p.y < -5 || p.y > h + 30) return null;
-      const fade = obstructs(p.x - 8, p.y - 22, p.x + 8, p.y, p.forward);
-      const markup = art.tree(p, cls, seed, fade, !largeFeatureFrame);
+      const fade = sight?.tree ?? obstructs(p.x - 8, p.y - 22, p.x + 8, p.y, p.forward);
+      const markup = art.tree(p, cls, seed, fade, !largeFeatureFrame, blend?.detail(ix, iy, used, cap));
       return markup ? { depth: p.forward, markup } : null;
     }
 
@@ -1418,7 +1427,7 @@
       const seen = new Set();
       function addTree(tree) {
         if (!tree || seen.has(tree.key)) return false;
-        const sprite = treeSpriteAt(tree.ix, tree.iy, tree.cls, tree.seed);
+        const sprite = treeSpriteAt(tree.ix, tree.iy, tree.cls, tree.seed, rows.length, cap);
         if (!sprite) return false;
         seen.add(tree.key);
         rows.push(sprite);
@@ -1874,7 +1883,7 @@
       };
     }
     const distance = world.distance?.render(world, view, {
-      project, terrainStyle, colorWithAlpha, hit, esc
+      project, terrainStyle, colorWithAlpha, hit, esc, colors: sky.roads
     });
     const habitatPolygons = renderHabitatPolygons();
     const waterFeatures = renderWaterFeatures();
@@ -1926,8 +1935,7 @@
           const uy = userCell.iy + 0.5;
           const ground = project(ux, uy, terrainZAt(ux, uy, 0.02));
           if (labels) {
-            const height = (largeFeatureFrame ? 42 : 23) * (character?.zoomScale(view.zoom) ?? 1);
-            labels.reserve(ground.x, ground.y - height * 0.44, height * 0.57, height * 0.65);
+            labels.reserve(ground.x, ground.y - avatarHeight * 0.44, avatarHeight * 0.57, avatarHeight * 0.65);
           }
           const player = view.walk ? { ...world.player, heading: view.walk.heading } : world.player;
           const figure = character?.render(player, view, ground, largeFeatureFrame);

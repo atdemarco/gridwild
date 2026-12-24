@@ -10,6 +10,8 @@
 // --camera measures idle, repeated heading, turning and GPS walking redraws.
 // --labels checks projected name collisions, orientation, size and tap handling.
 // --framing checks rotation, horizon visibility and gesture continuity.
+// --transitions checks outer geometry and camera cost. Add --horizon for the largest area.
+// --obstructions checks an approaching wall, building picking and camera cost.
 // --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
 // --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
@@ -42,6 +44,7 @@ const file = "js/gw-here-panel.js";
 const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const camera = process.argv.includes("--camera");
 const framing = process.argv.includes("--framing");
+const transitions = process.argv.includes("--transitions");
 const walking = camera || framing || process.argv.includes("--walking");
 const hudSwitch = process.argv.includes("--switch");
 const analytical = process.argv.includes("--analytical");
@@ -61,7 +64,8 @@ const presence = process.argv.includes("--presence");
 const discovery = process.argv.includes("--discovery");
 const compass = process.argv.includes("--compass");
 const labels = process.argv.includes("--labels");
-const interactive = labels || process.argv.includes("--interactive");
+const obstructions = process.argv.includes("--obstructions");
+const interactive = labels || obstructions || process.argv.includes("--interactive");
 const webgl = process.argv.includes("--webgl");
 const coverage = process.argv.includes("--coverage");
 const landscape = coverage || process.argv.includes("--landscape");
@@ -181,6 +185,13 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (obstructions) params.set("sky", "day");
+    if (process.argv.includes("--classic-obstructions")) params.set("obstructions3d", "classic");
+    if (transitions) params.set("sky", "day");
+    if (transitions && process.argv.includes("--horizon")) {
+      await page.addInitScript(() => window.localStorage.setItem("gw_here_render_distance", "2"));
+    }
+    if (process.argv.includes("--classic-transitions")) params.set("transitions3d", "classic");
     if (process.argv.includes("--classic-framing")) params.set("framing3d", "classic");
     if (framing) params.set("sky", "day");
     if (process.argv.includes("--classic-camera")) params.set("camera3d", "classic");
@@ -211,6 +222,16 @@ async function main() {
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (obstructions) {
+      await require("./walk-simulator/test-here-obstructions")(page, webgl, params.has("obstructions3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (transitions) {
+      await require("./walk-simulator/test-here-transitions")(page, webgl, params.has("transitions3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (framing) {
       await require("./walk-simulator/test-here-framing")(page, webgl, params.has("framing3d"));
       assert.deepEqual(errors, []);

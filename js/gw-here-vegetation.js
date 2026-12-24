@@ -216,19 +216,28 @@
         <path fill="${leaf}" d="M.06-2.78L.8-2.05.82-1.36.25-1.06Z"/>
       </g>`;
     }
-    function tree(p, cls, seed, obstructed, small) {
+    function tree(p, cls, seed, obstructed, small, distanceFade) {
       const variant = (seed >>> 4) % 12;
       const conifer = cls === "cemetery" || (cls === "wood" && variant < 4) ||
         (cls === "park" && variant === 0);
       const grass = cls === "grass" || (cls === "scrub" && variant < 3);
       const low = grass || cls === "scrub" || (!conifer && variant === 5);
       const r = Math.min(small ? 5.2 : 8.4, p.scale * (0.131 + (seed % 11) * 0.005));
-      if (r < (low ? 2.4 : 1.15)) return "";
+      const minimum = low ? 2.4 : 1.15;
+      if (r < minimum) return "";
+      const size = (r * (low ? 0.78 : 1)).toFixed(2);
+      const natural = low ? 0.76 : 0.9;
+      const coverage = typeof obstructed === "function"
+        ? obstructed(p, size * (low ? 1.2 : 1.35), size * (low ? 1.45 : conifer ? 3.75 : 3.15)) : 0;
+      let opacity = obstructed === true ? 0.22 : coverage ? +(natural * (1 - 0.84 * coverage)).toFixed(2) : natural;
+      if (distanceFade != null) {
+        const strength = distanceFade * Math.min(1, (r - minimum) / 0.6);
+        if (strength < 1) opacity = (opacity * strength).toFixed(2);
+      }
       const flowers = variant < 3 && r > 3.2 && (phase === 1 || phase === 2 || mix < 0.2);
       const shape = grass ? (flowers ? 6 : 5) : low ? 2 : conifer ? 1 :
         r < 2.5 ? 7 : variant < 4 ? 3 : variant > 8 ? 4 : 0;
-      const size = (r * (low ? 0.78 : 1)).toFixed(2);
-      return `<g data-layer="tree" data-plant="${shape}" opacity="${obstructed ? 0.22 : low ? 0.76 : 0.9}" transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${size})">${grass || r < 2.5 ? "" : shadow}<use href="#gwCrown${shape}" transform="scale(${flip} 1)"/></g>`;
+      return `<g data-layer="tree" data-plant="${shape}" opacity="${opacity}" transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${size})">${grass || r < 2.5 ? "" : shadow}<use href="#gwCrown${shape}" transform="scale(${flip} 1)"/></g>`;
     }
     return { symbols, tree };
   }

@@ -153,7 +153,7 @@
     const meters = gridSizeM * Math.cos(latitude * Math.PI / 180);
     if (!(meters > 0)) return null;
 
-    return function frame(project, muted, zoom, water, colors) {
+    function frame(project, muted, zoom, water, colors) {
       const tiers = Array.from({ length: 4 }, () => ({ edges: "", fills: "", marks: "", crossings: "" }));
       const marks = refine && zoom >= 0.65 && junctionMarks(project);
       let tunnels = "", hints = "";
@@ -218,7 +218,13 @@
       }
 
       return { add, render, refine };
+    }
+    // Let outer continuations use the same ground width and palette as the street.
+    frame.profile = feature => {
+      const { type, width, fill } = style(feature, refine);
+      return { type, fill, radius: radiusCells(feature, meters, width), lift: feature.isBridge ? 0.35 : 0.08 };
     };
+    return frame;
   }
 
   const api = { prepare, radiusCells, ribbon };
