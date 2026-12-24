@@ -172,8 +172,9 @@
     return inside;
   }
 
-  function treeHabitatClass(tags = {}) {
+  function treeHabitatClass(tags = {}, includeGrass = false) {
     const cls = osmLanduseClass(tags);
+    if (includeGrass && cls === "grass") return cls;
     if (["wood", "park", "cemetery", "scrub"].includes(cls)) return cls;
     if (tags.natural === "tree_row" || tags.landcover === "trees") return "wood";
     return "";
@@ -521,13 +522,24 @@
       return rows.sort((a, b) => a.distance - b.distance);
     }
 
-    function surfaces(features, limit, pointLimit, padding) {
+    const atlas = input.look !== "woodland" && input.look !== "diorama";
+    const waterStyle = atlas && layers.water && input.waterStyle;
+    function surfaces(features, limit, pointLimit, padding, water = false) {
       const rows = [];
+      const area = waterStyle && water && input.groundBounds ? input.groundBounds : featureRenderBounds;
       for (const feature of features || []) {
-        const points = featureGridPoints(feature, pointLimit);
+        const landuse = osmLanduseClass(feature.tags);
+        let points;
+        if (waterStyle && feature.closed && (water || landuse === "wetland")) {
+          // Reduce only after clipping. A large river can have a very short local bank.
+          const { ring, bounds } = featureGridRing(feature);
+          if (!boundsOverlap(bounds, area, padding)) continue;
+          points = waterStyle.clip(ring, area, pointLimit);
+          if (points.length < 3) continue;
+        } else points = featureGridPoints(feature, pointLimit);
         if (
           points.length < 2 ||
-          !boundsOverlap(gridBoundsForPoints(points), featureRenderBounds, padding)
+          !boundsOverlap(gridBoundsForPoints(points), area, padding)
         )
           continue;
         const center = centerForGridPoints(points);
@@ -536,7 +548,8 @@
           closed: feature.closed,
           tags: feature.tags,
           points,
-          landuse: osmLanduseClass(feature.tags),
+          landuse,
+          ...(waterStyle && feature.waterTile ? { tile: gridBoundsForPoints(feature.waterTile.map(toGrid)) } : {}),
           distance: distanceFromCamera(center?.ix || 0, center?.iy || 0)
         });
       }
@@ -595,12 +608,13 @@
 
     // Return repeatable candidate sequences. Each renderer can stop at its own
     // visible population limit without off-screen candidates using up that budget.
+    const vegetation = atlas && input.vegetation;
     function treeGroups() {
-      if (!featureTier.showTrees) return [];
+      if (!featureTier.showTrees || !layers.parks) return [];
       const featureRows = [];
 
       for (const feature of Array.isArray(osmFeatures.parks) ? osmFeatures.parks : []) {
-        const cls = treeHabitatClass(feature.tags);
+        const cls = treeHabitatClass(feature.tags, !!vegetation);
         if (!cls || !feature.closed) continue;
 
         const { ring: rawRing, bounds: rawBounds } = featureGridRing(feature);
@@ -632,14 +646,15 @@
         });
       }
 
-      return featureRows
+      const groups = featureRows
         .sort((a, b) => b.score - a.score)
-        .slice(0, largeFrame ? 54 : 28)
-        .map((row) => ({
-          key: row.key,
-          limit: clamp(Math.ceil(Math.sqrt(row.areaCells) * 0.9), 2, 26),
-          candidates: () => treeCandidates(row)
-        }));
+        .slice(0, largeFrame ? 54 : 28);
+      if (vegetation) return groups;
+      return groups.map((row) => ({
+        key: row.key,
+        limit: clamp(Math.ceil(Math.sqrt(row.areaCells) * 0.9), 2, 26),
+        candidates: () => treeCandidates(row)
+      }));
     }
     function* treeCandidates(row) {
       const step =
@@ -695,8 +710,8 @@
       const land = osm?.landuseClass;
       const seed = land ? stableHash(key) : 0;
       const tree =
-        featureTier.showTrees &&
-        ["wood", "park", "cemetery", "scrub"].includes(land) &&
+        featureTier.showTrees && layers.parks &&
+        (["wood", "park", "cemetery", "scrub"].includes(land) || (vegetation && land === "grass")) &&
         seed % 3 !== 0
           ? { ix: ix + 0.5, iy: iy + 0.5, cls: land, seed, key: ix + "," + iy }
           : null;
@@ -713,7 +728,7 @@
         tree
       };
     });
-    return {
+    const world = {
       renderBounds,
       featureRenderBounds,
       groundBounds: input.groundBounds || featureRenderBounds,
@@ -745,7 +760,7 @@
           )
         : [],
       water: layers.water
-        ? surfaces(osmFeatures.water, featureTier.maxWaterFeatures, featureTier.maxWaterPoints, 1.6)
+        ? surfaces(osmFeatures.water, featureTier.maxWaterFeatures, featureTier.maxWaterPoints, 1.6, true)
         : [],
       places: featureTier.showPlaceLabels
         ? {
@@ -766,6 +781,12 @@
         cull3dDetailCell
       }
     };
+    if (waterStyle) world.waterArt = waterStyle.prepare(world, input.latitude, input.ribbon, gridPointInRing);
+    if (vegetation && layers.parks && featureTier.showTrees) {
+      world.vegetation = vegetation.prepare(world, input.latitude, input.roadRadius, gridPointInRing);
+      world.trees = world.vegetation.groups;
+    }
+    return world;
   }
   const api = {
     build,

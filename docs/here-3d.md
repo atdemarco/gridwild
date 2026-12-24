@@ -168,6 +168,59 @@ day, night, overview and orbit checks. Add `--webgl` for GPU terrain or
 a file prefix to capture the four camera views. The timing comparison covers
 synchronous camera updates in desktop Chrome, excluding paint and compositing.
 
+## Illustrated Atlas vegetation (12C)
+
+The Here inset and full-screen view use `js/gw-here-vegetation.js`. Compare
+the earlier crowns and placement using `?vegetation3d=off`. On localhost,
+`?vegetationMonth=10` previews October foliage without changing the sky,
+observation filters or heat. The live view uses the device's current month.
+
+Broadleaf trees, evergreens, shrubs, grasses and occasional wildflowers
+illustrate mapped land cover. They do not indicate individual observations.
+Month and latitude guide a subtle palette shift, with less variation toward
+the tropics and a six-month offset south of the equator. Conifers stay green.
+
+The scene builder samples clusters and clearings at repeatable grid positions.
+It uses nearby mapped footprints, water and road widths to exclude roots from
+visible buildings, water, streets and paths. A crown may still overlap a path
+in perspective. Missing map geometry limits placement accuracy. Fallback
+land cover respects the same exclusions and skips mapped planting areas.
+Camera-only frames reuse the candidates. Small plants disappear in the
+distance and all plants share the existing visible tree budget. No new
+map tiles or observation queries are required.
+
+Run `node scripts/test-here-3d-browser.js --vegetation` for seasonal previews
+and a comparison of full scene rebuilds. Append `--webgl` or
+`--classic-vegetation` to exercise the GPU backend or fallback. Set
+`GW_PLANT_PREVIEW` to a filename prefix to save the six views.
+
+## Waterways and wetlands (12D)
+
+Both Illustrated Atlas views share the water overlay in `js/gw-here-water.js`.
+Use `?water3d=off` to compare with the 12C renderer. The same fallback runs
+if the optional script fails to load. The 2D map keeps its existing style.
+
+Open water uses a translucent blue-green wash over heat. The shading and
+bright bank edges suggest depth visually. They carry no depth measurements.
+The scene builder clips cached rings to the terrain before reducing points.
+The overlay paints channels first, then fills mapped water areas over their
+centerlines, with one opacity for the group. Banks skip scene and tile cuts.
+Channels reuse the road ribbon projection with measured or typical widths.
+Mapped bridge spans receive a narrow light rim and shadow above the surface.
+
+Wetlands use the parks layer. When both parks and water are enabled, mapped
+wetlands receive a marsh tint and sparse illustrative reed clusters. Reeds
+and water glints use repeatable grid positions and fade in color after dark.
+They disappear at wide zoom or during lightweight rendering. Neither view
+needs additional tiles, observation requests or an animation timer.
+
+In the local walking simulator, open `?walkSite=creek`, `?walkSite=potomac`
+or `?walkSite=canal` and tap 3D. Look south at the first two sites and east
+along the canal. Run `node scripts/test-here-3d-browser.js --water` to check
+all three at fixed bearings. Append `--webgl` or `--classic-water` for the
+other backend or original style. Set `GW_WATER_PREVIEW` to a filename prefix
+to capture the three views.
+
 ## Drawing a frame
 
 1. `js/gw-here-panel.js` reads the HUD selection, player, compass, layer settings,

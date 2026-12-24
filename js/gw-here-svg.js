@@ -429,7 +429,7 @@
     const muted = soften ? ' opacity="0.52"' : "";
     const edge = soften ? ' stroke-opacity="0.52"' : "";
     const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
-    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings);
+    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings, world.vegetation);
     const sky = renderHereSky(w, h, headingDeg, world.sky, art);
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
@@ -655,7 +655,7 @@
     function renderRaisedOsmLines() {
       if (!featureTier.showLinear) return "";
 
-      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom);
+      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom, world.waterArt && world.water.length);
       const groups = [
         { kind: "road", features: world.roads },
         { kind: "trail", features: world.trails }
@@ -1149,6 +1149,7 @@
         .map((feature) => {
           const { points } = feature;
           const theme = osmHabitatTheme(feature.landuse);
+          if (world.waterArt && feature.closed && feature.landuse === "wetland") return "";
           const isTreeRow = feature.tags?.natural === "tree_row";
           if (feature.closed && points.length >= 3) {
             const poly = featurePolygonPoints(points, 0.035);
@@ -1188,6 +1189,7 @@
     }
 
     function renderWaterFeatures() {
+      if (world.waterArt) return world.waterArt(terrainPoint, art, view, edge, clipSegmentToCellBounds);
       return world.water
         .map((feature) => {
           const { points } = feature;
@@ -1291,6 +1293,7 @@
         if (cull3dDetailCell(item)) continue;
         const osm = item.osm;
         const cls = osm?.landuseClass;
+        if (world.waterArt && (cls === "water" || cls === "wetland")) continue;
         if (
           ![
             "park",
@@ -1347,7 +1350,8 @@
       const p = project(ix, iy, terrainZAt(ix, iy, 0.025));
       if (p.x < -18 || p.x > w + 18 || p.y < -5 || p.y > h + 30) return null;
       const fade = obstructs(p.x - 8, p.y - 22, p.x + 8, p.y, p.forward);
-      return { depth: p.forward, markup: art.tree(p, cls, seed, fade, !largeFeatureFrame) };
+      const markup = art.tree(p, cls, seed, fade, !largeFeatureFrame);
+      return markup ? { depth: p.forward, markup } : null;
     }
 
     function renderTreeSprites() {

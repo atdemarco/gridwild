@@ -12,6 +12,8 @@
 // --features checks visible 3D patch, path, survey and niche interactions.
 // --roads compares projected road surfaces with the --no-roads fallback.
 // --buildings compares Atlas facades with the --classic-buildings fallback.
+// --vegetation checks seasonal Atlas planting and the --classic-vegetation fallback.
+// --water checks waterways and bridges at three DC sites. Compare with --classic-water.
 // --selection checks 3D paint, erase, 2D handoff and GPS return.
 // --field-map checks the explorer-centered 3D inset and expanded map.
 // --presence tests the real presence bridge against synthetic signed-in responses.
@@ -40,6 +42,8 @@ const cards = process.argv.includes("--cards");
 const features = process.argv.includes("--features");
 const roads = process.argv.includes("--roads");
 const buildings = process.argv.includes("--buildings");
+const vegetation = process.argv.includes("--vegetation");
+const water = process.argv.includes("--water");
 const layers = process.argv.includes("--layers");
 const selection = process.argv.includes("--selection");
 const fieldMap = process.argv.includes("--field-map");
@@ -170,12 +174,25 @@ async function main() {
     if (process.argv.includes("--no-layers")) params.set("layers3d", "off");
     if (process.argv.includes("--no-roads")) params.set("roads3d", "off");
     if (process.argv.includes("--classic-buildings")) params.set("buildings3d", "off");
-    if (!buildings && !roads && !layers && !features && !fieldMap && !selection && !cards && !analytical && !hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (process.argv.includes("--classic-vegetation")) params.set("vegetation3d", "off");
+    if (process.argv.includes("--classic-water")) params.set("water3d", "off");
+    if (water) params.set("walk3d", "off"); // Use the same camera bearing on each run.
+    if (!water && !vegetation && !buildings && !roads && !layers && !features && !fieldMap && !selection && !cards && !analytical && !hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (water) {
+      await require("./walk-simulator/test-here-water")(page, webgl, params.has("water3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (vegetation) {
+      await require("./walk-simulator/test-here-vegetation")(page, webgl, params.has("vegetation3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (buildings) {
       await require("./walk-simulator/test-here-buildings")(page, webgl, params.has("buildings3d"));
       assert.deepEqual(errors, []);

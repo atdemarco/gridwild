@@ -8,7 +8,13 @@
 
   // This script runs before GridWild starts. Only this page gets a synthetic
   // geolocation provider. Normal GPS handling, follow lock and geofences run as-is.
-  const start = { latitude: 38.9263, longitude: -77.03704 };
+  const sites = new Map([
+    ["creek", { latitude: 38.9092, longitude: -77.0523 }],
+    ["potomac", { latitude: 38.90164, longitude: -77.0605 }],
+    ["canal", { latitude: 38.9043, longitude: -77.06275 }]
+  ]);
+  const start = sites.get(new URL(location.href).searchParams.get("walkSite")) ||
+    { latitude: 38.9263, longitude: -77.03704 };
   const point = { ...start, accuracy: 5 };
   let speed = 2,
     serial = 0;

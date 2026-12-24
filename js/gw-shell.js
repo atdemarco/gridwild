@@ -108,6 +108,10 @@ async function ensureGridWildHerePanelLoaded() {
   await Promise.all([
     loadGridWildScript("js/gw-here-world.js"),
     loadGridWildScript("js/gw-here-landscape.js"),
+    new URLSearchParams(window.location.search).get("vegetation3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-vegetation.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("water3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-water.js").catch(() => null),
     loadGridWildScript("js/gw-here-walk.js").catch(() => null),
     loadGridWildScript("js/gw-here-distance.js").catch(() => null),
     new URLSearchParams(window.location.search).get("roads3d") === "off"

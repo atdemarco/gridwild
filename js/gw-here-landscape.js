@@ -59,7 +59,7 @@
     walls: [[218, 203, 180], [199, 174, 153], [213, 193, 164], [197, 192, 175]],
     roofs: [[129, 129, 121], [149, 124, 109], [126, 132, 134], [149, 141, 124]]
   };
-  function create(look, sky, heading = 0, classicBuildings = false) {
+  function create(look, sky, heading = 0, classicBuildings = false, vegetation) {
     const style = Object.hasOwn(styles, look) ? look : "atlas";
     const theme = styles[style];
     const atlas = style === "atlas",
@@ -175,6 +175,7 @@
       }
       return `<g opacity="${atlas ? 0.32 : 0.1 + 0.39 * daylight}">${rows.join("")}</g>`;
     }
+    const plants = vegetation?.style({ color: rgb => css(tint(rgb)), ink, shadowX, shadowY });
     return {
       clouds,
       style,
@@ -182,6 +183,7 @@
       soft,
       ink,
       daylight,
+      color: rgb => css(tint(rgb)),
       warmth,
       sky: theme.sky,
       lx,
@@ -191,8 +193,8 @@
       wall,
       roof,
       facade,
-      symbols,
-      tree
+      symbols: plants?.symbols || symbols,
+      tree: plants?.tree || tree
     };
   }
   const api = { create };

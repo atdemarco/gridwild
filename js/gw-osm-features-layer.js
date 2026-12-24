@@ -585,6 +585,7 @@
         : {}),
       ...(options.patchTile ? { patch_tile: options.patchTile } : {}),
       ...(options.lineBounds ? { lineBounds: options.lineBounds } : {}),
+      ...(options.waterTile ? { waterTile: options.waterTile } : {}),
       ...(kind === "buildings" ? { source_tile: { z: tile.z, x: tile.x, y: tile.y } } : {}),
       source: "basemap_pmtiles"
     });
@@ -773,7 +774,13 @@
             },
             part.points,
             closed,
-            { clippedToTile: part.clippedToTile }
+            {
+              clippedToTile: part.clippedToTile,
+              waterTile: closed && part.clippedToTile ? [
+                tilePointToLatLng(tile, { x: 0, y: 0 }, part.extent),
+                tilePointToLatLng(tile, { x: part.extent, y: part.extent }, part.extent)
+              ] : null
+            }
           );
         });
       }

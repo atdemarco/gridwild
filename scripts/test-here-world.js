@@ -10,6 +10,8 @@ const { prepare } = require("../js/gw-here-distance");
 const { coarseHeat } = require("../js/gw-here-layers");
 const navigation = require("../js/gw-here-navigation");
 const roads = require("../js/gw-here-roads");
+const vegetation = require("../js/gw-here-vegetation");
+const waterStyle = require("../js/gw-here-water");
 const presence = require("../js/gw-here-presence");
 const discovery = require("../js/gw-here-discovery");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
@@ -305,6 +307,90 @@ function fixture() {
   };
 }
 
+function waterFixture() {
+  const input = fixture();
+  input.waterStyle = waterStyle;
+  input.ribbon = roads.ribbon;
+  input.gridSizeM = 6.096;
+  input.latitude = 39;
+  input.features.water = [
+    { closed: true, tags: {natural: "water"}, points: square(3) },
+    { tags: {waterway: "stream"}, points: [point(-1,-8), point(1,8)] }
+  ];
+  input.features.parks = [{ closed: true, tags: {natural: "wetland"}, points: square(5) }];
+  return input;
+}
+
+const waterView = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52, interactive: {} };
+
+test("Atlas water overlays heat once, beneath bridge picks, on both terrain backends", () => {
+  const input = waterFixture();
+  const world = build(input);
+  world.roadSurfaces = roads.prepare(input.gridSizeM, input.latitude);
+  for (const layer of [null, {}]) {
+    const svg = render(world, waterView, layer);
+    assert.doesNotMatch(svg, /NaN|Infinity/);
+    const order = ['data-layer="marsh"', 'data-water="atlas"', 'data-bridge-shadow', 'data-pick="road:0"']
+      .map(token => svg.indexOf(token));
+    assert.ok(order[0] >= 0 && order.every((p,i) => !i || p > order[i-1]));
+    assert.equal(svg.match(/data-layer="osm-water"/g).length, 1);
+    assert.match(svg, /data-water="atlas" opacity="\.76"/);
+    assert.equal(world.cells[0].heat.fillColor, "#ffee00");
+    assert.match(svg, /stroke-width="0.9"/);
+    assert.ok(!svg.slice(order[0],order[2]).includes("<animate"));
+  }
+});
+
+test("Lakes containing the whole scene retain their surface without artificial banks at cuts", () => {
+  const input = waterFixture();
+  input.features.water = [{ closed: true, tags: {natural:"water"}, points: square(500) }];
+  input.features.parks = [];
+  const world = build(input);
+  assert.equal(world.water[0].points.length, 4);
+  const svg = render(world, waterView);
+  assert.match(svg, /data-water="atlas"/);
+  assert.doesNotMatch(svg, /stroke-dasharray="5 3"/);
+  input.features.water[0] = { ...input.features.water[0], points: square(4), waterTile: [point(-3,3), point(3,-3)] };
+  assert.doesNotMatch(render(build(input), waterView), /stroke-dasharray="5 3"/);
+  delete input.features.water[0].waterTile;
+  assert.match(render(build(input), waterView), /stroke-dasharray="5 3"/);
+});
+
+test("Water respects the layer switches, scene style, detail and optional road renderer", () => {
+  const input = waterFixture();
+  input.layers.water = false;
+  assert.doesNotMatch(render(build(input), waterView), /data-layer="osm-water"|data-layer="marsh"/);
+  input.layers.water = true;
+  input.layers.parks = false;
+  input.ribbon = null;
+  input.features.water.shift();
+  const svg = render(build(input), waterView);
+  assert.match(svg, /data-water="atlas"/);
+  assert.doesNotMatch(svg, /data-layer="marsh"/);
+  input.look = "woodland";
+  assert.equal(build(input).waterArt, undefined);
+  input.look = "atlas";
+  input.waterStyle = null;
+  const original = render(build(input), waterView);
+  assert.match(original, /data-layer="osm-water"/);
+  assert.doesNotMatch(original, /data-water="atlas"/);
+});
+
+test("Channels use ground widths and fixed daylight accents give way during motion", () => {
+  const input = waterFixture();
+  const stream = build(input).water.find(f => !f.closed);
+  input.features.water[1].tags.waterway = "river";
+  assert.ok(build(input).water.find(f => !f.closed).radius > stream.radius);
+  const day = render(build(input), waterView);
+  assert.match(day, /stroke-width="0.7" fill="none" opacity="0.71"/);
+  input.sky.sun.altitudeDeg = -20;
+  input.sky.phase = "night";
+  const night = render(build(input), waterView);
+  assert.match(night, /stroke-width="0.7" fill="none" opacity="0.13"/);
+  input.lightweightMotion = true;
+  assert.doesNotMatch(render(build(input), waterView), /stroke-width="0.7" fill="none" opacity="0.13"/);
+});
+
 test("Here uses map center, then player, with a midpoint for selections or offscreen positions", () => {
   const player = point(3, 3);
   const center = point(1, 2);
@@ -594,6 +680,83 @@ test("measured buildings take precedence, extreme heights compress and foregroun
   assert.match(render(world, view), /data-layer="buildings"[^>]*opacity="0.24"/);
   input.player = null;
   assert.match(render(build(input), view), /data-layer="buildings"[^>]*opacity="0.96"/);
+});
+
+function habitatFixture() {
+  const input = fixture();
+  input.vegetation = vegetation;
+  input.roadRadius = roads.radiusCells;
+  input.latitude = 40;
+  input.gridSizeM = 6;
+  input.largeFrame = true;
+  input.sky.month = 7;
+  input.featureRenderBounds = { minIx: -14, maxIx: 14, minIy: -14, maxIy: 14 };
+  input.features.parks[0].points = square(14);
+  input.features.buildings[0].points = square(3);
+  input.features.roads = [{ tags: {highway: "primary"}, points: [point(-14, 5), point(14, 5)] }];
+  input.features.trails = [{ tags: {highway: "footway"}, points: [point(-6, -14), point(-6, 14)] }];
+  input.features.water = [
+    { closed: true, tags: {natural: "water"}, points: square(3).map(p => point(p.ix + 8,p.iy)) },
+    { tags: {waterway: "stream"}, points: [point(-14, -7), point(14, -7)] }
+  ];
+  return input;
+}
+
+function plants(world) {
+  return [...world.trees.flatMap(g => [...g.candidates()]), ...world.cells.map(c => c.tree).filter(Boolean)];
+}
+
+test("Atlas roots avoid mapped pavement, paths, buildings and water, including land-cover fallback", () => {
+  const input = habitatFixture();
+  input.cells = Array.from({length: 100}, (_, i) => {
+    const ix = i % 10 - 5, iy = Math.floor(i / 10) - 5;
+    return { ix, iy, key: ix + "," + iy, metrics: {} };
+  });
+  input.readPrior = () => ({landuseClass: "wood"});
+  function valid(list) {
+    assert.ok(list.length);
+    const meters = input.gridSizeM * Math.cos(input.latitude * Math.PI / 180);
+    assert.equal(new Set(list.map(t => t.key)).size, list.length);
+    for (const {ix, iy} of list) {
+      assert.ok(Math.abs(ix) <= 14 && Math.abs(iy) <= 14);
+      assert.ok(Math.abs(ix) > 3 || Math.abs(iy) > 3);
+      assert.ok(Math.abs(ix - 8) > 3 || Math.abs(iy) > 3);
+      assert.ok(Math.abs(iy - 5) > 5 / meters);
+      assert.ok(Math.abs(ix + 6) > 0.9 / meters);
+      assert.ok(Math.abs(iy + 7) > 0.5);
+    }
+  }
+  const wood = build(input);
+  valid(plants(wood));
+  assert.ok(plants(wood).some(t => t.key.endsWith(":pair")));
+  assert.ok(wood.cells.every(c => !c.tree), "No extra fallback row inside a park");
+  input.features.parks = [];
+  valid(plants(build(input)));
+  input.layers.parks = false;
+  assert.deepEqual(plants(build(input)), []);
+});
+
+test("Atlas month changes vary foliage but preserve evergreen colors, locations and heat", () => {
+  const input = habitatFixture();
+  const summer = build(input);
+  input.sky = {...input.sky, month: 10};
+  const fall = build(input);
+  assert.deepEqual(plants(summer), plants(fall));
+  assert.deepEqual(geometry(summer).data, geometry(fall).data);
+  const symbols = world => art.create("atlas", world.sky, 0, false, world.vegetation).symbols();
+  assert.notEqual(symbols(summer), symbols(fall));
+  const pine = world => symbols(world).match(/<g id="gwCrown1">[\s\S]*?<\/g>/)[0];
+  assert.equal(pine(summer), pine(fall));
+  assert.equal(vegetation.season(1, 24).mix, 0);
+  assert.ok(vegetation.season(1, 30).mix < vegetation.season(1, 40).mix);
+  assert.deepEqual(vegetation.season(1, -40), vegetation.season(7, 40));
+  for (const natural of ["scrub", "grassland"]) {
+    input.features.parks[0].tags = {natural};
+    const list = plants(build(input));
+    assert.ok(list.length && list.every(p => p.cls === (natural === "scrub" ? "scrub" : "grass")));
+  }
+  input.vegetation = null;
+  assert.equal(build(input).trees.length, 0);
 });
 
 test("Atlas windows follow the wall through motion, simplify at a distance and keep taps intact", () => {

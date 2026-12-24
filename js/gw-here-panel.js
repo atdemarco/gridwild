@@ -17,6 +17,8 @@
   ];
 
   const hereLook = new URLSearchParams(window.location.search).get("look");
+  const previewMonth = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+    ? Number(new URLSearchParams(window.location.search).get("vegetationMonth")) : 0;
   const classicBuildings = new URLSearchParams(window.location.search).get("buildings3d") === "off";
   const hereDistance = new URLSearchParams(window.location.search).get("distance3d") === "off"
     ? null : window.GridWildHereDistance;
@@ -1674,6 +1676,8 @@
 
     return {
       location,
+      month: Number.isInteger(previewMonth) && previewMonth >= 1 && previewMonth <= 12
+        ? previewMonth : date.getMonth() + 1,
       phase,
       sun,
       moon,
@@ -2197,6 +2201,7 @@
     const selectedKeys = (immersive && pannedSelection?.cellKeys) || selectionKeySet(selectedContext);
     const gridSizeM = Number(api.gridSizeM) || 1;
     const renderLatLngBounds = api.boundsToLatLngBounds?.(renderBounds) || null;
+    const latitude = renderLatLngBounds?.getCenter?.().lat;
     const featureRenderBounds = largeFeatureFrame
       ? here3dFeatureBoundsFor(renderBounds, featureTier, { largeFrame: true })
       : heatBounds;
@@ -2267,6 +2272,11 @@
       elevation: elevationModel,
       sky: state,
       look: hereLook,
+      vegetation: window.GridWildHereVegetation,
+      waterStyle: window.GridWildHereWater,
+      ribbon: window.GridWildHereRoads?.ribbon,
+      roadRadius: window.GridWildHereRoads?.radiusCells,
+      latitude,
       featureTier,
       expanded: hudFov.expanded,
       largeFrame: largeFeatureFrame,
@@ -2308,7 +2318,7 @@
       niches: lightweightMotion ? [] : overlappingNiches(renderBounds, features)
     });
     if (layers) world.layers = layers.prepare(world, flags, showHeat);
-    world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, renderLatLngBounds?.getCenter?.().lat);
+    world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, latitude);
     if (features) {
       world.features = features.prepare(world, point => latLngToGridPoint(point, gridSizeM), featureLatLngBounds);
     }
