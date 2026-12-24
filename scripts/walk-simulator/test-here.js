@@ -6,6 +6,10 @@ module.exports = async function checkHereWalking(page, webgl) {
   const viewport = "#gwHereImmersiveViewport";
   const avatar = viewport + " [data-character]";
   await page.waitForSelector(avatar + '[data-step="0"][data-yaw="330"]');
+  const size = () => page.locator(avatar).evaluate(el => el.transform.baseVal.getItem(1).matrix.a);
+  const walkingSize = await size();
+  assert.ok(Math.abs(walkingSize - 42 / 55) < 0.001);
+  if (process.env.GW_WALK_PREVIEW) await page.screenshot({path: process.env.GW_WALK_PREVIEW + "walking.png", scale: "css"});
   assert.equal(await page.locator(viewport + " canvas").count(), webgl ? 1 : 0);
   await page.evaluate(() => {
     const renderer = window.GridWildHereSvg;
@@ -46,6 +50,7 @@ module.exports = async function checkHereWalking(page, webgl) {
   assert.equal(await locked(), true);
   const zoom = (await last()).zoom;
   assert.ok(zoom > 1.4);
+  assert.ok(await size() > walkingSize);
   for (const [dx, dy] of [
     [75, 0],
     [0, -80]
@@ -87,6 +92,8 @@ module.exports = async function checkHereWalking(page, webgl) {
   assert.equal((await last()).pitchDeg, 48);
   await drag(0, 0, -49);
   assert.equal((await last()).zoom, 0.32);
+  assert.ok(Math.abs(await size() / walkingSize - 0.45) < 0.002);
+  if (process.env.GW_WALK_PREVIEW) await page.screenshot({path: process.env.GW_WALK_PREVIEW + "overview.png", scale: "css"});
   assert.equal((await last()).pitchDeg, 73);
   await drag(0, 0, 12);
   const midway = await last();

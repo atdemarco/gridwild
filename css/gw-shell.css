@@ -2006,6 +2006,7 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   inset: 43px 8px 0;
   border-radius: 50%;
   background: #1a110e85;
+  transform: scale(var(--explorer-scale, 1));
 }
 #gwHereExplorers .is-party::before {
   box-shadow: 0 0 0 1px #46290e, inset 0 0 0 2px #ffdb78;
@@ -2017,6 +2018,7 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   left: -5px;
   top: -2px;
   transform-origin: 50% 80%;
+  transform: scale(var(--explorer-scale, 1));
 }
 #gwHereExplorers span:not(:empty), #gwHereExplorers b:not(:empty) {
   position: absolute;
@@ -2027,7 +2029,7 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   white-space: nowrap;
 }
 #gwHereExplorers span {
-  top: -20px;
+  top: calc(28px - 48px * var(--explorer-scale, 1));
   left: 50%;
   transform: translateX(-50%);
   max-width: 46px;
@@ -2036,7 +2038,7 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
 }
 #gwHereExplorers b {
   right: 0;
-  top: 0;
+  top: calc(48px - 48px * var(--explorer-scale, 1));
 }
 .gw-here-group {
   width: min(280px, 82vw);

@@ -438,6 +438,22 @@ test("north, missing compass and camera orbit select distinct repeatable poses",
   assert.ok(scale(back) > scale(pose(player, 0, false)));
 });
 
+test("3D zoom scales cached explorers around their feet with readable limits", () => {
+  const sizes = [[0.2, 0.45], [0.32, 0.45], [0.5, 0.6], [0.75, 0.8], [1, 1], [2, 1.4], [2.65, 1.4]];
+  for (const large of [false, true]) {
+    for (const [zoom, factor] of sizes) {
+      const svg = character.render({ archetype: "naturalist" }, { headingDeg: 0, pitchDeg: 48, zoom },
+        { x: 90, y: 100 }, large);
+      const size = ((large ? 42 : 23) / 55 * factor).toFixed(3);
+      assert.ok(svg.includes("translate(90.00 100.00) scale(" + size + ")"), "zoom " + zoom);
+    }
+  }
+  assert.ok(character.zoomScale(1, 0.8) < character.zoomScale(1));
+  assert.ok(character.zoomScale(1, 1.2) > character.zoomScale(1));
+  assert.equal(character.zoomScale(0.32, 0.1), 0.45);
+  assert.equal(character.zoomScale(2, 3), 1.4);
+});
+
 test("outfit changes invalidate the pose cache and the satchel shows the selected badge", () => {
   const player = { archetype: "bug_hunter", heading: 0, color: "fern", icon: "🌿" };
   const plain = pose(player);

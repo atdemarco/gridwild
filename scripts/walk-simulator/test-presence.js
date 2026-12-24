@@ -60,6 +60,24 @@ module.exports = async function checkPresence(page, webgl) {
   await page.waitForFunction(() => document.querySelectorAll("#gwHereExplorers button svg path").length > 20,
     null, { timeout: 5000 });
   assert.deepEqual(await figures.locator("span").allTextContents(), ["Willow", ""]);
+  const marker = page.locator("#gwHereExplorers button.is-party");
+  const dimensions = () => marker.evaluate(el => ({
+    figure: el.querySelector("svg").getBoundingClientRect().width,
+    label: el.querySelector("span").getBoundingClientRect().height,
+    target: el.getBoundingClientRect().width
+  }));
+  const normal = await dimensions();
+  const zoom = deltaY => page.locator("#gwHereImmersiveViewport").dispatchEvent("wheel", { deltaY });
+  await zoom(500);
+  await page.waitForFunction(() =>
+    document.querySelector("#gwHereExplorers button.is-party svg")?.getBoundingClientRect().width < 40);
+  const overview = await dimensions();
+  assert.ok(overview.figure < normal.figure * 0.65);
+  assert.equal(overview.label, normal.label);
+  assert.equal(overview.target, normal.target);
+  await zoom(-500);
+  await page.waitForFunction(() =>
+    document.querySelector("#gwHereExplorers button.is-party svg")?.getBoundingClientRect().width > 58);
   const boxes = await figures.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
   assert.ok(Math.abs(boxes[0].x - boxes[1].x) >= 54);
   assert.equal(await page.evaluate(() => window.polls), 1);

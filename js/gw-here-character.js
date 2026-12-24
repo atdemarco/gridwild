@@ -375,6 +375,15 @@
   const poses = new Map();
   const models = new Map();
   let activeKey;
+  // Keep walking zoom at native size. Scale the cached pose about its feet,
+  // with a readable minimum in overview and less growth above walking zoom.
+  function zoomScale(zoom, depthRatio = 1) {
+    const size = zoom < 0.5 ? 0.45 + (zoom - 0.32) * (0.15 / 0.18)
+      : zoom < 1 ? 0.6 + (zoom - 0.5) * 0.8
+      : 1 + (zoom - 1) * 0.4;
+    return Math.min(1.4, Math.max(0.45, size * Math.sqrt(depthRatio)));
+  }
+
   function render(player, view, ground, large) {
     if (!portrait?.characterArt) return "";
     const key = JSON.stringify([
@@ -402,7 +411,7 @@
       if (poses.size >= 48) poses.delete(poses.keys().next().value);
       poses.set(pose, project(model, yaw, pitch));
     }
-    const scale = ((large ? 42 : 23) / 55) * Math.min(1.25, Math.max(0.8, Math.sqrt(view.zoom)));
+    const scale = ((large ? 42 : 23) / 55) * zoomScale(view.zoom);
     const x = ground.x.toFixed(2),
       y = ground.y.toFixed(2);
     const stride = view.walk ? ` data-step="${step}"` : "";
@@ -420,7 +429,7 @@
     if (!portrait?.characterArt) return "";
     return project(build(player), yaw, 20);
   }
-  const api = { build, render, standingSprite };
+  const api = { build, render, standingSprite, zoomScale };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereCharacter = api;
 })();

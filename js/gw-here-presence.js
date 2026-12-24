@@ -14,6 +14,11 @@
       Number.isFinite(row.lng) && Math.abs(row.lng) <= 180);
   }
 
+  // Keep the original tap area at small scales and include enlarged names.
+  function extraHeight(point) {
+    return Math.max(0, (point.size ?? 1) - 1) * 48;
+  }
+
   // Only visual anchors move. Do not change the map position or pile avatars
   // on top of the local player. Nearby overflow shares a tap target.
   function arrange(points, self, width) {
@@ -21,7 +26,8 @@
     points.sort((a, b) => Number(b.party) - Number(a.party) || a.distance - b.distance);
     for (const point of points) {
       const clashes = (other, x) => Math.abs(other.x - x) < 54 &&
-        Math.abs(other.y - point.y) < (other.party || point.party ? 78 : 56);
+        Math.abs(other.y - point.y) < (other.party || point.party ? 78 : 56) +
+          extraHeight(other.y > point.y ? other : point);
       const offset = placed.length < LIMIT && [0, -58, 58].find(dx => {
         const x = point.x + dx;
         return x >= 26 && x <= width - 26 && !(self && clashes(self, x)) &&
@@ -86,7 +92,7 @@
     }
     function tap(x, y, pointerType) {
       const hit = placed.find(p => Math.abs(x - p.x) <= (p.party ? 27 : 24) &&
-        y >= p.y - (p.party ? 71 : 48) && y <= p.y + 6);
+        y >= p.y - (p.party ? 71 : 48) - extraHeight(p) && y <= p.y + 6);
       if (!hit) return false;
       // A synthesized click following pointerup could otherwise choose the
       // person or profile action that appeared directly under the finger.
@@ -152,7 +158,7 @@
           const pos = screen(p.point);
           if (pos.depth <= 1.15 || pos.x < 0 || pos.x > w || pos.y < 45 || pos.y > h) continue;
           points.push({ ...p, ...pos, distance: Math.hypot(ix - focus.ix, iy - focus.iy),
-            size: Math.min(1.05, Math.max(0.65, Math.sqrt(cameraDepth * view.zoom / pos.depth))) });
+            size: window.GridWildHereCharacter.zoomScale(view.zoom, cameraDepth / pos.depth) });
         }
       }
       placed = arrange(points, self, window.innerWidth);
@@ -183,7 +189,7 @@
         }
         m.group = p;
         m.el.style.transform = "translate(" + Math.round(p.x) + "px," + Math.round(p.y) + "px)";
-        m.svg.style.transform = "scale(" + p.size.toFixed(2) + ")";
+        m.el.style.setProperty("--explorer-scale", p.size.toFixed(3));
       }
     }
 

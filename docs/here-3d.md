@@ -184,8 +184,12 @@ face markings and satchel patch come from `GridWildFieldPortrait.characterArt`.
 The model includes the role's tool and the hat slot, including the seasonal cape.
 Companions and trailing effects are outside this prototype.
 
-The figure's feet follow the projected player cell and terrain height. Its apparent
-size is limited for readability. The camera uses relative yaw and a reduced pitch
+The figure's feet follow the projected player cell and terrain height. At effective
+zooms of 0.32×, 0.5×, 0.75×, 1× and 2×, the figure scales to 45%, 60%, 80%,
+100% and 140% of walking size. Nearby explorers use the same curve adjusted for
+camera depth. Their names keep a constant font size and their tap areas retain
+a minimum size. Zooming reuses cached poses.
+The camera uses relative yaw and a reduced pitch
 to preserve the silhouette. Five-degree steps and a cache of up to 48 angles
 limit redraw work. One outfit is retained at a time. North is a valid heading.
 With no reading the default angle shows the face. The old marker remains the
