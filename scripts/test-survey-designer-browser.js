@@ -951,7 +951,23 @@ async function checkPhone(page, enter, requests) {
   await page.fill("#gwAssetEditInstructions", "By the gate");
   await tap("#gwAssetEditSave");
   await panel("details");
+  await page.fill("#gwCdAssetName", "Center station");
+  await page.locator("#gwCdAddAsset").scrollIntoViewIfNeeded();
+  await checkMap();
+  const target = await page.locator("#gwSurveyDesignerMap").boundingBox();
+  const form = await page.locator(".gw-cd-left").boundingBox();
+  assert.ok(target.y + target.height <= form.y + 1);
+  assert.ok(await page.locator("#gwSurveyDesignerMap").evaluate((map) => {
+    const r = map.getBoundingClientRect();
+    return map.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }));
   await tap("#gwCdAddAsset");
+  await pause();
+  assert.equal(await page.textContent(".gw-cd-station-label"), "Center station");
+  const placed = await page.locator("#gwSurveyDesignerMap").boundingBox();
+  const marker = await page.locator("#gwSurveyDesignerMap .leaflet-overlay-pane path").last().boundingBox();
+  assert.ok(Math.abs(marker.x + marker.width / 2 - placed.x - placed.width / 2) < 2);
+  assert.ok(Math.abs(marker.y + marker.height / 2 - placed.y - placed.height / 2) < 2);
   await action("delete");
   await tap("#gwCdUndo");
   assert.equal((await counts())[4], "2");
@@ -1012,6 +1028,11 @@ async function checkPhone(page, enter, requests) {
   await enter();
   await quest();
   await checkMap();
+  await panel("details");
+  const landscape = await page.locator("#gwSurveyDesignerMap").boundingBox();
+  assert.ok(landscape.width > 300 && landscape.height > 200);
+  assert.ok(landscape.x + landscape.width <= (await page.locator(".gw-cd-left").boundingBox()).x + 1);
+  await panel("map");
   await tap("#gwCdClose");
   await enter(false);
   await page.evaluate(() => {
@@ -1198,6 +1219,40 @@ async function checkPreview(page, svg) {
   await tap("[data-back]");
   await tap("#gwCdClose");
   await page.evaluate(() => window.restoreSurveyRead());
+  await page.evaluate(() => window.GridWildSurveyDesigner.open());
+  const count = () => page.locator("#gwCdRight .gw-cd-stat b").last().textContent();
+  const place = async (mode, dx) => {
+    await tap("[data-place=" + mode + "]");
+    await page.waitForTimeout(210);
+    const box = await page.locator(".gw-plan-viewport").boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height * 0.55);
+    await page.waitForSelector(".gw-cd-station-label");
+    await page.waitForTimeout(240);
+    assert.ok(await page.isVisible('[data-action="move"]'));
+  };
+  await open();
+  await tap("[data-panel=details]");
+  await page.fill("#gwCdAssetName", "Vista");
+  await page.locator("#gwCdAddAsset").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(220);
+  assert.ok((await page.locator(".gw-plan-viewport").boundingBox()).height > 180);
+  await tap("#gwCdAddAsset");
+  await page.waitForSelector(".gw-cd-station-label");
+  assert.equal(await count(), "1");
+  assert.equal(await page.textContent(".gw-cd-station-label"), "Vista");
+  await open();
+  await place("move", 48);
+  assert.equal(await count(), "1");
+  await open();
+  await tap("[data-place=asset]");
+  await tap("[data-place=asset]");
+  assert.equal(await count(), "1");
+  await place("asset", -55);
+  assert.equal(await count(), "2");
+  await tap('[data-action="cancel"]');
+  await tap("#gwCdUndo");
+  assert.equal(await count(), "1");
+  await page.evaluate(() => window.GridWildSurveyDesigner.close());
   assert.equal(await state(), before);
   console.log(
     (svg ? "SVG" : "WebGL") +

@@ -87,6 +87,68 @@ dialog.gw-plan-preview {
   overflow: hidden;
   background: #594a37;
 }
+.gw-cd-previewing .gw-cd-map::after,
+.gw-cd-previewing .gw-cd-map > :not(.gw-plan-preview) {
+  visibility: hidden;
+}
+.gw-cd-compact.gw-cd-previewing .gw-cd-dock {
+  display: none;
+}
+.gw-cd-compact.gw-cd-previewing[data-pane="map"] .gw-cd-map {
+  grid-area: 2/1/-1/-1;
+}
+.gw-cd-previewing dialog.gw-plan-preview {
+  position: absolute;
+  height: 100%;
+  padding: 0;
+  z-index: 6;
+}
+.gw-cd-previewing .gw-plan-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid #fff2bf;
+  box-shadow: 0 0 0 1.5px #39291c;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.gw-plan-place {
+  position: absolute;
+  left: 10px;
+  bottom: 14px;
+  display: flex;
+  gap: 6px;
+}
+.gw-plan-place button {
+  color: #322316;
+  background: #ffdf90;
+  box-shadow: 0 2px 5px #261a1466;
+}
+.gw-plan-place button:disabled {
+  opacity: 0.5;
+}
+.gw-plan-objects[inert] {
+  opacity: 0.45;
+}
+@media (max-height: 560px), (max-width: 380px) {
+  .gw-cd-previewing .gw-plan-preview header {
+    gap: 5px;
+    padding: 4px 6px;
+  }
+  .gw-cd-previewing .gw-plan-hint {
+    font-size: 11px;
+    padding-bottom: 3px;
+  }
+  .gw-cd-previewing .gw-plan-notice {
+    font-size: 10px;
+    top: 4px;
+    padding: 4px 8px;
+  }
+}
 .gw-plan-viewport {
   position: absolute;
   inset: 0;

@@ -739,13 +739,23 @@
   }
 
   function selectEditableLayer(layer, kind, draftArray, index) {
+    selectedLayer?.layer.unbindTooltip();
     selectedLayer = { layer, kind, draftArray, index };
     pointEdit = null;
     updateTouch();
 
     clearVertexHandles();
 
-    if (kind === "asset") return;
+    if (kind === "asset") {
+      layer.bringToFront();
+      layer.bindTooltip(esc(draftArray[index].name || "Station"), {
+        permanent: true,
+        direction: "top",
+        offset: [0, -14],
+        className: "gw-cd-station-label"
+      }).openTooltip();
+      return;
+    }
 
     const pts = getDraftPointsForEditable(kind, draftArray, index);
     if (!Array.isArray(pts) || paint.cells(pts)) return;
@@ -867,7 +877,7 @@
     if (repaint) repaint.hidden = outlineOnly || !painted || !!touch?.active;
     if (!touch?.active) return;
     const label =
-      kind === "asset" ? draftArray[index]?.name : kind && getGeometryLabel(kind, index);
+      kind === "asset" ? `Station ${index + 1} selected` : kind && getGeometryLabel(kind, index);
     touch.update({
       outlineOnly,
       painted,
@@ -930,7 +940,13 @@
     if (!designerMap) return;
     const item = selectedLayer;
     switch (action) {
+      case "panel":
+        designerMap.invalidateSize({ animate: false });
+        if (touch.active && designerRoot.dataset.pane !== "map" && activeTool !== "select")
+          setTool("select");
+        break;
       case "layout":
+        preview?.close();
         brush?.layout();
         if (!touch.active && pointEdit) selectObject(item.kind, item.index);
         if (brush || touch.active || activeTool === "select") designerMap.dragging.enable();
@@ -955,6 +971,7 @@
         else setTool("select");
         break;
       case "locate":
+        preview?.close();
         setTool("select");
         selectObject(kind, index, true);
         break;
@@ -1249,9 +1266,14 @@
   }
 
   function addMapCenterAsset() {
+    if (preview) return preview.placeCenter();
+    addSelectedAsset(designerMap.getCenter());
+  }
+
+  function addSelectedAsset(center) {
     touch?.panel("map");
     setTool("select");
-    placeAssetAt(designerMap.getCenter());
+    placeAssetAt(center);
     selectObject("asset", draft.geometries.assets.length - 1);
   }
 
@@ -1301,6 +1323,7 @@
   }
 
   function openDesignerLocationPicker() {
+    preview?.close();
     if (!window.GridWildLocationPicker?.open) {
       alert("Location Picker is not loaded.");
       return;
@@ -1536,6 +1559,7 @@
       saveStatus("Finish the shape or switch to Select before saving.");
       return;
     }
+    preview?.close();
     syncDraftFromForm();
     try {
       window.GridWildSurveyRules.validate(draft);
@@ -1763,16 +1787,13 @@
 
     if (pointEdit) return applyPointEdit(evt.latlng);
     if (activeTool === "select") {
-      if (touch?.active) setTool("select");
+      if (touch?.active && designerRoot.dataset.pane === "map") setTool("select");
       return;
     }
 
     if (activeTool === "asset") {
-      placeAssetAt(evt.latlng);
-      if (touch?.active) {
-        setTool("select");
-        selectObject("asset", draft.geometries.assets.length - 1);
-      }
+      if (touch?.active) addSelectedAsset(evt.latlng);
+      else placeAssetAt(evt.latlng);
       return;
     }
 
@@ -1932,6 +1953,7 @@
   function setTool(tool) {
     activeTool = tool;
     pointEdit = null;
+    selectedLayer?.layer.unbindTooltip();
     selectedLayer = null;
     pendingRedo = [];
     clearVertexHandles();
@@ -2153,6 +2175,7 @@
       });
 
       marker.on("mousedown", (evt) => {
+        if (touch?.active) return;
         L.DomEvent.stop(evt);
         designerMap.dragging.disable();
         let moved = false;
@@ -2394,6 +2417,7 @@
   function minimizeDesigner() {
     if (!designerRoot) return;
 
+    preview?.close();
     syncDraftFromForm?.();
     hideSurveyContextMenu();
     designerMinimized = true;
@@ -2583,12 +2607,11 @@
     )
       return;
     const bounds = getCurrentDraftBounds();
-    if (!bounds.isValid()) {
-      showDesignerToast("Draw a shape or add a station to preview it in 3D.");
-      return;
-    }
+    if (!bounds.isValid()) bounds.extend(designerMap.getCenter());
     preview = window.GridWildSurveyPreview.open({
       root: designerRoot,
+      compact: touch?.active,
+      selectedAsset: selectedLayer?.kind === "asset" ? selectedLayer.index : null,
       bounds,
       layers: designerMapLayers,
       center: designerMap.getCenter(),
@@ -2597,6 +2620,15 @@
       onClose(item) {
         preview = null;
         if (!item) return;
+        touch?.panel("map");
+        if (item.location) {
+          designerMap.panTo(item.location, { animate: false });
+          if (item.kind === "move") {
+            beginPointEdit("move");
+            applyPointEdit(item.location);
+          } else addSelectedAsset(item.location);
+          return;
+        }
         if (item.imported) {
           designerMap.fitBounds(item.bounds.pad(0.25), { animate: false, maxZoom: 20 });
           showDesignerToast("Imported outline · read-only");
@@ -2726,6 +2758,7 @@
             <label>Access / use instructions</label>
             <textarea id="gwCdAssetInstructions" placeholder="How does a visitor find and use this?"></textarea>
           </div>
+          <div class="gw-cd-center-hint">Places this station at the center ring.</div>
           <button class="gw-cd-btn primary" id="gwCdAddAsset">Add Asset at Map Center</button>
         </div>
 
@@ -2850,6 +2883,7 @@
     designerRoot.querySelector("#gwCdExport").onclick = exportDraftJson;
 
     designerRoot.querySelector("#gwCdGeoFile").onchange = (evt) => {
+      preview?.close();
       handleImportGeoFile(evt.target.files?.[0]);
       evt.target.value = "";
     };

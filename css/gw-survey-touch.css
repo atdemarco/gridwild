@@ -51,6 +51,7 @@
     display: none;
   }
 }
+.gw-cd-center-hint,
 .gw-cd-bar,
 #gwCdFind,
 .gw-cd-dock,
@@ -200,7 +201,20 @@
   z-index: 2;
   pointer-events: none;
 }
-.gw-cd-compact.gw-cd-placing #gwSurveyDesignerMap .leaflet-overlay-pane .leaflet-interactive {
+.gw-cd-compact.gw-cd-placing #gwSurveyDesignerMap .leaflet-overlay-pane .leaflet-interactive,
+#gwSurveyDesignerMap.gw-cd-tool-asset .leaflet-overlay-pane .leaflet-interactive {
+  pointer-events: none;
+}
+#gwSurveyDesignerMap .gw-cd-station-label {
+  background: #2b2119;
+  border: 1px solid #f4ce86;
+  color: #ffedbc;
+  font: 750 13px/1.3 system-ui, sans-serif;
+  max-width: min(52vw, 235px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 12px;
+  padding: 5px 10px;
   pointer-events: none;
 }
 .gw-cd-compact .gw-cd-dock {
@@ -262,14 +276,28 @@
 .gw-cd-compact[data-pane="details"] .gw-cd-left,
 .gw-cd-compact[data-pane="objects"] .gw-cd-right {
   display: block;
-  grid-area: 2/1/-1/-1;
+  grid-area: dock;
+  box-sizing: border-box;
+  height: 100%;
   overscroll-behavior: contain;
   min-height: 0;
+  min-width: 0;
+  border-top: var(--edge);
   background: #241e18;
   padding: 16px max(14px, calc((100% - 560px) / 2));
 }
-.gw-cd-compact:not([data-pane="map"]) :is(.gw-cd-map, .gw-cd-dock) {
-  visibility: hidden;
+.gw-survey-designer.gw-cd-compact:not([data-pane="map"]) {
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, 43%);
+}
+.gw-cd-compact:not([data-pane="map"]) .gw-cd-dock {
+  display: none;
+}
+@media (orientation: landscape) and (min-width: 580px) {
+  .gw-survey-designer.gw-cd-compact:not([data-pane="map"]) {
+    grid-template-columns: minmax(0, 1fr) clamp(255px, 39%, 390px);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "top top" "map dock";
+  }
 }
 .gw-cd-compact .gw-cd-object-list {
   display: grid;
@@ -286,6 +314,12 @@
 }
 .gw-cd-compact .gw-cd-field label {
   font-size: 13px;
+}
+.gw-cd-compact .gw-cd-center-hint {
+  display: block;
+  color: var(--brass);
+  font-size: 13px;
+  margin: 0 0 8px;
 }
 .gw-cd-compact #gwCdGeoFile {
   max-width: 100%;

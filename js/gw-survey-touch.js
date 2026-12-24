@@ -25,7 +25,7 @@
     bar.className = "gw-cd-bar";
     bar.innerHTML = `<button type="button" class="gw-cd-btn" data-panel="details">Details</button>
       <button type="button" class="gw-cd-btn" data-panel="objects">Objects</button>
-      <button type="button" class="gw-cd-btn" data-panel="map">‹ Map</button>`;
+      <button type="button" class="gw-cd-btn" data-panel="map">Tools</button>`;
     dock.className = "gw-cd-dock";
     dock.setAttribute("aria-label", "Survey tools");
     const actions = document.createElement("div");
@@ -83,11 +83,13 @@
     const history = [find("#gwCdUndo"), find("#gwCdRedo")];
     const originalNote = note.textContent;
     function panel(which) {
+      const previous = root.dataset.pane;
       root.dataset.pane = which;
       for (const b of bar.querySelectorAll("[data-panel]")) {
         b.setAttribute("aria-pressed", String(b.dataset.panel === which));
         b.hidden = b.dataset.panel === "map" ? which === "map" : b.dataset.panel === which;
       }
+      if (previous && which !== previous) dispatch("panel");
     }
     for (const b of bar.querySelectorAll("[data-panel]")) b.onclick = () => panel(b.dataset.panel);
     function layout() {
