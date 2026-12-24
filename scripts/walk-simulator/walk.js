@@ -16,6 +16,26 @@
   const start = sites.get(new URL(location.href).searchParams.get("walkSite")) ||
     { latitude: 38.9263, longitude: -77.03704 };
   const point = { ...start, accuracy: 5 };
+  // Optional synthetic terrain for this tab only. Never seed the real DEM cache.
+  const hills = new URL(location.href).searchParams.get("hills") === "1";
+  // Local visual comparisons only. Leave the system clock and GPS unchanged.
+  const previewSky = new URL(location.href).searchParams.get("sky");
+  const skies = new Map([["day", 35], ["sunset", 1], ["twilight", -8], ["night", -25]]);
+  if (skies.has(previewSky)) {
+    window.GridWildPreviewSky = state => {
+      state.sun = { altitudeDeg: skies.get(previewSky), azimuthDeg: 22 };
+      state.moon = { altitudeDeg: skies.get(previewSky) <= -8 ? 30 : -28, azimuthDeg: 340 };
+      state.moonPhase = 0.68;
+    };
+  }
+  if (hills) {
+    let anchor;
+    window.GridWildPreviewHeights = origin => {
+      anchor ||= origin;
+      return (x, y) => 110 + 31 * Math.sin((x - anchor.ix) / 18) -
+        26 * Math.cos((y - anchor.iy - 12) / 17);
+    };
+  }
   let speed = 2,
     serial = 0;
   const watches = new Map();
@@ -73,7 +93,7 @@
     dock.setAttribute("aria-label", "Walking simulator");
     dock.innerHTML = `
       <button id="walkToggle" aria-expanded="false" aria-controls="walkPanel">
-        <span class="walk-dot"></span>Simulated GPS<span class="walk-caret" aria-hidden="true">⌃</span>
+        <span class="walk-dot"></span>${hills ? "Sim. GPS + hills" : "Simulated GPS"}<span class="walk-caret" aria-hidden="true">⌃</span>
       </button>
       <div id="walkPanel" hidden>
         <output id="walkCoords" aria-live="off"></output>

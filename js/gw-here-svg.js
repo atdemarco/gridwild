@@ -240,7 +240,7 @@
     };
   }
 
-  function renderHereSkyStars(width, height, opacity) {
+  function renderHereSkyStars(width, height, opacity, heading = 0) {
     const alpha = clamp(opacity, 0, 1);
     if (alpha <= 0.02) return "";
 
@@ -250,7 +250,8 @@
       const hx = Math.imul(i + 1, 0x9e3779b1) >>> 0;
       const hy = Math.imul(hx ^ (hx >>> 16), 0x85ebca6b) >>> 0;
       const hr = Math.imul(hy ^ (hy >>> 13), 0xc2b2ae35) >>> 0;
-      const x = ((hx % 1000) / 1000) * width;
+      const u = (hx % 1000) / 1000;
+      const x = (heading ? (u - normalizeDeg(heading) / 120 + 3) % 1 : u) * width;
       const y = 5 + ((hy % 1000) / 1000) * height * 0.36;
       const r = 0.22 + ((hr % 100) / 100) * 0.55;
       stars.push(
@@ -421,7 +422,8 @@
       cull3dDetailPoint,
       cull3dDetailCell
     } = world.detail;
-    const { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project } = projection(world, view);
+    const camera = projection(world, view);
+    const { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project } = camera;
     const hit = (kind, index) => view.interactive ? ' data-pick="' + kind + ':' + index + '"' : "";
     // Existing marker, occlusion and quest tether calculations add half a cell.
     const point = view.walk?.point;
@@ -429,8 +431,10 @@
     const muted = soften ? ' opacity="0.52"' : "";
     const edge = soften ? ' stroke-opacity="0.52"' : "";
     const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
-    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings, world.vegetation);
-    const sky = renderHereSky(w, h, headingDeg, world.sky, art);
+    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings, world.vegetation, world.terrain, world.atmosphere);
+    const sky = world.atmosphere
+      ? world.atmosphere.frame(world, view, camera, renderHereSkyStars, signedAngleDeg)
+      : renderHereSky(w, h, headingDeg, world.sky, art);
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
     const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
@@ -655,7 +659,7 @@
     function renderRaisedOsmLines() {
       if (!featureTier.showLinear) return "";
 
-      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom, world.waterArt && world.water.length);
+      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom, world.waterArt && world.water.length, sky.roads);
       const groups = [
         { kind: "road", features: world.roads },
         { kind: "trail", features: world.trails }
@@ -664,6 +668,7 @@
       const maxFeatures = featureTier.maxLinearFeatures;
       const maxSegments = featureTier.maxLinearSegments;
       let drawnSegments = 0;
+      let bends = world.terrain && surfaces && elevationModel.hasElevation ? (largeFeatureFrame ? 36 : 12) : 0;
 
       function linePointToken(point) {
         return `${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
@@ -796,9 +801,17 @@
               });
             }
 
-            if (surfaces) groundParts.push(clipped);
-            else appendLinePart(groundParts, groundA, groundB);
-            appendLinePart(raisedParts, raisedA, raisedB);
+            const bend = bends && !isBridge && !isTunnel && screenLength > 20 &&
+              world.terrain.bend(clipped, raisedA, raisedB, terrainPoint, lift);
+            if (bend) {
+              bends--;
+              groundParts.push({ a: clipped.a, b: bend.mid }, { a: bend.mid, b: clipped.b });
+              raisedParts.push({ points: [raisedA, bend.p, raisedB], end: raisedB });
+            } else {
+              if (surfaces) groundParts.push(clipped);
+              else appendLinePart(groundParts, groundA, groundB);
+              appendLinePart(raisedParts, raisedA, raisedB);
+            }
             depthSum += (raisedA.forward + raisedB.forward) / 2;
             depthCount += 1;
             drawnSegments += 1;
@@ -1132,7 +1145,7 @@
         rows.push({
           depth,
           shadow,
-          markup: `<g data-layer="buildings"${hit("building", index)} aria-label="${esc(name)}" opacity="${fade ? 0.24 : 0.96}">
+          markup: `<g data-layer="buildings"${hit("building", index)} aria-label="${esc(name)}" opacity="${fade ? 0.24 : sky.opacity?.(depth) ?? 0.96}">
           ${walls
             .sort((a, b) => b.depth - a.depth)
             .map((row) => row.markup)
@@ -1149,6 +1162,7 @@
         .map((feature) => {
           const { points } = feature;
           const theme = osmHabitatTheme(feature.landuse);
+          const surface = world.terrain?.cover(feature.landuse, art.color);
           if (world.waterArt && feature.closed && feature.landuse === "wetland") return "";
           const isTreeRow = feature.tags?.natural === "tree_row";
           if (feature.closed && points.length >= 3) {
@@ -1156,7 +1170,7 @@
             if (!isVisiblePoly(poly)) return "";
             return `
               <g data-layer="osm-habitat"${edge}>
-                <polygon points="${pointsAttr(poly)}" fill="${theme.fill}" stroke="${theme.stroke}" stroke-width="0.55" stroke-linejoin="round"></polygon>
+                <polygon points="${pointsAttr(poly)}" fill="${surface || theme.fill}" stroke="${theme.stroke}" stroke-width="0.55" stroke-linejoin="round"></polygon>
               </g>
             `;
           }
@@ -1286,6 +1300,7 @@
 
     function renderGroundDetails() {
       if (!featureTier.showGroundDetails) return "";
+      if (world.terrain) return world.terrain.details(terrainPoint, view, art);
 
       const marks = [];
       for (const item of sorted) {
@@ -1547,6 +1562,7 @@
           const maxM = Math.max(...elevations);
           const maxRelM = maxM - elevationModel.baseM;
           const reliefM = maxM - minM;
+          if (sky.ridge) return sky.ridge(band, points, minM, maxM, maxRingIndex);
           if (maxRelM < 55 && reliefM < 65) return "";
 
           const distanceM = Math.max(80, band.distanceCells * gridSizeM);
@@ -1920,12 +1936,12 @@
         ${groundSurface}
         ${distance?.heat || ""}${terrain}
         ${habitatPolygons}
-        ${waterFeatures}
-        ${groundDetails}
+        ${world.terrain ? groundDetails + waterFeatures : waterFeatures + groundDetails}
         ${barrierEdges}
         ${paved ? "" : patchOutlines}
         ${features ? niches : ""}
         ${distance?.roads || ""}${osmLines}
+        ${sky.mist || ""}
         ${paved ? patchOutlines : ""}
         ${selectionEdges ? `<path data-layer="selection-edges" d="${selectionEdges}" fill="none" stroke="#ffe7a3" stroke-width="1.2"/>` : ""}
         ${features ? "" : niches}
@@ -1943,7 +1959,7 @@
         ${view.discovery?.render(project) || ""}
         ${userAvatar}
         <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
-        ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">Copernicus DEM</text>` : ""}
+        ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">${elevationModel.simulated ? "Simulated hills" : "Copernicus DEM"}</text>` : ""}
         <path d="M0 0 H${w} V${h} H0 Z" fill="none" stroke="rgba(240,209,138,0.15)" stroke-width="1"></path>
       </svg>
     `;

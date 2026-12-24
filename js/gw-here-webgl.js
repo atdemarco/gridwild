@@ -83,7 +83,7 @@
   // One 48-byte instance per quad, including all four DEM corner heights.
   // Subtract the camera anchor before converting large grid indices to float32.
   function geometry(world) {
-    const art = landscape.create(world.look, world.sky);
+    const art = landscape.create(world.look, world.sky, 0, false, null, world.terrain, world.atmosphere);
     const { cells, groundBounds: b, cameraCell: origin, elevation, detail } = world;
     const span = Math.max(b.maxIx - b.minIx, b.maxIy - b.minIy) + 1;
     const step = Math.max(2, Math.ceil(span / 28));

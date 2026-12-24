@@ -59,7 +59,7 @@
     walls: [[218, 203, 180], [199, 174, 153], [213, 193, 164], [197, 192, 175]],
     roofs: [[129, 129, 121], [149, 124, 109], [126, 132, 134], [149, 141, 124]]
   };
-  function create(look, sky, heading = 0, classicBuildings = false, vegetation) {
+  function create(look, sky, heading = 0, classicBuildings = false, vegetation, terrain, atmosphere) {
     const style = Object.hasOwn(styles, look) ? look : "atlas";
     const theme = styles[style];
     const atlas = style === "atlas",
@@ -69,16 +69,19 @@
     const daylight = clamp((altitude + 10) / 17);
     const warmth = clamp(1 - Math.abs(altitude - 1) / 19);
     const body = altitude < -6 ? sky.moon : sky.sun;
+    const illumination = atmosphere?.lighting(sky, daylight, warmth);
+    const strength = illumination?.strength ?? 1;
     const angle = (body.azimuthDeg * Math.PI) / 180;
-    const lx = Math.sin(angle),
-      ly = Math.cos(angle);
+    const lx = Math.sin(angle) * strength,
+      ly = Math.cos(angle) * strength;
     const azimuth = ((body.azimuthDeg - heading) * Math.PI) / 180;
-    const shadowLength = 0.26 + 0.92 * (1 - clamp(body.altitudeDeg / 78));
+    const shadowLength = (0.26 + 0.92 * (1 - clamp(body.altitudeDeg / 78))) * strength;
     const shadowX = -Math.sin(azimuth) * shadowLength;
     const shadowY = Math.cos(azimuth) * shadowLength;
     const ink = daylight < 0.35 ? "#152435" : theme.ink;
     function tint([r, g, b], gain = 1) {
       const d = daylight;
+      if (illumination) return illumination.tint(r, g, b, gain);
       return [
         r * (0.38 + 0.62 * d) + warmth * 17,
         g * (0.5 + 0.5 * d),
@@ -183,13 +186,13 @@
       soft,
       ink,
       daylight,
-      color: rgb => css(tint(rgb)),
+      color: (rgb, opacity) => opacity == null ? css(tint(rgb)) : "rgba(" + tint(rgb).join(",") + "," + opacity + ")",
       warmth,
       sky: theme.sky,
       lx,
       ly,
       shadowLength,
-      ground,
+      ground: terrain ? terrain.ground(tint, lx, ly, daylight, warmth) : ground,
       wall,
       roof,
       facade,

@@ -221,6 +221,64 @@ all three at fixed bearings. Append `--webgl` or `--classic-water` for the
 other backend or original style. Set `GW_WATER_PREVIEW` to a filename prefix
 to capture the three views.
 
+## Terrain relief and surfaces (12E)
+
+The Here inset and full-screen Illustrated Atlas share the optional
+`js/gw-here-terrain.js` module. Use `?terrain3d=off` for the previous
+relief and ground treatments while retaining vegetation and water. Script
+load failure has the same effect. The other landscape styles stay unchanged.
+
+The height model keeps the existing 24-cell DEM spacing and request limits.
+Near the explorer, eight meters of elevation change gives roughly one scene
+unit of relief. Large changes taper toward 4.2 units uphill and 3.2 downhill.
+Incomplete sample blocks ease toward the local baseline. Without elevation
+the ground stays flat. The displayed relief is an illustration. Measured
+elevations and distant ridge samples retain their original units.
+
+Both renderers use the same heights for the grid and ground picking. Solar
+or lunar direction shades the existing ground mesh. Building density shifts
+earth tones toward stone. Mapped woods, grass, parks and farmland receive
+different washes. At walking zoom, up to 56 small marks share two SVG paths.
+Motion frames skip those marks. A visible non-bridge road or trail can gain
+a midpoint at a crest or dip, capped at 12 extra bends in Here and 36 in
+full screen. This pass adds no terrain tiles or animation loop.
+
+In the walking simulator, compare `?walkSite=creek&hills=1` with
+`?walkSite=creek&hills=1&terrain3d=off`. These are synthetic slopes over
+the usual map. They stay in this tab and bypass elevation storage and
+requests. Remove `hills=1` for the normal simulator. Run
+`node scripts/test-here-3d-browser.js --terrain` for the paired comparison.
+Use `--webgl` for accelerated terrain or `--classic-terrain` for the fallback.
+Set `GW_TERRAIN_PREVIEW` to a filename prefix for before and after screenshots.
+
+## Atmosphere and horizon (12F)
+
+Both Illustrated Atlas views use `js/gw-here-atmosphere.js` for the sky,
+natural light and distant mist. Use `?atmosphere3d=off` to restore the 12E
+sky and lighting. Use `?terrain3d=off&atmosphere3d=off` for the earlier
+12D view. A missing optional script disables only its own effects.
+
+Sky colors track solar altitude. Daylight blends into peach at low sun,
+then violet twilight and a blue night. The geographic light direction
+applies to the terrain, foliage and buildings. Moon altitude and illuminated
+fraction influence night lighting. The sky is illustrated. Clouds and stars
+are decorative and the moon shows the lit fraction without modeling its
+orientation. No weather requests or recurring animation are involved.
+
+The renderer projects the far ground along the camera bearing. This sets
+the height of the sky and mist as zoom, tilt and render distance change.
+The same background and foreground gradient work with SVG or WebGL ground.
+The mist ends before the camera focus, below navigation, labels and actors.
+Distant profiles use the existing elevation sample bands. Flat or sparsely
+sampled bands are omitted and partial ridges taper into the haze.
+
+For a local comparison, use `?walkSite=creek&hills=1&sky=sunset` in the
+walking simulator. The other sky values are `day`, `twilight` and `night`.
+Omit `sky` to return to the local clock. These controls are simulator-only.
+Run `node scripts/test-here-3d-browser.js --atmosphere` for the lighting
+and zoom checks. Append `--webgl` or `--classic-atmosphere` for the second
+backend or rollback. Set `GW_SKY_PREVIEW` to a screenshot filename prefix.
+
 ## Drawing a frame
 
 1. `js/gw-here-panel.js` reads the HUD selection, player, compass, layer settings,

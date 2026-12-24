@@ -221,7 +221,7 @@
       return near.length ? near.reduce((sum, n) => sum + n, 0) / near.length : null;
     }
     const blocks = new Map();
-    return (ix, iy) => {
+    return (ix, iy, fallback) => {
       const gx = ix / step,
         gy = iy / step;
       const x = Math.floor(gx),
@@ -237,6 +237,13 @@
       const heights = column.get(y);
       const u = gx - x,
         v = gy - y;
+      // Hot path for relief vertices. Missing corners are null, so the
+      // local fallback can be blended directly without normalizing weights.
+      if (Number.isFinite(fallback)) {
+        const south = (heights[0] ?? fallback) * (1-u) + (heights[1] ?? fallback) * u;
+        const north = (heights[2] ?? fallback) * (1-u) + (heights[3] ?? fallback) * u;
+        return south * (1-v) + north * v;
+      }
       let sum = 0,
         weight = 0;
       for (let i = 0; i < 4; i++) {
@@ -782,6 +789,8 @@
       }
     };
     if (waterStyle) world.waterArt = waterStyle.prepare(world, input.latitude, input.ribbon, gridPointInRing);
+    if (atlas && input.terrain) world.terrain = input.terrain.prepare(world, layers);
+    if (atlas && input.atmosphere) world.atmosphere = input.atmosphere;
     if (vegetation && layers.parks && featureTier.showTrees) {
       world.vegetation = vegetation.prepare(world, input.latitude, input.roadRadius, gridPointInRing);
       world.trees = world.vegetation.groups;

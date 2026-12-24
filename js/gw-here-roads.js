@@ -41,7 +41,7 @@
     const meters = gridSizeM * Math.cos(latitude * Math.PI / 180);
     if (!(meters > 0)) return null;
 
-    return function frame(project, muted, zoom, water) {
+    return function frame(project, muted, zoom, water, colors) {
       const tiers = Array.from({ length: 4 }, () => ({ edges: "", fills: "", marks: "" }));
       let tunnels = "", hints = "";
 
@@ -51,7 +51,8 @@
           tunnels += group + '<path data-center d="' + center +
             '" fill="none" stroke="#594c43" stroke-width="2.4" stroke-dasharray="3 2"/></g>';
         } else {
-          const { type, width, fill } = style(feature);
+          const { type, width, fill: base } = style(feature);
+          const fill = colors?.[type] || base;
           const radius = radiusCells(feature, meters, width);
           let d = "";
           for (const { a, b } of parts) d += ribbon(a, b, radius, project, lift);

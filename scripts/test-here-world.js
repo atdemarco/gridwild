@@ -12,6 +12,8 @@ const navigation = require("../js/gw-here-navigation");
 const roads = require("../js/gw-here-roads");
 const vegetation = require("../js/gw-here-vegetation");
 const waterStyle = require("../js/gw-here-water");
+const terrain = require("../js/gw-here-terrain");
+const atmosphere = require("../js/gw-here-atmosphere");
 const presence = require("../js/gw-here-presence");
 const discovery = require("../js/gw-here-discovery");
 const { clipSegmentToCellBounds } = require("../js/gw-here-svg");
@@ -664,6 +666,96 @@ test("DEM sampling blends slopes across lattice edges and reuses cached samples"
   assert.equal(elevationSampler(24, (x, y) => (x === 0 && y === 0 ? 76 : null))(3, 3), 76);
 });
 
+test("Atlas relief enhances local slopes, limits extremes and eases to flat across missing DEM blocks", () => {
+  const { height } = terrain;
+  assert.equal(height(0), 0);
+  assert.ok(height(8) > 3 * 8 / 34);
+  assert.ok(height(-8) < -3 * 8 / 34);
+  assert.ok(height(4000) < 4.2 && height(-4000) > -3.2);
+  const levels = [-4000,-100,-30,-8,0,8,30,100,4000].map(height);
+  assert.ok(levels.every((z,i) => !i || levels[i-1] < z));
+  const sample = elevationSampler(24, (x,y) => x === 0 && y === 0 ? 125 : null);
+  assert.equal(sample(36,0), 125);
+  assert.equal(sample(36,0,100), 112.5);
+  assert.ok(Math.abs(sample(47.999,0,100) - sample(48.001,0,100)) < 0.002);
+  assert.equal(sample(48,0,100), 100);
+  assert.equal(sample(48,0), null);
+});
+
+test("Atlas surface colors follow light and mapped building density without changing heat or mesh counts", () => {
+  const input = fixture();
+  const previous = geometry(build(input));
+  input.terrain = terrain;
+  const world = build(input);
+  const mesh = geometry(world);
+  assert.equal(mesh.ground, previous.ground);
+  assert.equal(mesh.data.length, previous.data.length);
+  assert.deepEqual(mesh.data.slice(-12), previous.data.slice(-12));
+  const palette = (heading, sky = world.sky) => art.create("atlas", sky, heading, false, null, world.terrain);
+  const shade = (a, slope) => a.ground(-1,-1,2,0,slope,0,slope,1).rgb;
+  const day = palette(0);
+  assert.deepEqual(shade(day, 1), shade(palette(150), 1));
+  assert.notDeepEqual(shade(day, 1), shade(day, -1));
+  const night = palette(0, { ...world.sky, sun: { altitudeDeg: -20, azimuthDeg: 60 } });
+  assert.notDeepEqual(shade(day, 0), shade(night, 0));
+  assert.equal(new Set(["wood","grass","cultivated","park"].map(c => world.terrain.cover(c, day.color))).size, 4);
+  input.features.buildings = Array.from({length: 6}, (_, i) => ({
+    id: i, tags: {building: "yes"}, points: square(0.28).map(p => point(p.ix + i % 3 + 1, p.iy + Math.floor(i / 3) + 1))
+  }));
+  const town = build(input);
+  const urban = art.create("atlas", town.sky, 0, false, null, town.terrain);
+  assert.notDeepEqual(day.ground(3,3,2,0,0,0,0,1), urban.ground(3,3,2,0,0,0,0,1));
+  input.look = "woodland";
+  assert.equal(build(input).terrain, undefined);
+});
+
+test("Ground texture is deterministic, skips selected and occupied heat cells and drops out during gestures", () => {
+  const input = fixture();
+  input.terrain = terrain;
+  input.featureTier.showGroundDetails = true;
+  input.selected = () => false;
+  const count = (world, zoom = 1) => {
+    const svg = render(world, {...waterView, zoom});
+    const details = svg.match(/<g data-layer="osm-ground-detail".*?<\/g>/s)?.[0] || "";
+    assert.doesNotMatch(details, /NaN|Infinity/);
+    return (details.match(/<path /g) || []).length;
+  };
+  assert.equal(count(build(input)), 0);
+  input.cells[0].metrics.count = 0;
+  const world = build(input);
+  assert.equal(count(world), 2);
+  assert.equal(render(world, waterView), render(world, waterView));
+  assert.equal(count(world, 0.5), 0);
+  world.detail.lightweightMotion = true;
+  assert.equal(count(world), 0);
+  input.selected = () => true;
+  assert.equal(count(build(input)), 0);
+});
+
+test("Terrain keeps ground picking aligned and only bends a long road over a visible dip", () => {
+  const input = fixture();
+  input.terrain = terrain;
+  const metersAt = (x,y) => 100 + 1.7 * x - 0.8 * y;
+  const zAt = (x,y) => terrain.height(metersAt(x,y) - 100);
+  input.elevation = {baseM:100, metersAt, zAt, hasElevation:true, ridgeBands:[]};
+  input.cells = [];
+  for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++)
+    input.cells.push({ix:x, iy:y, key:x + "," + y, metrics:{count:0}});
+  const world = build(input);
+  for (const angle of [0, 90, 200]) {
+    const {project} = projection(world, {...waterView, headingDeg: angle});
+    const hit = groundAt(world, project, project(1.4, -0.5, zAt(1.4,-0.5)));
+    assert.deepEqual(hit, groundAt(world, project, project(1.4, -0.5, zAt(1.4,-0.5)), groundGrid(world, project)));
+    assert.ok(Math.abs(hit.ix - 1.4) < 0.02 && Math.abs(hit.iy + 0.5) < 0.02);
+  }
+  const segment = {a:point(-4,0), b:point(4,0)};
+  const bend = y => world.terrain.bend(segment, {x:10,y:30}, {x:90,y:30}, () => ({x:50,y}), 0);
+  assert.equal(bend(30.2), null);
+  assert.deepEqual(bend(36).mid, point(0,0));
+  segment.b = point(-2,0);
+  assert.equal(bend(36), null);
+});
+
 test("measured buildings take precedence, extreme heights compress and foreground walls fade", () => {
   assert.equal(buildingHeight({ height: "12 m", "building:levels": "6" }), 12);
   assert.equal(buildingHeight({ height: "20 ft" }), 6.096);
@@ -807,6 +899,89 @@ test("Atlas facade detail is bounded, with sparse steady lights at night", () =>
     assert.ok(count(afterDark, glow) > 0 && count(afterDark, glow) < count(day) / 2);
     assert.equal(render(night, view), afterDark);
   }
+});
+
+function skyFixture() {
+  const input = fixture();
+  input.atmosphere = atmosphere;
+  input.terrain = terrain;
+  input.largeFrame = true;
+  input.sky.sun.azimuthDeg = 20;
+  input.groundBounds = { minIx: -60, minIy: -60, maxIx: 60, maxIy: 60 };
+  const samples = Array.from({ length: 11 }, (_, i) => point(i, 110));
+  input.elevation = { hasElevation: true, zAt: () => 0, baseM: 12,
+    metersAt: x => 12 + 3*x, ridgeBands: [{ distanceCells: 110, ringIndex: 0, samples }] };
+  return input;
+}
+
+test("Atmosphere keeps the grid, quest navigation and avatar clear in SVG and WebGL", () => {
+  const input = skyFixture();
+  const world = build(input);
+  const old = build({ ...input, atmosphere: null });
+  assert.deepEqual(geometry(world).data.slice(-12), geometry(old).data.slice(-12));
+  for (const layer of [null, {}]) {
+    const svg = render(world, waterView, layer);
+    const all = (layer?.background || "") + svg;
+    assert.equal(all.match(/id="gwHereSkyGradient"/g).length, 1);
+    assert.match(all, /data-layer="atlas-clouds"/);
+    assert.match(all, /data-layer="sun"/);
+    assert.doesNotMatch(all, /NaN|Infinity|data-layer="sky-stars"/);
+    const mist = svg.indexOf('data-layer="horizon-mist"');
+    assert.ok(mist > 0 && mist < svg.indexOf('data-layer="quest-target-3d"'));
+    assert.ok(mist < svg.indexOf('aria-label="Avatar in viewport"'));
+    assert.match(svg, /data-layer="horizon-mist" pointer-events="none"/);
+    assert.doesNotMatch(all.match(/<g data-layer="horizon-mist".*?<\/g>/s)[0], /animate|filter/);
+  }
+  assert.doesNotMatch(render(old, waterView), /horizon-mist|atlas-clouds/);
+  for (const look of ["woodland","diorama"])
+    assert.equal(build({ ...input, look }).atmosphere, undefined);
+});
+
+test("Projected mist follows the camera, leaves nearby ground clear and uses only available ridges", () => {
+  const world = build(skyFixture());
+  const mistY = view => {
+    const svg = render(world, view);
+    const stops = svg.match(/id="gwFarMist"[^>]*y1="([^"]+)" y2="([^"]+)"/);
+    assert.ok(stops && Number(stops[2]) < projection(world, view).targetScreenY);
+    return Number(stops[1]);
+  };
+  assert.ok(mistY({...waterView, zoom: 0.5}) > mistY(waterView));
+  assert.ok(mistY({...waterView, pitchDeg: 55}) < mistY(waterView));
+  assert.match(render(world, waterView), /data-layer="elevation-ridge"/);
+  world.elevation.metersAt = x => x < 2 || x === 4 || x > 9 ? null : 30 + x;
+  const partial = render(world, waterView);
+  assert.match(partial, /data-layer="elevation-ridge"/);
+  assert.doesNotMatch(partial, /NaN|Infinity/);
+  for (const value of [null, 10]) {
+    world.elevation.metersAt = () => value;
+    assert.doesNotMatch(render(world, waterView), /data-layer="elevation-ridge"/);
+  }
+  const inset = render(world, {...waterView, w:220, h:150, zoom:2.5, pitchDeg:72});
+  assert.doesNotMatch(inset, /NaN|Infinity/);
+});
+
+test("Moonlight, stars and directed shadows change with daylight while orbit preserves ground lighting", () => {
+  const input = skyFixture();
+  const night = build({...input, sky:{phase:"night", sun:{altitudeDeg:-24, azimuthDeg:90},
+    moon:{altitudeDeg:40, azimuthDeg:15}, moonPhase:0.7}});
+  const svg = render(night, waterView);
+  assert.match(svg, /data-layer="moon"/);
+  assert.match(svg, /data-layer="sky-stars"/);
+  assert.doesNotMatch(svg, /data-layer="sun"/);
+  assert.doesNotMatch(render(night, {...waterView, headingDeg:180}), /data-layer="moon"/);
+  const background = headingDeg => {
+    const layer = {};
+    render(night, {...waterView, headingDeg}, layer);
+    return layer.background;
+  };
+  assert.equal(background(0), background(360));
+  const ground = w => geometry(w).data.slice(8,12);
+  assert.notDeepEqual(ground(night), ground(build(input)));
+  const light = heading => art.create("atlas",night.sky,heading,false,null,night.terrain,atmosphere);
+  assert.equal(light(0).wall(1,0,1,1), light(90).wall(1,0,1,1));
+  const length = light(0).shadowLength;
+  night.sky.moon.altitudeDeg = -10;
+  assert.ok(light(0).shadowLength < length);
 });
 
 test("lighting stays fixed during orbit and changes with solar azimuth", () => {

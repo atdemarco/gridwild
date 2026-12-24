@@ -2100,17 +2100,19 @@
     return { samples, ridgeBands };
   }
 
-  function buildHereElevationModel(bounds, headingRad, cameraCell, centerCell) {
+  function buildHereElevationModel(bounds, headingRad, cameraCell, centerCell, terrain) {
     const origin = cameraCell ||
       centerCell || {
         ix: (bounds.minIx + bounds.maxIx) / 2,
         iy: (bounds.minIy + bounds.maxIy) / 2
       };
     const { samples, ridgeBands } = collectHereElevationSamples(bounds, headingRad, origin);
-    queueHereElevationSamples(samples);
+    const preview = ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
+      window.GridWildPreviewHeights;
+    if (!preview) queueHereElevationSamples(samples);
 
     const metersAt = window.GridWildHereWorld.elevationSampler(
-      HERE_ELEVATION_SAMPLE_CELLS, getHereElevationMeters
+      HERE_ELEVATION_SAMPLE_CELLS, preview ? preview(origin) : getHereElevationMeters
     );
     const originM = metersAt(origin.ix + 0.5, origin.iy + 0.5);
     const localElevations = [
@@ -2133,6 +2135,7 @@
 
     function zAt(ix, iy) {
       if (!Number.isFinite(baseM)) return 0;
+      if (terrain) return terrain.height(metersAt(ix, iy, baseM) - baseM);
       const elevationM = metersAt(ix, iy);
       if (!Number.isFinite(elevationM)) return 0;
       return clamp(
@@ -2147,6 +2150,7 @@
       metersAt,
       zAt,
       ridgeBands,
+      simulated: !!preview,
       hasElevation: Number.isFinite(baseM)
     };
   }
@@ -2222,11 +2226,17 @@
     const headingDeg = options.walk?.yaw ?? ((Number.isFinite(heading) ? heading : 0) + hereMap3dYawOffsetDeg);
     const headingRad = (headingDeg * Math.PI) / 180;
     const state = hereCelestialState();
+    if (["localhost", "127.0.0.1"].includes(window.location.hostname) && window.GridWildPreviewSky) {
+      window.GridWildPreviewSky(state);
+      state.phase = hereSkyPhase(state.sun.altitudeDeg);
+    }
+    const terrain = hereLook === "woodland" || hereLook === "diorama" ? null : window.GridWildHereTerrain;
     const elevationModel = buildHereElevationModel(
       renderBounds,
       headingRad,
       cameraCell,
-      centerCell
+      centerCell,
+      terrain
     );
     const features = immersive && interactions && window.GridWildHereFeatures;
     const patchRows = visiblePatch3dRows(featureRenderBounds, {
@@ -2270,7 +2280,9 @@
       centerCell,
       player: readHerePlayer(userCell, heading),
       elevation: elevationModel,
+      terrain,
       sky: state,
+      atmosphere: window.GridWildHereAtmosphere,
       look: hereLook,
       vegetation: window.GridWildHereVegetation,
       waterStyle: window.GridWildHereWater,
