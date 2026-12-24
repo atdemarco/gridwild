@@ -1,0 +1,346 @@
+/* Compact survey workspace. The map stays mounted behind the two panels. */
+.gw-planning-location .gw-location-picker-body {
+  grid-template-rows: minmax(0, 1fr);
+}
+.gw-planning-location .gw-location-picker-mapwrap {
+  min-height: 0;
+  height: 100%;
+}
+.gw-planning-location #gwLocationPickerUseSelectedBtn {
+  background: #ffe082;
+  color: #281e15;
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .gw-planning-location .gw-location-picker {
+    height: 94dvh;
+  }
+  .gw-planning-location .gw-location-picker-body {
+    grid-template-rows: minmax(85px, 0.6fr) minmax(0, 1fr);
+  }
+  .gw-planning-location .gw-location-picker-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 8px;
+  }
+  .gw-planning-location #gwLocationPickerUseSelectedBtn {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .gw-planning-location .gw-location-picker {
+    height: 94dvh;
+  }
+  .gw-planning-location .gw-location-picker-body {
+    grid-template-columns: 1fr 1fr;
+    padding: 6px;
+  }
+  .gw-planning-location .gw-location-picker-actions {
+    padding: 6px;
+    flex-direction: row;
+    gap: 6px;
+  }
+  .gw-planning-location .gw-location-picker-actions button {
+    flex: 1;
+  }
+  .gw-planning-location .gw-location-picker-head {
+    padding: 6px;
+  }
+  .gw-planning-location .gw-location-picker-subtitle {
+    display: none;
+  }
+}
+.gw-cd-bar,
+#gwCdFind,
+.gw-cd-dock,
+.gw-cd-object-list,
+.gw-cd-tool-btn svg,
+.gw-cd-short {
+  display: none;
+}
+.gw-survey-designer .gw-cd-asset-modal {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.gw-survey-designer.gw-cd-compact {
+  --brass: #edd194;
+  --edge: 1px solid #d6ad674a;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "top" "map" "dock";
+  background: #231c16;
+  isolation: isolate;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  overscroll-behavior: contain;
+  overflow: hidden;
+  backdrop-filter: none;
+}
+.gw-cd-compact .gw-cd-btn,
+.gw-cd-compact .gw-cd-icon-btn {
+  min-height: 42px;
+  min-width: 0;
+  font:
+    800 13px/1.15 system-ui,
+    sans-serif;
+  padding: 7px 10px;
+  touch-action: manipulation;
+}
+.gw-cd-compact button[hidden],
+.gw-cd-compact .gw-cd-desktop-tools,
+.gw-cd-compact .gw-cd-long,
+.gw-cd-compact .gw-cd-header,
+.gw-cd-compact .gw-cd-left > .gw-cd-sub,
+.gw-cd-compact .gw-cd-right > .gw-cd-top-actions,
+.gw-cd-compact .gw-cd-panel {
+  display: none;
+}
+.gw-cd-compact .gw-cd-bar {
+  display: grid;
+  grid-area: top;
+  grid-template-columns: auto auto 1fr 43px 43px;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: var(--edge);
+  background: linear-gradient(#372d22, #221c17);
+}
+.gw-cd-compact .gw-cd-bar [data-panel="map"] {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--brass);
+}
+.gw-cd-compact #gwCdSave {
+  justify-self: end;
+  min-width: min(18vw, 85px);
+  max-width: 100%;
+}
+.gw-cd-compact #gwCdMinimize,
+.gw-cd-compact #gwCdClose {
+  font-size: 22px;
+  width: 42px;
+  color: var(--brass);
+  padding: 0;
+}
+.gw-cd-compact #gwCdClose {
+  font-size: 0;
+}
+.gw-cd-compact #gwCdClose::before {
+  content: "×";
+  font-size: 24px;
+}
+.gw-cd-compact #gwCdSaveStatus,
+.gw-cd-compact #gwCdCopy {
+  grid-column: 1/-1;
+  text-align: center;
+  margin: 0;
+  color: var(--brass);
+}
+.gw-cd-compact #gwCdSaveStatus:empty {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gw-cd-compact #gwCdSaveStatus:empty::before {
+  content: attr(data-name);
+}
+.gw-cd-compact .gw-cd-map {
+  grid-area: map;
+  min-height: 0;
+}
+.gw-cd-compact #gwCdFind:not([hidden]) {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 42px;
+  background: #241c16f5;
+  color: var(--brass);
+  z-index: 3;
+}
+#gwCdFind svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+.gw-cd-compact .gw-cd-map-note {
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 116px);
+  padding: 7px 12px;
+  text-align: center;
+  color: #fff0d3;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gw-cd-compact .gw-cd-map::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fff2bf;
+  box-shadow:
+    0 0 0 1.5px #39291c,
+    inset 0 0 0 1px #39291c;
+  border-radius: 50%;
+  z-index: 2;
+  pointer-events: none;
+}
+.gw-cd-compact.gw-cd-placing #gwSurveyDesignerMap .leaflet-overlay-pane .leaflet-interactive {
+  pointer-events: none;
+}
+.gw-cd-compact .gw-cd-dock {
+  grid-area: dock;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px;
+  background: linear-gradient(#2b231c, #1f1814);
+  border-top: var(--edge);
+}
+.gw-cd-compact .gw-cd-actions {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+}
+.gw-cd-compact .gw-cd-actions .gw-cd-btn {
+  flex: 1;
+  max-width: 155px;
+  white-space: nowrap;
+  padding: 5px 4px;
+}
+.gw-cd-compact .gw-cd-tools {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.gw-cd-compact .gw-cd-tool-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: clamp(10px, 2.75vw, 12px);
+  padding: 7px 0;
+  background: transparent;
+  border-radius: 12px;
+  border-color: transparent;
+  color: var(--brass);
+}
+.gw-cd-compact .gw-cd-tool-btn.active {
+  background: #f6d68d;
+  color: #352514;
+  outline: none;
+  opacity: 1;
+}
+.gw-cd-compact .gw-cd-tool-btn svg {
+  display: block;
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gw-cd-compact .gw-cd-short {
+  display: block;
+}
+.gw-cd-compact[data-pane="details"] .gw-cd-left,
+.gw-cd-compact[data-pane="objects"] .gw-cd-right {
+  display: block;
+  grid-area: 2/1/-1/-1;
+  overscroll-behavior: contain;
+  min-height: 0;
+  background: #241e18;
+  padding: 16px max(14px, calc((100% - 560px) / 2));
+}
+.gw-cd-compact:not([data-pane="map"]) :is(.gw-cd-map, .gw-cd-dock) {
+  visibility: hidden;
+}
+.gw-cd-compact .gw-cd-object-list {
+  display: grid;
+  gap: 6px;
+}
+.gw-cd-compact .gw-cd-object-list button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.gw-cd-compact .gw-cd-field :is(input, textarea, select) {
+  font-size: 16px;
+  min-width: 0;
+  min-height: 42px;
+}
+.gw-cd-compact .gw-cd-field label {
+  font-size: 13px;
+}
+.gw-cd-compact #gwCdGeoFile {
+  max-width: 100%;
+}
+@media (max-width: 365px) {
+  .gw-cd-compact .gw-cd-bar .gw-cd-btn {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .gw-cd-compact .gw-cd-tools {
+    gap: 1px;
+  }
+}
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 580px) {
+  .gw-survey-designer.gw-cd-compact {
+    grid-template-columns: minmax(0, 1fr) 190px;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "top top" "map dock";
+  }
+  .gw-cd-compact .gw-cd-dock {
+    overflow: auto;
+    border-left: var(--edge);
+    border-top: none;
+  }
+  .gw-cd-compact .gw-cd-tools {
+    grid-template-columns: 1fr 1fr;
+    order: -1;
+  }
+  .gw-cd-compact .gw-cd-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .gw-cd-compact .gw-cd-actions .gw-cd-btn {
+    max-width: none;
+  }
+  .gw-cd-compact .gw-cd-actions #gwCdClear {
+    grid-column: 1/-1;
+  }
+  .gw-cd-compact .gw-cd-tool-btn {
+    gap: 2px;
+    padding: 5px 0;
+  }
+}
+#gwCdJoin:not([hidden]) {
+  position: absolute;
+  z-index: 3;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: #21443a;
+  color: #ffedbc;
+  border: 1px solid #d7b877;
+}
+.gw-brushing #gwCdJoin {
+  display: none;
+}

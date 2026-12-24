@@ -19,13 +19,17 @@ exports.handler = async function (event) {
       .maybeSingle();
 
     if (surveyError) throw surveyError;
-    if (!survey) throw new Error("survey not found");
+    if (!survey) throw httpError(404, "Survey not found.");
 
     if (survey.owner_player_id !== player_id) {
       throw httpError(403, "Only the survey owner can delete this survey.");
     }
 
-    const { error } = await supabase.from("surveys").delete().eq("id", survey_id);
+    const { error } = await supabase
+      .from("surveys")
+      .delete()
+      .eq("id", survey_id)
+      .eq("owner_player_id", player_id);
 
     if (error) throw error;
 

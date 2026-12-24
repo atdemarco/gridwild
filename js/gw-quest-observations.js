@@ -82,6 +82,11 @@
       taxon:
         taxon.preferred_common_name || taxon.name || raw.species_guess || "Unknown observation",
       iconic_taxon_name: taxon.iconic_taxon_name || "Unknown",
+      observedDate:raw.observed_on,
+      taxonName:taxon.name,
+      taxonId:taxon.id,
+      ancestorIds:taxon.ancestor_ids,
+      ancestors:taxon.ancestors?.map(({name,id})=>({name,id})),
       lat: coordinate(coordinates?.[1]),
       lng: coordinate(coordinates?.[0]),
       accuracy: coordinate(raw.positional_accuracy),

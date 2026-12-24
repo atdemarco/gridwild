@@ -2115,7 +2115,7 @@
     return ridgeBands;
   }
 
-  function buildHereElevationModel(bounds, headingRad, cameraCell, centerCell, terrain) {
+  function buildHereElevationModel(bounds, headingRad, cameraCell, centerCell, terrain, cachedOnly = false) {
     const origin = cameraCell ||
       centerCell || {
         ix: (bounds.minIx + bounds.maxIx) / 2,
@@ -2124,7 +2124,7 @@
     const { samples, ridgeBands } = collectHereElevationSamples(bounds, headingRad, origin);
     const preview = ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
       window.GridWildPreviewHeights;
-    if (!preview) queueHereElevationSamples(samples);
+    if (!preview && !cachedOnly) queueHereElevationSamples(samples);
 
     const metersAt = window.GridWildHereWorld.elevationSampler(
       HERE_ELEVATION_SAMPLE_CELLS, preview ? preview(origin) : getHereElevationMeters
@@ -2372,6 +2372,47 @@
       hudFov,
       view: hereCameraView(headingDeg, hudFov, immersive)
     };
+  }
+
+  // A planning scene deliberately has no live player, HUD selection, quests,
+  // or heat requests. Only public map tiles and cached relief are needed.
+  function surveyScene(center, span, rows) {
+    const api = gridApi();
+    const gridSizeM = api.gridSizeM;
+    const toGrid = point => latLngToGridPoint(point, gridSizeM);
+    const cameraCell = toGrid(center);
+    const x = Math.floor(cameraCell.ix), y = Math.floor(cameraCell.iy);
+    const renderBounds = expandCellBounds({ minIx:x, maxIx:x, minIy:y, maxIy:y }, span);
+    const area = api.boundsToLatLngBounds(renderBounds);
+    const terrain = window.GridWildHereTerrain;
+    loadHereElevationCache();
+    const elevation = buildHereElevationModel(renderBounds, 0, cameraCell, null, terrain, true);
+    const featureTier = HERE_3D_FEATURE_TIERS.close;
+    const features = window.GridWildHereFeatures.prepare(
+      { featureRenderBounds: renderBounds }, toGrid, area, rows
+    );
+    const sky = hereCelestialState(new Date(), center);
+    function build(osm) {
+      const world = window.GridWildHereWorld.build({
+        renderBounds, featureRenderBounds: renderBounds, groundBounds: expandCellBounds(renderBounds, 20),
+        gridSizeM, cameraCell, centerCell: null, player: null, terrain, elevation, sky,
+        atmosphere: window.GridWildHereAtmosphere, look: hereLook, latitude: center.lat,
+        vegetation: window.GridWildHereVegetation, waterStyle: window.GridWildHereWater,
+        ribbon: window.GridWildHereRoads?.ribbon, roadRadius: window.GridWildHereRoads?.radiusCells,
+        featureTier, expanded: true, largeFrame: true, lightweightMotion: false,
+        detailRadius: HERE_3D_CAMERA.expandedDetailRadiusCells,
+        linearRadius: HERE_3D_CAMERA.expandedLinearDetailRadiusCells,
+        cells: [], features: here3dVisibleOsmFeatureGroups(osm || {}, featureTier),
+        crs: window.map.options.crs, toGrid,
+        inArea: feature => here3dFeatureOverlapsLatLngBounds(feature, area),
+        layers: { buildings:true, roads:true, trails:true, parks:true, water:true },
+        patches: [], questTarget: null, niches: []
+      });
+      world.features = features;
+      world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, center.lat, refineRoads);
+      return world;
+    }
+    return { area, build };
   }
 
   function hereOverviewTilt(zoom) {
@@ -5188,6 +5229,7 @@
       },
       raiseLocationPatch: patch => discovery?.active() && interactions.raiseLocationPatch(patch),
       readGuideArea,
+      surveyScene,
       refresh,
       scheduleRefresh,
       open: () => setHerePanelOpen(true),
@@ -5195,7 +5237,11 @@
       toggle: toggleHerePanel,
       isOpen: () => herePanelOpen,
       setImmersed: (immersed) => setHereMap3dImmersed(immersed),
-      isImmersed: () => hereMap3dImmersed
+      isImmersed: () => hereMap3dImmersed,
+      getWalkingFocus() {
+        const point = hereMap3dImmersed && walkSession?.view?.walk?.focus;
+        return point ? gridPointToLatLng(point.ix, point.iy) : null;
+      }
     };
 
     const investigate = investigateButton();

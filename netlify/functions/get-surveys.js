@@ -47,6 +47,26 @@ exports.handler = async function (event) {
 
       if (error) throw error;
       playerSurveys = data || [];
+      // An unlisted survey stays accessible to people who joined via a link.
+      // Always check current visibility, including after the owner goes private.
+      const ids = new Set(surveys.map((row) => row.id));
+      const missing = playerSurveys.filter((row) => row.joined && !ids.has(row.survey_id));
+      for (let i = 0; i < missing.length; i += 50) {
+        const { data: linked, error: linkError } = await supabase
+          .from("surveys")
+          .select("*")
+          .eq("public_mode", "unlisted")
+          .in(
+            "id",
+            missing.slice(i, i + 50).map((row) => row.survey_id)
+          );
+        if (linkError) throw linkError;
+        for (const survey of linked || []) {
+          ids.add(survey.id);
+          surveys.push(survey);
+        }
+      }
+      playerSurveys = playerSurveys.filter((row) => ids.has(row.survey_id));
     }
 
     return {

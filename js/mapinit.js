@@ -1498,6 +1498,33 @@ function createGridWildDefaultBaseLayer(options = {}) {
   return createGridWildOsmBasemapLayer(options) || createBlankBaseLayer();
 }
 
+// Planning maps can be several states away from the HUD. Resolve their shard
+// after the move settles without changing the HUD basemap or its status.
+window.bindGridWildPlanningBasemap = function (targetMap) {
+  let current, timer;
+  function refresh() {
+    const next = createGridWildDefaultBaseLayer({ targetMap, reportStatus: false, flavor: "light" });
+    if (current && next.gridWildBasemapUrl === current.gridWildBasemapUrl &&
+        next.gridWildBasemapSource === current.gridWildBasemapSource) return;
+    if (current) targetMap.removeLayer(current);
+    current = next.addTo(targetMap);
+  }
+  function schedule() {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(refresh, 100);
+  }
+  refresh();
+  targetMap.on("moveend resize", schedule);
+  window.addEventListener("gridwild:basemapstatuschange", schedule);
+  window.addEventListener("gridwild:basemapchange", schedule);
+  targetMap.once("unload", () => {
+    window.clearTimeout(timer);
+    targetMap.off("moveend resize", schedule);
+    window.removeEventListener("gridwild:basemapstatuschange", schedule);
+    window.removeEventListener("gridwild:basemapchange", schedule);
+  });
+};
+
 let streetBaseLayer = createStreetBaseLayer();
 let terrainBaseLayer = createTerrainBaseLayer();
 const gridWildBaseLayers = {
@@ -1725,6 +1752,12 @@ window.createGridWildDefaultBaseLayer = createGridWildDefaultBaseLayer;
 window.createGridWildBlankBaseLayer = createBlankBaseLayer;
 window.createGridWildOsmBasemapLayer = createGridWildOsmBasemapLayer;
 window.GridWildOsmBasemap = {
+  planningArchive(bounds) {
+    // Use the same regional archive as a planning map, independent of GPS.
+    const targetMap = { getBounds: () => bounds, getCenter: () => bounds.getCenter(), getZoom: () => 17 };
+    const layer = createGridWildOsmBasemapLayer({ targetMap, reportStatus: false });
+    return layer?.gridWildBasemapUrl ? createGridWildBasemapPMTilesArchive(layer.gridWildBasemapUrl) : null;
+  },
   url: gridWildOsmBasemapUrl,
   urlSource: () => gridWildOsmBasemapUrlConfig().source,
   defaultUrl: () => GRIDWILD_OSM_BASEMAP_PMTILES_URL,

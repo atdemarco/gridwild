@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const { httpError } = require("./_gridwild-player-session");
 const { calculateQuestReward } = require("./_quest-reward");
 const { observationCoordinates, observationDate } = require("./_inat-authority");
+const surveyRules = require("../../js/gw-survey-rules");
 
 const GRID_SIZE_M = 6.096;
 const EARTH_RADIUS_M = 6378137;
@@ -307,13 +308,10 @@ function questReward(recipe, source) {
 
 function assertRewardQuestOwned(quest, playerId) {
   if (
-    Number(quest?.reward_wildpoints || 0) > 0 &&
+    (Number(quest?.reward_wildpoints || 0) > 0 || quest?.recipe?.surveyRules) &&
     String(quest?.created_by || "") !== String(playerId || "")
   ) {
-    throw httpError(
-      403,
-      "Reward-bearing quests can only be used by the explorer they were issued to."
-    );
+    throw httpError(403, "This quest can only be used by the explorer it was issued to.");
   }
 }
 
@@ -476,13 +474,21 @@ function assertTargetLocationCoordinates(coordinates, recipe) {
   }
 }
 
-function assertObservationQualifiesForQuest(observation, quest) {
+function assertObservationQualifiesForQuest(observation, quest, taxonContext = observation?.taxon) {
   if (isIdentificationQuest(quest)) {
     throw httpError(409, "Identification quests require a verified iNaturalist identification.");
   }
 
   const recipe = quest?.recipe || {};
   const observationDateValue = observationDate(observation);
+  if (recipe.surveyRules) {
+    const day =
+      observation.observed_on || observation.time_observed_at || observation.observed_on_string;
+    if (!surveyRules.dateMatches(recipe.surveyRules, day))
+      throw httpError(422, "This observation falls outside the survey dates.");
+    if (!surveyRules.taxonMatches(recipe.surveyRules, taxonContext))
+      throw httpError(422, "This observation does not match the survey taxon.");
+  }
   if (!observationDateValue) {
     throw httpError(422, "The iNaturalist observation is missing an observation date.");
   }

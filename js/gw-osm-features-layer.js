@@ -902,6 +902,27 @@
     return featuresForTile;
   }
 
+  // This read has no effect on HUD coverage, the active archive or survey membership.
+  async function readPlanningFeatures(bounds) {
+    const tiles = basemapBuildingTilesForBounds(bounds);
+    if (!tiles.length || tiles.length > 9) return null;
+    const archive = window.GridWildOsmBasemap?.planningArchive?.(bounds);
+    if (!archive) return null;
+    const decoders = await ensureBasemapBuildingImports();
+    const groups = emptyFeatures();
+    const results = await Promise.all(tiles.map(async tile => {
+      const key = `${tile.z}/${tile.x}/${tile.y}`;
+      if (archive.getKey() === basemapBuildingSourceUrl && basemapBuildingTileCache.has(key))
+        return basemapBuildingTileCache.get(key);
+      const data = await archive.getZxy(tile.z, tile.x, tile.y);
+      return data && basemapTileFeatures(tile, data, decoders);
+    }));
+    for (const tile of results) {
+      if (tile) for (const key of Object.keys(groups)) groups[key].push(...(tile[key] || []));
+    }
+    return results.some(Boolean) ? groups : null;
+  }
+
   // Patch discovery can read neighboring tiles without replacing the visible map's coverage.
   async function readPatchTile({ source, z, x, y }) {
     const archive = basemapBuildingSource;
@@ -2508,6 +2529,7 @@
     fetchParksForBounds,
     fetchParksForCurrentView,
     fetchBasemapFeaturesForBounds,
+    readPlanningFeatures,
     readPatchTile,
     fetchBasemapFeaturesForCurrentView: fetchBasemapBuildingsForCurrentView,
     fetchBasemapBuildingsForCurrentView,

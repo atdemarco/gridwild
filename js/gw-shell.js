@@ -130,7 +130,7 @@ async function ensureGridWildHerePanelLoaded() {
       ? null : loadGridWildScript("js/gw-here-layers.js").catch(() => null),
     new URLSearchParams(window.location.search).get("features3d") === "off"
       ? null : loadGridWildScript("js/gw-here-features.js").catch(() => null),
-    loadGridWildScript("js/gw-here-selection.js").catch(() => null),
+    window.GridWildHereSelection || loadGridWildScript("js/gw-here-selection.js").catch(() => null),
     new URLSearchParams(window.location.search).get("fieldmap3d") === "off"
       ? null : loadGridWildScript("js/gw-here-field-map.js").catch(() => null),
     // The character is optional. Here can still use its original marker offline.
@@ -249,6 +249,7 @@ let gwLastPageHiddenAt = 0;
 
 function applyGridWildBootstrapData(data) {
   window.__gwState = window.__gwState || {};
+  if(window.__gwState.player?.id!==data.player?.id)clearPlayerSurveys();
   window.__gwState.bootstrapReady = true;
   window.__gwState.onlineGameplayReady = true;
   window.__gwState.onlineBootstrapDeferred = false;
@@ -534,20 +535,38 @@ async function ensureQuestDataLoaded(options = {}) {
 }
 
 let gwSurveyDataPromise = null;
+let surveyGeneration = 0;
+function clearPlayerSurveys(){
+  surveyGeneration++;
+  gwSurveyDataPromise=null;
+  if(!window.__gwState)return;
+  Object.assign(window.__gwState,{surveys:[],playerSurveys:[],surveyDataLoaded:false});
+  window.GridWildSurveyLayer?.render?.();
+}
+window.addEventListener("gwAccountChanged",clearPlayerSurveys);
+window.addEventListener("storage",event=>{
+  if(!event.key||event.key==="gwPlayerId"||event.key==="gwAccount")clearPlayerSurveys();
+});
+window.addEventListener("gwSurveyStateChanged",()=>{
+  surveyGeneration++;
+  gwSurveyDataPromise=null;
+});
 async function ensureSurveyDataLoaded(options = {}) {
   window.__gwState = window.__gwState || {};
   if (window.__gwState.surveyDataLoaded && options.force !== true)
     return window.__gwState.surveys || [];
   if (gwSurveyDataPromise && options.force !== true) return gwSurveyDataPromise;
 
+  const generation=++surveyGeneration;
+  const owner=window.GridWildAPI.getPlayerId();
   gwSurveyDataPromise = (async () => {
     const data = await window.GridWildAPI.getSurveys();
+    if(generation!==surveyGeneration||owner!==window.GridWildAPI.getPlayerId())return [];
     window.__gwState.surveys = data.surveys || [];
     window.__gwState.playerSurveys = data.player_surveys || [];
     window.__gwState.surveyDataLoaded = true;
 
     window.GridWildQuests?.renderQuestListIntoPage?.();
-    window.GridWildCampaignLayer?.refresh?.();
     window.dispatchEvent(
       new CustomEvent("gwSurveyDataReady", {
         detail: { surveys: window.__gwState.surveys }
@@ -558,11 +577,11 @@ async function ensureSurveyDataLoaded(options = {}) {
   })()
     .catch((err) => {
       warnGridWildLoadFailure("Deferred survey load failed:", err);
-      window.__gwState.surveyDataLoaded = false;
+      if(generation===surveyGeneration)window.__gwState.surveyDataLoaded = false;
       throw err;
     })
     .finally(() => {
-      gwSurveyDataPromise = null;
+      if(generation===surveyGeneration)gwSurveyDataPromise = null;
     });
 
   return gwSurveyDataPromise;

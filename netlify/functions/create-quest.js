@@ -1,5 +1,6 @@
 const { createClient } = require("@supabase/supabase-js");
-const { authorizePlayerRequest } = require("./_gridwild-player-session");
+const { authorizePlayerRequest, httpError } = require("./_gridwild-player-session");
+const { surveyQuest } = require("./_survey-quest");
 const {
   issueQuest,
   normalizeQuestRecipe,
@@ -22,10 +23,21 @@ exports.handler = async function (event) {
     if (!player_id) throw new Error("player_id is required");
     if (!title) throw new Error("title is required");
 
-    const safeRecipe = normalizeQuestRecipe(recipe || {}, {
+    let safeRecipe = normalizeQuestRecipe(recipe || {}, {
       source: safeSource,
       questType: safeQuestType
     });
+    let survey;
+    if (safeRecipe.surveyId !== "none") {
+      if (
+        safeSource !== "manual" ||
+        safeQuestType === "identify" ||
+        safeRecipe.objectiveType === "identify_unknowns"
+      )
+        throw httpError(422, "Surveys use manual field observation quests.");
+      survey = await surveyQuest(supabase, player_id, safeRecipe.surveyId);
+      safeRecipe = survey.recipe;
+    }
     if (safeRecipe.targetLocation === "target_set" && !safeRecipe.target?.cells?.length) {
       throw new Error("Target-set quests require at least one server-checkable cell.");
     }
@@ -36,8 +48,8 @@ exports.handler = async function (event) {
     const issue = (source, options = {}) =>
       issueQuest(supabase, {
         playerId: player_id,
-        title,
-        description,
+        title: survey?.title || title,
+        description: survey?.description || description,
         questType: safeQuestType,
         recipe: safeRecipe,
         source,

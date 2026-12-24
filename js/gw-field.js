@@ -517,7 +517,7 @@
     return rings.map(normalizeRing).filter((ring) => ring.length >= 3);
   }
 
-  function ringsFromSurvey(survey) {
+  function ringsFromSurvey(survey, includePaint = true) {
     const g = survey?.geometries || {};
     const boundary = Array.isArray(g.boundary) ? g.boundary : [];
     const rings = [];
@@ -526,6 +526,11 @@
       if (item?.geojson) rings.push(...ringsFromGeoJson(item.geojson));
     });
     (g.denseZones || []).forEach((poly) => rings.push(normalizeRing(poly)));
+    if (includePaint) {
+      for (const shape of [boundary, ...(g.denseZones || [])]) {
+        if (shape?.[0]?.gridCells) rings.push(...window.GridWildSurveyPaint.polygon(shape));
+      }
+    }
     return rings.filter((ring) => ring.length >= 3);
   }
 
@@ -570,8 +575,16 @@
   }
 
   function cellsFromSurveyGeometry(survey) {
-    const rings = ringsFromSurvey(survey);
-    if (rings.length) return cellsForRings(rings);
+    const g = survey?.geometries || {};
+    const rings = ringsFromSurvey(survey, false);
+    const squares = (shape) =>
+      (window.GridWildSurveyPaint?.cells(shape) || []).map(([ix, iy]) => ({ ix, iy }));
+    const painted = [g.boundary, ...(g.denseZones || [])].flatMap(squares);
+    if (rings.length || painted.length) {
+      // Never refill erased squares by rasterizing each loop independently.
+      const excluded = new Set((g.exclusions || []).flatMap(squares).map(keyForCell));
+      return dedupeCells([...cellsForRings(rings), ...painted]).filter(cell => !excluded.has(keyForCell(cell)));
+    }
     const points = surveyGeometryPoints(survey);
     return dedupeCells(
       points.map((point) => window.GridWildGrid?.latLngToCell?.([point.lat, point.lng]))
@@ -1247,7 +1260,7 @@
     }
 
     if (ctx.item) {
-      window.GridWildSurveyLayer?.leave?.(ctx.item.id);
+      await window.GridWildSurveyLayer?.leave?.(ctx.item.id);
       renderIntoPage();
     } else {
       openSurveyList();

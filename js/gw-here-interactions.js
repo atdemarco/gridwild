@@ -532,7 +532,7 @@
     }
     return { frame, stop, cancel, down, move, up, raised, close, raiseLocationPatch, currentScene: () => scene };
   }
-  const api = { create, groundGrid, groundAt, intersect };
+  const api = { create, groundGrid, groundAt, intersect, featuresAt };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereInteractions = api;
 })();

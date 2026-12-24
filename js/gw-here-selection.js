@@ -18,6 +18,19 @@
     }
   }
 
+  // A fast paint stroke can suppress the next synthesized click on mobile.
+  // Dispatch the button once on touch release, never through to the map.
+  function bindTouchButtons(bar) {
+    bar.addEventListener("touchend", event => {
+      const button = event.target.closest("button");
+      if (!button || !event.cancelable) return;
+      event.preventDefault();
+      const finger = event.changedTouches[0];
+      if (!event.touches.length && finger &&
+          button.contains(document.elementFromPoint(finger.clientX, finger.clientY))) button.click();
+    }, { passive: false });
+  }
+
   function start(host, scene, hud, limit, finish) {
     const svg = host?.querySelector('svg[role="img"]');
     const hit = window.GridWildHereInteractions;
@@ -65,16 +78,7 @@
     erase.onclick = () => mode(true);
     cancel.onclick = () => finish(null);
     done.onclick = () => finish(Array.from(cells.values()));
-    // A fast paint stroke can suppress the next synthesized click on mobile.
-    // Dispatch the button once on touch release, never through to the map.
-    bar.addEventListener("touchend", event => {
-      const button = event.target.closest("button");
-      if (!button || !event.cancelable) return;
-      event.preventDefault();
-      const finger = event.changedTouches[0];
-      if (!event.touches.length && finger &&
-          button.contains(document.elementFromPoint(finger.clientX, finger.clientY))) button.click();
-    }, { passive: false });
+    bindTouchButtons(bar);
 
     function draw() {
       frame = null;
@@ -148,7 +152,7 @@
       }
     };
   }
-  const api = { trace, start };
+  const api = { trace, start, bindTouchButtons };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereSelection = api;
 })();

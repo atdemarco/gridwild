@@ -692,11 +692,8 @@
       attributionControl: true
     }).setView([center.lat, center.lng], Math.min(Math.max(zoom, 12), 18));
 
-    (
-      window.createGridWildDefaultBaseLayer?.({ flavor: "light" }) ||
-      window.createStreetBaseLayer?.() ||
-      L.layerGroup()
-    ).addTo(pickerMap);
+    if (window.bindGridWildPlanningBasemap) window.bindGridWildPlanningBasemap(pickerMap);
+    else window.createStreetBaseLayer?.()?.addTo(pickerMap);
 
     marker = L.circleMarker([center.lat, center.lng], {
       radius: 7,
@@ -732,7 +729,7 @@
       );
     });
 
-    window.setTimeout(() => pickerMap.invalidateSize(), 60);
+    window.setTimeout(() => pickerMap?.invalidateSize(), 60);
   }
 
   function getInitialLocation(options = {}) {
@@ -784,6 +781,7 @@
 
     root = document.createElement("div");
     root.className = "gw-location-picker-backdrop";
+    root.classList.toggle("gw-planning-location", !!options.selectOnly);
     root.setAttribute("role", "presentation");
     root.innerHTML = `
       <div class="gw-location-picker" role="dialog" aria-modal="true" aria-labelledby="gwLocationPickerTitle">
@@ -825,7 +823,7 @@
               ? `<button class="gw-location-picker-btn" id="gwLocationPickerUseSelectedBtn" type="button">${escapeHtml(options.selectButtonLabel || "Use selected")}</button>`
               : ""
           }
-          <button class="gw-location-picker-btn" id="gwLocationPickerGoBtn" type="button">Go To Location</button>
+          ${options.selectOnly ? "" : '<button class="gw-location-picker-btn" id="gwLocationPickerGoBtn" type="button">Go To Location</button>'}
           <button class="gw-location-picker-btn primary" id="gwLocationPickerSaveBtn" type="button">Save location</button>
         </footer>
       </div>

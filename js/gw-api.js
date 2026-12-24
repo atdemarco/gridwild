@@ -807,9 +807,10 @@ window.GridWildAPI = {
     });
   },
 
-  async saveSurvey(survey) {
+  async saveSurvey(survey, expectedUpdatedAt) {
     return postFunction("save-survey", {
       player_id: this.getPlayerId(),
+      expected_updated_at: expectedUpdatedAt,
       survey
     });
   },

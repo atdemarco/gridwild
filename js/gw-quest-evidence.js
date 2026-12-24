@@ -183,6 +183,9 @@
   }
 
   function isTaxonMatch(obs, quest) {
+    const rules=quest?.recipe?.surveyRules;
+    if(rules && window.GridWildSurveyRules.orders.includes(rules.taxon))
+      return window.GridWildSurveyRules.taxonMatches(rules,{name:obs?.taxonName,id:obs?.taxonId,ancestors:obs?.ancestors,ancestor_ids:obs?.ancestorIds});
     const want = quest?.recipe?.iconicTaxon || "Any";
     if (want === "Any") return true;
     return String(obs?.iconic_taxon_name || "") === want;
@@ -202,6 +205,7 @@
   }
 
   function isTimeMatch(obs, quest) {
+    if(quest?.recipe?.surveyRules && !window.GridWildSurveyRules.dateMatches(quest.recipe.surveyRules,obs?.observedDate||obs?.observed_on))return false;
     const timeframe = quest?.recipe?.timeframe || "today";
     const d = obs?.observed_on ? new Date(obs.observed_on) : null;
     if (!d || Number.isNaN(d.getTime())) return false;

@@ -17,7 +17,7 @@
     return rings;
   }
 
-  function prepare(world, toGrid, region) {
+  function prepare(world, toGrid, region, draftRows = null) {
     const bounds = world.featureRenderBounds;
     const clip = window.GridWildHereSvg.clipSegmentToCellBounds;
     const { L } = window;
@@ -41,7 +41,7 @@
     }
 
     const paths = [], surveys = [];
-    const ribbon = window.GridWildPaths?.getRibbon?.();
+    const ribbon = !draftRows && window.GridWildPaths?.getRibbon?.();
     if (ribbon) {
       const budget = { left: 480 };
       const samples = [];
@@ -57,7 +57,8 @@
 
     const budget = { left: 640 };
     let assets = 0, shapes = 0, fillBudget = 800;
-    for (const row of window.GridWildSurveyLayer?.getMapFeatures?.() || []) {
+    let limited = false;
+    for (const row of draftRows ?? window.GridWildSurveyLayer?.getMapFeatures?.() ?? []) {
       // Reject whole distant surveys before converting any of their coordinates.
       if (region && (row.point ? !region.contains(row.point) :
         !row.bounds?.isValid() || !region.intersects(row.bounds))) continue;
@@ -65,6 +66,10 @@
       const name = survey.name || "Survey";
       const title = asset ? asset.name || asset.type || "Survey asset" : name;
       const entry = { title, survey, kind, subtitle: asset ? name : names[kind] };
+      if (draftRows) {
+        entry.editor = row.editor;
+        entry.title = row.editor.label;
+      }
       if (asset) {
         if (assets >= 24) continue;
         const point = toGrid(row.point);
@@ -76,7 +81,9 @@
       }
       if (shapes >= 48 || !budget.left) continue;
       const strokes = [], fills = [];
-      for (const ring of ringsOf(row.points)) {
+      const rings = ringsOf(row.points);
+      let incomplete = false;
+      for (const ring of rings) {
         const points = convert(ring);
         if (points.length < 2) continue;
         strokes.push(...segments(points, row.polygon, budget));
@@ -86,12 +93,21 @@
           const poly = L.PolyUtil.clipPolygon(points.map(p => L.point(p.ix, p.iy)), box);
           if (poly.length >= 3) {
             const step = Math.max(1, Math.ceil(poly.length / Math.min(256, fillBudget)));
+            if (step > 1) incomplete = true;
             const fill = poly.filter((_, i) => i % step === 0).map(p => ({ ix: p.x, iy: p.y }));
             if (fill.length >= 3) fills.push(fill);
             fillBudget -= fill.length;
           }
+        } else if (row.polygon) incomplete = true;
+        if (!budget.left) {
+          incomplete = true;
+          break;
         }
-        if (!budget.left) break;
+      }
+      // Never paint across missing holes in a simplified draft polygon.
+      if (draftRows && incomplete) {
+        limited = true;
+        if (rings.length > 1) fills.length = 0;
       }
       if (!strokes.length && !fills.length) continue;
       const stroke = color(style.color, "#76e7bf");
@@ -100,7 +116,8 @@
         weight: Math.min(5, Math.max(1, Number(style.weight) || 2)) });
       shapes++;
     }
-    return { paths, surveys, render };
+    return { paths, surveys, render, preview: !!draftRows,
+      limited: limited || !!draftRows && surveys.length < draftRows.length };
   }
 
   function render({ project, terrainZAt, hit, esc, w, h, reserve }) {

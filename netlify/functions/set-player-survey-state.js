@@ -46,6 +46,7 @@ exports.handler = async function (event) {
     if (visible !== undefined) {
       patch.visible = !!visible;
     }
+    if (joined === false) patch.visible = false;
 
     const { data, error } = await supabase
       .from("player_surveys")

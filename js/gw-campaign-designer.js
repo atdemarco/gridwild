@@ -6,6 +6,8 @@
 (function () {
   const STORAGE_KEY = "gw_surveys_v1";
   const PUCK_POS_KEY = "gw_survey_designer_puck_pos_v1";
+  const drafts = window.GridWildSurveyDrafts;
+  let editing = null;
 
   let designerRoot = null;
   let designerPuck = null;
@@ -14,6 +16,16 @@
   let puckResizeBound = false;
   let activeTool = "select";
   let selectedLayer = null;
+  let touch = null;
+  let preview = null;
+  let brush = null;
+  const paint = window.GridWildSurveyPaint;
+  // Keep the shared geometry reader and pending saves available in outline mode.
+  // This switch is per page so a field test can't change another device's settings.
+  const outlineOnly =
+    new URLSearchParams(window.location.search).get("surveyBuilder") === "outline";
+  let pointEdit = null;
+  let pendingRedo = [];
 
   let draft = makeEmptySurvey();
 
@@ -42,6 +54,7 @@
 
   function pushUndoState() {
     syncDraftFromForm?.();
+    markChanged();
     undoStack.push(cloneDraft(draft));
     if (undoStack.length > 50) undoStack.shift();
     redoStack = [];
@@ -50,8 +63,10 @@
 
   function restoreDraft(snapshot) {
     draft = cloneDraft(snapshot);
+    markChanged();
     drawingPoints = [];
     selectedLayer = null;
+    setTool("select");
     redrawSurveyDraft();
     refreshFormFromDraft();
     refreshRightPanel();
@@ -59,12 +74,23 @@
   }
 
   function undoDesignerAction() {
+    if (drawingPoints.length) {
+      pendingRedo.push(drawingPoints.pop());
+      drawLivePreview();
+      return;
+    }
     if (!undoStack.length) return;
     redoStack.push(cloneDraft(draft));
     restoreDraft(undoStack.pop());
   }
 
   function redoDesignerAction() {
+    if (pendingRedo.length) {
+      drawingPoints.push(pendingRedo.pop());
+      drawLivePreview();
+      return;
+    }
+    if (drawingPoints.length) return;
     if (!redoStack.length) return;
     undoStack.push(cloneDraft(draft));
     restoreDraft(redoStack.pop());
@@ -73,8 +99,9 @@
   function updateUndoRedoButtons() {
     const undoBtn = document.getElementById("gwCdUndo");
     const redoBtn = document.getElementById("gwCdRedo");
-    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
-    if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+    if (undoBtn) undoBtn.disabled = !undoStack.length && !drawingPoints.length;
+    if (redoBtn)
+      redoBtn.disabled = !pendingRedo.length && (!redoStack.length || !!drawingPoints.length);
   }
 
   function refreshFormFromDraft() {
@@ -85,7 +112,11 @@
 
     setVal("gwCdName", draft.name);
     setVal("gwCdDescription", draft.description);
-    setVal("gwCdTimeRange", draft.timeRange);
+    const timed = draft.timeRange && draft.timeRange !== "permanent";
+    setVal("gwCdTimeRange", timed ? "custom" : "permanent");
+    setVal("gwCdStart", draft.startDate);
+    setVal("gwCdEnd", draft.endDate);
+    designerRoot.querySelector("#gwCdDates").hidden = !timed;
     setVal("gwCdTargetTaxon", draft.targetTaxon);
     setVal("gwCdPublicMode", draft.publicMode);
   }
@@ -459,6 +490,10 @@
 #gwSurveyDesignerMap.gw-cd-tool-exclusion { cursor: not-allowed; }
 #gwSurveyDesignerMap.gw-cd-tool-dense { cursor: copy; }
 #gwSurveyDesignerMap.gw-cd-tool-asset { cursor: grab; }
+/* While placing points, existing SVG shapes must not consume map gestures. */
+#gwSurveyDesignerMap:not(.gw-cd-tool-select) .leaflet-overlay-pane .leaflet-interactive {
+  pointer-events: none;
+}
 
 .gw-cd-context-menu {
   position: absolute;
@@ -574,15 +609,6 @@
   background: rgba(210,72,58,0.42);
 }
 
-      @media (max-width: 900px) {
-        .gw-survey-designer {
-          grid-template-columns: 1fr;
-        }
-        .gw-cd-map,
-        .gw-cd-right {
-          display: none;
-        }
-      }
     `;
 
     document.head.appendChild(style);
@@ -655,11 +681,19 @@
   }
 
   function getDraftPointsForEditable(kind, draftArray, index) {
-    if (kind === "boundary") return draft.geometries.boundary;
+    if (kind === "boundary")
+      return draft.geometries.boundary.filter((p) => p?.lat != null || p?.gridCells);
     return draftArray?.[index];
   }
 
+  // The existing survey format stores imported features beside hand-drawn vertices.
+  function setBoundaryPoints(points) {
+    const imports = draft.geometries.boundary.filter((p) => p?.geojson);
+    draft.geometries.boundary = points.concat(imports);
+  }
+
   function applyGeometryLatLngs(layer, kind, pts) {
+    if (kind === "boundary") setBoundaryPoints(pts);
     if (kind === "path") {
       layer.setLatLngs(draftPointsToLatLngs(pts));
     } else {
@@ -706,17 +740,19 @@
 
   function selectEditableLayer(layer, kind, draftArray, index) {
     selectedLayer = { layer, kind, draftArray, index };
+    pointEdit = null;
+    updateTouch();
 
     clearVertexHandles();
 
     if (kind === "asset") return;
 
     const pts = getDraftPointsForEditable(kind, draftArray, index);
-    if (!Array.isArray(pts)) return;
+    if (!Array.isArray(pts) || paint.cells(pts)) return;
 
     pts.forEach((p, vertexIndex) => {
       const h = L.circleMarker([p.lat, p.lng], {
-        radius: 7,
+        radius: touch?.active ? 12 : 7,
         color: "#ffffff",
         fillColor: colorForKind(kind),
         fillOpacity: 1,
@@ -724,12 +760,19 @@
         interactive: true
       }).addTo(getDesignLayers().assets);
 
+      h.on("click", (evt) => {
+        L.DomEvent.stop(evt);
+        if (touch?.active) beginPointEdit("move", vertexIndex);
+      });
       h.on("mousedown", (evt) => {
         L.DomEvent.stop(evt);
         const dm = getDesignMap();
         dm.dragging.disable();
+        let moved = false;
 
         function onMove(moveEvt) {
+          if (!moved) pushUndoState();
+          moved = true;
           const ll = moveEvt.latlng;
           pts[vertexIndex] = { lat: ll.lat, lng: ll.lng };
           h.setLatLng(ll);
@@ -750,6 +793,7 @@
 
       h.on("contextmenu", (evt) => {
         L.DomEvent.stop(evt);
+        if (touch?.active) return;
 
         showSurveyContextMenu(evt.containerPoint, {
           labelDelete: "Delete vertex",
@@ -773,9 +817,169 @@
     });
   }
 
+  const groupKey = {
+    boundary: "boundary",
+    path: "paths",
+    exclusion: "exclusions",
+    dense: "denseZones",
+    asset: "assets"
+  };
+
+  function selectObject(kind, index, locate = false) {
+    const key = groupKey[kind];
+    const layer = designerMapLayers[key].getLayers()[index];
+    if (!layer) return;
+    if (locate) {
+      if (kind === "asset") designerMap.panTo(layer.getLatLng(), { animate: false });
+      else designerMap.fitBounds(layer.getBounds().pad(0.3), { animate: false, maxZoom: 20 });
+    }
+    selectEditableLayer(layer, kind, draft.geometries[key], index);
+  }
+
+  function deleteObject(kind, index) {
+    pushUndoState();
+    const g = draft.geometries;
+    const key = groupKey[kind];
+    if (kind === "boundary") {
+      setBoundaryPoints([]);
+      g.styles.boundary = {};
+      g.labels.boundary = "";
+    } else {
+      g[key].splice(index, 1);
+      g.styles[key]?.splice(index, 1);
+      g.labels[key]?.splice(index, 1);
+    }
+    setTool("select");
+    redrawSurveyDraft();
+    refreshRightPanel();
+  }
+
+  function updateTouch() {
+    updateUndoRedoButtons();
+    if (designerRoot && editing) updateSaveButton();
+    const previewButton = designerRoot?.querySelector("#gwCdPreview");
+    if (previewButton) previewButton.hidden = outlineOnly || !!pointEdit || activeTool !== "select";
+    const { kind, index, draftArray } = selectedLayer || {};
+    const points =
+      kind && kind !== "asset" ? getDraftPointsForEditable(kind, draftArray, index) : [];
+    const painted = points?.[0]?.gridCells?.length;
+    const repaint = designerRoot?.querySelector("#gwCdRepaint");
+    if (repaint) repaint.hidden = outlineOnly || !painted || !!touch?.active;
+    if (!touch?.active) return;
+    const label =
+      kind === "asset" ? draftArray[index]?.name : kind && getGeometryLabel(kind, index);
+    touch.update({
+      outlineOnly,
+      painted,
+      tool: activeTool,
+      count: drawingPoints.length,
+      kind,
+      label,
+      pointEdit,
+      vertices: points?.length || 0
+    });
+  }
+
+  function beginPointEdit(action, vertex) {
+    pointEdit = { action, vertex };
+    vertexHandles[vertex]?.setStyle({ color: "#352113", fillColor: "#ffe082" });
+    updateTouch();
+  }
+
+  function applyPointEdit(latlng) {
+    const { kind, index, draftArray } = selectedLayer;
+    const { action, vertex } = pointEdit;
+    const point = latlng && { lat: latlng.lat, lng: latlng.lng };
+    if (kind === "asset") {
+      pushUndoState();
+      Object.assign(draftArray[index], point);
+    } else {
+      const points = getDraftPointsForEditable(kind, draftArray, index);
+      if (action === "remove" && points.length <= (kind === "path" ? 2 : 3)) return;
+      if (point && points.some((p) => latlng.equals(p))) return;
+      pushUndoState();
+      if (action === "remove") points.splice(vertex, 1);
+      else if (action === "move") points[vertex] = point;
+      else {
+        // Choose the nearest segment in projected map pixels, including a polygon's closing edge.
+        const target = designerMap.latLngToLayerPoint(point);
+        const pixels = points.map((p) => designerMap.latLngToLayerPoint(p));
+        let best = Infinity,
+          insert = 1;
+        const limit = kind === "path" ? points.length - 1 : points.length;
+        for (let i = 0; i < limit; i++) {
+          const d = L.LineUtil.pointToSegmentDistance(
+            target,
+            pixels[i],
+            pixels[(i + 1) % points.length]
+          );
+          if (d < best) {
+            best = d;
+            insert = i + 1;
+          }
+        }
+        points.splice(insert, 0, point);
+      }
+      if (kind === "boundary") setBoundaryPoints(points);
+    }
+    redrawSurveyDraft();
+    refreshRightPanel();
+  }
+
+  function touchAction(action, kind, index) {
+    if (!designerMap) return;
+    const item = selectedLayer;
+    switch (action) {
+      case "layout":
+        brush?.layout();
+        if (!touch.active && pointEdit) selectObject(item.kind, item.index);
+        if (brush || touch.active || activeTool === "select") designerMap.dragging.enable();
+        else designerMap.dragging.disable();
+        vertexHandles.forEach((h) => h.setRadius(touch.active ? 12 : 7));
+        updateTouch();
+        break;
+      case "resize":
+        if (!designerMinimized) designerMap.invalidateSize({ animate: false });
+        break;
+      case "finish":
+        finishDrawing();
+        break;
+      case "repaint":
+        startArea(item.kind, item.index);
+        break;
+      case "location":
+        openDesignerLocationPicker();
+        break;
+      case "cancel":
+        if (pointEdit) selectObject(item.kind, item.index);
+        else setTool("select");
+        break;
+      case "locate":
+        setTool("select");
+        selectObject(kind, index, true);
+        break;
+      case "edit":
+        if (item.kind === "asset") showAssetEditModal(item.draftArray[item.index], item.index);
+        else showGeometryEditModal(item.kind, item.index, item.layer, item.draftArray);
+        break;
+      case "delete":
+        deleteObject(item.kind, item.index);
+        break;
+      case "insert":
+      case "move":
+        beginPointEdit(action);
+        break;
+      case "remove":
+        pointEdit.action = "remove";
+        applyPointEdit(null);
+        break;
+    }
+  }
+
   function bindEditableLayer(layer, kind, draftArray, index) {
     layer.on("click", (evt) => {
       L.DomEvent.stop(evt);
+      if (activeTool === "select") selectEditableLayer(layer, kind, draftArray, index);
     });
 
     layer.on("dblclick", (evt) => {
@@ -786,31 +990,10 @@
 
     layer.on("contextmenu", (evt) => {
       L.DomEvent.stop(evt);
-
+      if (touch?.active) return;
       showSurveyContextMenu(evt.containerPoint, {
         onEdit: () => showGeometryEditModal(kind, index, layer, draftArray),
-        onDelete: () => {
-          pushUndoState();
-
-          if (kind === "boundary") {
-            draft.geometries.boundary = [];
-            draft.geometries.styles.boundary = {};
-            draft.geometries.labels.boundary = "";
-          } else if (Array.isArray(draftArray)) {
-            draftArray.splice(index, 1);
-
-            const styleKey =
-              kind === "path" ? "paths" : kind === "exclusion" ? "exclusions" : "denseZones";
-
-            draft.geometries.styles?.[styleKey]?.splice?.(index, 1);
-            draft.geometries.labels?.[styleKey]?.splice?.(index, 1);
-          }
-
-          selectedLayer = null;
-          drawingPoints = [];
-          redrawSurveyDraft();
-          refreshRightPanel();
-        }
+        onDelete: () => deleteObject(kind, index)
       });
     });
 
@@ -875,7 +1058,7 @@
     </div>
   `;
 
-    document.getElementById("gwSurveyDesignerMap").appendChild(backdrop);
+    designerRoot.appendChild(backdrop);
 
     L.DomEvent.disableClickPropagation(backdrop);
     L.DomEvent.disableScrollPropagation(backdrop);
@@ -959,7 +1142,7 @@
     </div>
   `;
 
-    document.getElementById("gwSurveyDesignerMap").appendChild(backdrop);
+    designerRoot.appendChild(backdrop);
 
     L.DomEvent.disableClickPropagation(backdrop);
     L.DomEvent.disableScrollPropagation(backdrop);
@@ -1066,21 +1249,10 @@
   }
 
   function addMapCenterAsset() {
-    ensureLayers();
-
-    const c = designerMap ? designerMap.getCenter() : map.getCenter();
-    const asset = {
-      id: `asset_${Date.now()}`,
-      name: document.getElementById("gwCdAssetName")?.value || "Moth light trap",
-      type: document.getElementById("gwCdAssetType")?.value || "light_trap",
-      instructions: document.getElementById("gwCdAssetInstructions")?.value || "",
-      lat: c.lat,
-      lng: c.lng
-    };
-
-    draft.geometries.assets.push(asset);
-    redrawSurveyDraft();
-    refreshRightPanel();
+    touch?.panel("map");
+    setTool("select");
+    placeAssetAt(designerMap.getCenter());
+    selectObject("asset", draft.geometries.assets.length - 1);
   }
 
   function normalizePickedLocation(location) {
@@ -1146,10 +1318,17 @@
           }
         : null);
 
+    const session = editing;
     window.GridWildLocationPicker.open({
       location,
       selectButtonLabel: "Use in Designer",
-      onSelect: applyDesignerLocality
+      selectOnly: true,
+      onSelect: (loc) => {
+        if (editing !== session) return;
+        touch?.panel("map");
+        setTool("select");
+        applyDesignerLocality(loc);
+      }
     });
   }
 
@@ -1279,6 +1458,15 @@
     draft.name = document.getElementById("gwCdName")?.value || "New Survey";
     draft.description = document.getElementById("gwCdDescription")?.value || "";
     draft.timeRange = document.getElementById("gwCdTimeRange")?.value || "permanent";
+    const timed = draft.timeRange !== "permanent";
+    designerRoot.querySelector("#gwCdDates").hidden = !timed;
+    if (timed) {
+      draft.startDate = document.getElementById("gwCdStart").value;
+      draft.endDate = document.getElementById("gwCdEnd").value;
+    } else {
+      delete draft.startDate;
+      delete draft.endDate;
+    }
     draft.targetTaxon = document.getElementById("gwCdTargetTaxon")?.value || "Any";
     draft.publicMode = document.getElementById("gwCdPublicMode")?.value || "private";
     draft.updatedAt = new Date().toISOString();
@@ -1318,38 +1506,160 @@
     window.GridWildSurveyLayer?.render?.();
   }
 
-  async function saveDraft() {
-    syncDraftFromForm();
+  function saveStatus(text, offerCopy = false) {
+    if (!designerRoot) return;
+    const status = designerRoot.querySelector("#gwCdSaveStatus");
+    status.textContent = text;
+    status.dataset.name = draft.name;
+    designerRoot.querySelector("#gwCdCopy").hidden = !offerCopy;
+    updateSaveButton();
+  }
 
-    try {
-      const result = await window.GridWildAPI.saveSurvey(draft);
+  function updateSaveButton() {
+    const btn = designerRoot.querySelector("#gwCdSave");
+    btn.disabled = editing.saving || (touch?.active && (drawingPoints.length > 0 || !!pointEdit));
+    btn.textContent = editing.saving ? "Saving…" : editing.revision ? "Retry save" : "Save";
+  }
 
-      window.__gwState = window.__gwState || {};
-      window.__gwState.surveys = [
-        result.survey,
-        ...(window.__gwState.surveys || []).filter((s) => s.id !== result.survey.id)
-      ];
-
-      window.GridWildSurveyLayer?.render?.();
-
-      showDesignerToast("Survey saved to GridWild");
-      refreshRightPanel();
-    } catch (err) {
-      console.warn("Could not save survey online:", err);
-
-      const surveys = loadSurveys();
-      const idx = surveys.findIndex((c) => c.id === draft.id);
-
-      if (idx >= 0) surveys[idx] = draft;
-      else surveys.unshift(draft);
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(surveys || []));
-      showDesignerToast("Survey saved locally");
-      refreshRightPanel();
+  function markChanged() {
+    if (editing && !editing.saving) {
+      designerRoot.querySelector("#gwCdJoin").hidden = true;
+      editing.dirty = true;
+      saveStatus("Unsaved changes", editing.conflict);
     }
   }
-  function exportDraftJson() {
+
+  async function saveDraft() {
+    const session = editing;
+    if (!session || session.saving || session.owner !== drafts.owner()) return;
+    if (brush || drawingPoints.length || pointEdit) {
+      saveStatus("Finish the shape or switch to Select before saving.");
+      return;
+    }
     syncDraftFromForm();
+    try {
+      window.GridWildSurveyRules.validate(draft);
+    } catch (error) {
+      showDesignerToast(error.message);
+      return;
+    }
+    let record;
+    try {
+      record = drafts.stage(session, cloneDraft());
+    } catch (err) {
+      if (err.name !== "QuotaExceededError" && err.name !== "SecurityError") {
+        saveStatus(err.message, true);
+        return;
+      }
+      // Storage full or blocked. Still allow an online save.
+    }
+    const snapshot = record?.draft || cloneDraft();
+    session.dirty = !record;
+    session.saving = true;
+    saveStatus(record ? "Saved on this device. Syncing…" : "No local storage. Saving online…");
+    designerRoot.inert = true;
+    let saved;
+    try {
+      const result = await window.GridWildAPI.saveSurvey(snapshot, session.base);
+      saved = result?.survey;
+      if (saved?.id !== snapshot.id || saved.owner_player_id !== session.owner || !saved.updated_at)
+        throw Error("Save was not confirmed.");
+    } catch (err) {
+      if (editing !== session || drafts.owner() !== session.owner) return;
+      session.conflict = err.status === 409 || err.status === 403;
+      const reason =
+        err.status === 409
+          ? "The server version changed."
+          : err.status === 403
+            ? "You don’t have permission to update this survey."
+            : "Couldn’t sync with GridWild.";
+      const message = !record
+        ? "No backup. Keep this window open and export JSON."
+        : session.conflict
+          ? "Edits saved locally. You can save a private copy."
+          : "Saved on this device. Retry here or reopen in Survey Explorer.";
+      saveStatus(reason + " " + message, session.conflict);
+      showDesignerToast(record ? "Survey saved on this device only" : "Survey not saved");
+      return;
+    } finally {
+      session.saving = false;
+      if (editing === session) {
+        designerRoot.inert = false;
+        updateSaveButton();
+      }
+    }
+    if (drafts.owner() !== session.owner) return;
+    let cleared = !record && !session.revision;
+    if (record) {
+      try {
+        cleared = drafts.discard(record);
+      } catch {
+        /* Leave the local copy intact. */
+      }
+    }
+    window.__gwState = window.__gwState || {};
+    window.__gwState.surveys = [
+      saved,
+      ...(window.__gwState.surveys || []).filter((s) => s.id !== saved.id)
+    ];
+    if (editing === session) {
+      session.dirty = false;
+      session.base = saved.updated_at;
+      session.conflict = false;
+      if (cleared) session.revision = null;
+      saveStatus(
+        cleared
+          ? "Saved to GridWild"
+          : "Saved to GridWild. Review the remaining device draft in Survey Explorer."
+      );
+      showDesignerToast("Survey saved to GridWild");
+      const join = designerRoot.querySelector("#gwCdJoin");
+      join.hidden = window.GridWildSurveyLayer.isJoined(saved.id);
+      join.onclick = async () => {
+        join.disabled = true;
+        if (await window.GridWildSurveyLayer.join(saved.id)) {
+          join.hidden = true;
+          showDesignerToast("Survey joined");
+        }
+        join.disabled = false;
+      };
+      refreshRightPanel();
+    }
+    window.dispatchEvent(new CustomEvent("gwSurveyStateChanged"));
+  }
+
+  function savePrivateCopy() {
+    if (!editing || editing.saving || editing.owner !== drafts.owner()) return;
+    if (drawingPoints.length || pointEdit) {
+      saveStatus("Finish or cancel your drawing before making a copy.", true);
+      return;
+    }
+    syncDraftFromForm();
+    const fresh = makeEmptySurvey();
+    draft = {
+      ...draft,
+      id: fresh.id,
+      createdAt: fresh.createdAt,
+      name: draft.name + " (copy)",
+      publicMode: "private"
+    };
+    editing = drafts.begin();
+    undoStack = [];
+    redoStack = [];
+    refreshFormFromDraft();
+    updateUndoRedoButtons();
+    saveDraft();
+  }
+  function exportDraftJson() {
+    if (drawingPoints.length || pointEdit || brush)
+      return showDesignerToast("Finish the current edit before exporting.");
+    syncDraftFromForm();
+    try {
+      window.GridWildSurveyRules.validate(draft);
+    } catch (error) {
+      showDesignerToast(error.message);
+      return;
+    }
 
     const blob = new Blob([JSON.stringify(draft, null, 2)], {
       type: "application/json"
@@ -1363,49 +1673,83 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  function handleImportGeoFile(file) {
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result || "");
-
-      if (
-        file.name.toLowerCase().endsWith(".json") ||
-        file.name.toLowerCase().endsWith(".geojson")
-      ) {
-        try {
-          const gj = JSON.parse(text);
-          addGeoJsonToMap(gj);
-        } catch (err) {
-          alert(`Could not parse GeoJSON: ${err.message}`);
-        }
+  async function handleImportGeoFile(file) {
+    if (!file || !editing || editing.saving) return;
+    const session = editing;
+    try {
+      if (!/\.(geojson|json)$/i.test(file.name))
+        throw Error("Choose GridWild JSON or GeoJSON. KML and KMZ are unavailable.");
+      if (file.size > 8000000) throw Error("Choose a file smaller than 8 MB.");
+      const data = JSON.parse(await file.text());
+      if (session !== editing || session.saving || brush || pointEdit || drawingPoints.length)
+        return;
+      if (!data?.geometries || data.type === "GeometryCollection") {
+        window.GridWildSurveyRules.validateGeometry({ boundary: [{ geojson: data }] });
+        addGeoJsonToMap(data);
+        touch?.panel("map");
         return;
       }
-
-      alert(
-        "KML placeholder: file was read, but KML parsing is not enabled yet. Add togeojson or parse with DOMParser next."
-      );
-    };
-
-    reader.readAsText(file);
+      window.GridWildSurveyRules.validate(data);
+      const fresh = makeEmptySurvey();
+      const copy = {
+        ...fresh,
+        name: data.name,
+        description: String(data.description || ""),
+        targetTaxon: data.targetTaxon || "Any",
+        timeRange: data.timeRange || "permanent",
+        locality: normalizePickedLocation(data.locality),
+        geometries: { ...fresh.geometries, ...data.geometries }
+      };
+      if (copy.timeRange !== "permanent") {
+        copy.startDate = data.startDate;
+        copy.endDate = data.endDate;
+      }
+      if (
+        session.dirty &&
+        !(await window.GridWildQuests.openQuestConfirmDialog({
+          title: "Open as a private copy?",
+          message:
+            "Unsaved edits in this editor will be discarded. Saved surveys and device drafts will stay intact.",
+          confirmLabel: "Open copy",
+          cancelLabel: "Keep editing",
+          danger: true
+        }))
+      )
+        return;
+      if (session !== editing || session.saving) return;
+      open(copy);
+      markChanged();
+      showDesignerToast("Imported as a new private survey. Save to keep it.");
+    } catch (error) {
+      if (session === editing)
+        showDesignerToast(
+          error instanceof SyntaxError
+            ? "Invalid JSON. Check the file and try again."
+            : error.message
+        );
+    }
   }
 
-  function addGeoJsonToMap(gj) {
-    ensureLayers();
-
-    const layer = L.geoJSON(gj, {
-      pane: "gwSurveyDesignerPane",
+  function importedBoundaryLayer(gj) {
+    return L.geoJSON(gj, {
+      interactive: false,
+      pointToLayer: (_, ll) => L.circleMarker(ll, { interactive: false, radius: 5 }),
       style: {
+        className: "gw-cd-imported",
         color: colorForKind("boundary"),
         weight: 3,
         fillOpacity: 0.1
       }
-    }).addTo(layers.boundary);
+    });
+  }
 
-    const b = layer.getBounds?.();
-    if (b?.isValid?.()) map.fitBounds(b.pad(0.2));
-
+  function addGeoJsonToMap(gj) {
+    const layer = importedBoundaryLayer(gj);
+    pushUndoState();
+    setTool("select");
+    layer.addTo(getDesignLayers().boundary);
+    const b = layer.getBounds();
+    if (b.isValid()) designerMap.fitBounds(b.pad(0.2), { animate: false });
     draft.geometries.boundary.push({
       source: "geojson_import",
       geojson: gj
@@ -1415,34 +1759,39 @@
   }
 
   function handleDesignerMapClick(evt) {
-    if (!designerMap) return;
+    if (!designerMap || brush) return;
 
-    if (activeTool === "select") return;
+    if (pointEdit) return applyPointEdit(evt.latlng);
+    if (activeTool === "select") {
+      if (touch?.active) setTool("select");
+      return;
+    }
 
     if (activeTool === "asset") {
       placeAssetAt(evt.latlng);
+      if (touch?.active) {
+        setTool("select");
+        selectObject("asset", draft.geometries.assets.length - 1);
+      }
       return;
     }
 
     if (["path", "boundary", "exclusion", "dense"].includes(activeTool)) {
+      // Leaflet emits two clicks before a double-click. Keep just one endpoint.
+      if (
+        (!touch?.active && evt.originalEvent?.detail > 1) ||
+        drawingPoints.at(-1)?.equals(evt.latlng)
+      )
+        return;
+      pendingRedo = [];
       drawingPoints.push(evt.latlng);
-      drawPreviewPoint(evt.latlng);
-
-      if (activeTool !== "path" && drawingPoints.length >= 3) {
-        // Polygons can be completed by right-click or double-click.
-        drawLivePreview();
-      } else {
-        drawLivePreview();
-      }
+      drawLivePreview();
     }
   }
 
   function handleDesignerMapDoubleClick(evt) {
-    if (activeTool === "path") {
-      L.DomEvent.stop(evt);
-      drawingPoints.push(evt.latlng);
-      finishDrawing();
-    } else if (["boundary", "exclusion", "dense"].includes(activeTool)) {
+    if (brush || touch?.active) return;
+    if (["path", "boundary", "exclusion", "dense"].includes(activeTool)) {
       L.DomEvent.stop(evt);
       finishDrawing();
     }
@@ -1454,12 +1803,15 @@
       color: "#fff",
       fillColor: colorForKind(activeTool),
       fillOpacity: 1,
-      weight: 1
+      weight: 1,
+      interactive: false
     }).addTo(getDesignLayers().assets);
   }
 
   function drawLivePreview() {
     redrawSurveyDraft();
+    drawingPoints.forEach(drawPreviewPoint);
+    updateTouch();
 
     if (drawingPoints.length < 2) return;
 
@@ -1504,59 +1856,14 @@
 
     pushUndoState();
 
-    let editKind = finishedTool;
-    let editArray = null;
-    let editIndex = 0;
-
-    if (finishedTool === "path") {
-      draft.geometries.paths.push(pts);
-      editArray = draft.geometries.paths;
-      editIndex = draft.geometries.paths.length - 1;
-    }
-
-    if (finishedTool === "boundary") {
-      draft.geometries.boundary = pts;
-      editArray = draft.geometries.boundary;
-      editIndex = 0;
-    }
-
-    if (finishedTool === "exclusion") {
-      draft.geometries.exclusions.push(pts);
-      editArray = draft.geometries.exclusions;
-      editIndex = draft.geometries.exclusions.length - 1;
-    }
-
-    if (finishedTool === "dense") {
-      draft.geometries.denseZones.push(pts);
-      editArray = draft.geometries.denseZones;
-      editIndex = draft.geometries.denseZones.length - 1;
-    }
-
+    const key = groupKey[finishedTool];
+    if (finishedTool === "boundary") setBoundaryPoints(pts);
+    else draft.geometries[key].push(pts);
     drawingPoints = [];
+    setTool("select");
     redrawSurveyDraft();
     refreshRightPanel();
-    setTool("select");
-
-    setTimeout(() => {
-      const dl = getDesignLayers();
-
-      const group =
-        editKind === "boundary"
-          ? dl.boundary
-          : editKind === "path"
-            ? dl.paths
-            : editKind === "exclusion"
-              ? dl.exclusions
-              : editKind === "dense"
-                ? dl.denseZones
-                : null;
-
-      const layer = group?.getLayers?.()[editIndex];
-
-      if (layer) {
-        selectEditableLayer(layer, editKind, editArray, editIndex);
-      }
-    }, 0);
+    selectObject(finishedTool, finishedTool === "boundary" ? 0 : draft.geometries[key].length - 1);
   }
 
   function placeAssetAt(latlng) {
@@ -1575,8 +1882,60 @@
     refreshRightPanel();
   }
 
+  function startArea(kind, editIndex) {
+    if (outlineOnly) {
+      if (kind === "boundary" && paint.cells(getDraftPointsForEditable(kind))) {
+        showDesignerToast("Open the standard builder to change this painted boundary.");
+        return;
+      }
+      setTool(kind);
+      return;
+    }
+    const key = groupKey[kind];
+    const objects = draft.geometries[key];
+    const index = kind === "boundary" ? 0 : (editIndex ?? objects.length);
+    const points = getDraftPointsForEditable(kind, objects, index);
+    const initial = paint.cells(points);
+    setTool(kind);
+    designerMap.dragging.enable();
+    // Hide only the shape being repainted, so erased squares immediately clear.
+    if (initial) designerMapLayers[key].getLayers()[index]?.remove();
+    brush = paint.start({
+      root: designerRoot,
+      map: designerMap,
+      initial: initial || [],
+      name: { boundary: "Boundary", dense: "Dense zone", exclusion: "Exclusion" }[kind],
+      color: colorForKind(kind),
+      replace: !!points?.length && !initial,
+      allowOutline: editIndex == null,
+      finish(result) {
+        brush.destroy();
+        brush = null;
+        if (result === "outline") {
+          redrawSurveyDraft();
+          setTool(kind);
+          return;
+        }
+        if (result) {
+          pushUndoState();
+          if (kind === "boundary") setBoundaryPoints(result);
+          else objects[index] = result;
+        }
+        setTool("select");
+        redrawSurveyDraft();
+        refreshRightPanel();
+        if (result || editIndex != null) selectObject(kind, index);
+      }
+    });
+  }
+
   function setTool(tool) {
     activeTool = tool;
+    pointEdit = null;
+    selectedLayer = null;
+    pendingRedo = [];
+    clearVertexHandles();
+    if (drawingPoints.length && designerMap) redrawSurveyDraft();
     drawingPoints = [];
     hideSurveyContextMenu();
 
@@ -1584,7 +1943,9 @@
       const drawingMode = tool !== "select";
 
       if (drawingMode) {
-        designerMap.dragging.disable();
+        clearVertexHandles();
+        designerMap.closePopup();
+        if (!touch?.active) designerMap.dragging.disable();
         designerMap.boxZoom.disable();
       } else {
         designerMap.dragging.enable();
@@ -1624,6 +1985,7 @@
 
       note.innerHTML = `<b>Active tool:</b> ${esc(tool)}<br>${esc(help)}`;
     }
+    updateTouch();
   }
 
   function geometryCount(kind) {
@@ -1632,15 +1994,6 @@
 
   function renderRightPanel() {
     return `
-      <div class="gw-cd-title">Survey Status</div>
-      <div class="gw-cd-sub">
-        Draft survey specification and planning layers.
-      </div>
-
-      <div class="gw-cd-top-actions" style="margin-bottom:14px;">
-      <button class="gw-cd-btn" id="gwCdUndo" type="button" disabled>↶ Undo</button>
-      <button class="gw-cd-btn" id="gwCdRedo" type="button" disabled>↷ Redo</button>
-      </div>
 
       <div class="gw-cd-section">
         <div class="gw-cd-section-title">Objects</div>
@@ -1651,14 +2004,16 @@
         <div class="gw-cd-stat"><span>Assets / stations</span><b>${geometryCount("assets")}</b></div>
       </div>
 
+      <div class="gw-cd-object-list"></div>
       <div class="gw-cd-section">
-        <div class="gw-cd-section-title">Priority preview</div>
+        <div class="gw-cd-section-title">Survey quest priorities</div>
         <div class="gw-cd-list">
           <div class="gw-cd-list-row">Cells inside boundary: eligible</div>
-          <div class="gw-cd-list-row">Cells touching paths: high priority</div>
+          <div class="gw-cd-list-row">Near paths · 2× weight</div>
           <div class="gw-cd-list-row">Cells inside exclusions: blocked</div>
-          <div class="gw-cd-list-row">Cells inside dense zones: extra sampling</div>
-          <div class="gw-cd-list-row">Cells near assets: station quests</div>
+          <div class="gw-cd-list-row">Dense zones · 4× weight</div>
+          <div class="gw-cd-list-row">Near stations · 3× weight</div>
+          <div class="gw-cd-muted">Bonuses add together. Exclusions always win.</div>
         </div>
       </div>
 
@@ -1676,6 +2031,7 @@
   }
 
   function redrawSurveyDraft() {
+    const previous = selectedLayer;
     const dl = getDesignLayers();
     Object.values(dl).forEach((layer) => layer?.clearLayers?.());
     clearVertexHandles();
@@ -1700,10 +2056,11 @@
         .addTo(dl.locality);
     }
 
-    if (draft.geometries.boundary?.length) {
+    const boundary = getDraftPointsForEditable("boundary");
+    if (boundary.length) {
       const s = getGeometryStyle("boundary", 0);
 
-      const layer = L.polygon(draftPointsToLatLngs(draft.geometries.boundary), {
+      const layer = L.polygon(paint.polygon(boundary), {
         color: s.lineColor,
         weight: s.lineWeight,
         fillColor: s.fillColor,
@@ -1712,6 +2069,9 @@
       }).addTo(dl.boundary);
 
       bindEditableLayer(layer, "boundary", draft.geometries.boundary, 0);
+    }
+    for (const item of draft.geometries.boundary) {
+      if (item?.geojson) importedBoundaryLayer(item.geojson).addTo(dl.boundary);
     }
 
     (draft.geometries.paths || []).forEach((path, index) => {
@@ -1731,7 +2091,7 @@
     (draft.geometries.exclusions || []).forEach((poly, index) => {
       const s = getGeometryStyle("exclusion", index);
 
-      const layer = L.polygon(draftPointsToLatLngs(poly), {
+      const layer = L.polygon(paint.polygon(poly), {
         color: s.lineColor,
         weight: s.lineWeight,
         fillColor: s.fillColor,
@@ -1745,7 +2105,7 @@
     (draft.geometries.denseZones || []).forEach((poly, index) => {
       const s = getGeometryStyle("dense", index);
 
-      const layer = L.polygon(draftPointsToLatLngs(poly), {
+      const layer = L.polygon(paint.polygon(poly), {
         color: s.lineColor,
         weight: s.lineWeight,
         fillColor: s.fillColor,
@@ -1761,7 +2121,7 @@
       const assetIcon = asset.icon || "📍";
 
       const marker = L.circleMarker([asset.lat, asset.lng], {
-        radius: 9,
+        radius: touch?.active ? 12 : 9,
         color: assetColor,
         fillColor: assetColor,
         fillOpacity: 0.88,
@@ -1779,33 +2139,27 @@
 
       marker.on("click", (evt) => {
         L.DomEvent.stop(evt);
-        selectedLayer = {
-          layer: marker,
-          kind: "asset",
-          draftArray: draft.geometries.assets,
-          index
-        };
+        if (touch?.active) designerMap.closePopup();
+        selectEditableLayer(marker, "asset", draft.geometries.assets, index);
       });
 
       marker.on("contextmenu", (evt) => {
         L.DomEvent.stop(evt);
-
+        if (touch?.active) return;
         showSurveyContextMenu(evt.containerPoint, {
           onEdit: () => showAssetEditModal(asset, index),
-          onDelete: () => {
-            pushUndoState();
-            draft.geometries.assets.splice(index, 1);
-            redrawSurveyDraft();
-            refreshRightPanel();
-          }
+          onDelete: () => deleteObject("asset", index)
         });
       });
 
       marker.on("mousedown", (evt) => {
         L.DomEvent.stop(evt);
         designerMap.dragging.disable();
+        let moved = false;
 
         function onMove(moveEvt) {
+          if (!moved) pushUndoState();
+          moved = true;
           marker.setLatLng(moveEvt.latlng);
           asset.lat = moveEvt.latlng.lat;
           asset.lng = moveEvt.latlng.lng;
@@ -1822,19 +2176,32 @@
         designerMap.on("mouseup", onUp);
       });
     });
+    if (previous && activeTool === "select") selectObject(previous.kind, previous.index);
   }
 
   function refreshRightPanel() {
-    const el = document.getElementById("gwCdRight");
+    const el = document.getElementById("gwCdReport");
     if (!el) return;
 
     el.innerHTML = renderRightPanel();
+    if (touch) {
+      const list = el.querySelector(".gw-cd-object-list");
+      for (const [kind, key] of Object.entries(groupKey)) {
+        const count =
+          kind === "boundary"
+            ? Number(getDraftPointsForEditable(kind).length > 0)
+            : geometryCount(key);
+        for (let i = 0; i < count; i++) {
+          const label =
+            kind === "asset" ? draft.geometries.assets[i].name : getGeometryLabel(kind, i);
+          touch.addObject(list, kind, i, label);
+        }
+      }
+    }
 
-    el.querySelector("#gwCdUndo")?.addEventListener("click", undoDesignerAction);
-    el.querySelector("#gwCdRedo")?.addEventListener("click", redoDesignerAction);
     el.querySelector("#gwCdPickLocal")?.addEventListener("click", openDesignerLocationPicker);
 
-    updateUndoRedoButtons();
+    updateTouch();
   }
 
   function defaultPuckPosition() {
@@ -1913,6 +2280,23 @@
     designerPuck?.remove();
     designerPuck = null;
     suppressNextPuckClick = false;
+  }
+
+  async function requestClose() {
+    const session = editing;
+    if (!session || session.saving) return;
+    if (session.dirty || drawingPoints.length) {
+      const discard = await window.GridWildQuests.openQuestConfirmDialog({
+        title: "Discard unsaved changes?",
+        message:
+          "Closing will discard edits since your last save. Saved surveys and device drafts will stay intact.",
+        confirmLabel: "Discard changes",
+        cancelLabel: "Keep editing",
+        danger: true
+      });
+      if (!discard || session !== editing) return;
+    }
+    close();
   }
 
   function ensureDesignerPuck() {
@@ -1997,7 +2381,7 @@
     designerPuck.querySelector(".gw-cd-puck-close")?.addEventListener("click", (evt) => {
       evt.preventDefault();
       evt.stopPropagation();
-      close();
+      requestClose();
     });
 
     document.body.appendChild(designerPuck);
@@ -2031,13 +2415,23 @@
     }
 
     setTimeout(() => {
-      designerMap?.invalidateSize?.();
-      redrawSurveyDraft();
-      refreshRightPanel();
+      if (!designerMap) return;
+      designerMap.invalidateSize();
+      updateTouch();
     }, 80);
   }
 
   function close() {
+    brush?.destroy();
+    brush = null;
+    preview?.close();
+    touch?.destroy();
+    touch = null;
+    pointEdit = null;
+    editing = null;
+    drawingPoints = [];
+    document.getElementById("gwCdAssetModalBackdrop")?.remove();
+    hideSurveyContextMenu();
     designerMinimized = false;
     removeDesignerPuck();
     clearLayers();
@@ -2056,7 +2450,9 @@
     const host = document.getElementById("gwSurveyDesignerMap");
     if (!host || designerMap) return;
 
-    const startCenter = window.map ? map.getCenter() : L.latLng(38.911325, -77.076678);
+    const startCenter =
+      window.GridWildHerePanel?.getWalkingFocus?.() ||
+      (window.map ? map.getCenter() : L.latLng(38.911325, -77.076678));
     const startZoom = window.map ? map.getZoom() : 18;
 
     designerMap = L.map(host, {
@@ -2065,19 +2461,14 @@
       doubleClickZoom: false
     });
 
-    (
-      window.createGridWildDefaultBaseLayer?.({ flavor: "light" }) ||
-      window.createStreetBaseLayer?.() ||
-      L.layerGroup()
-    ).addTo(designerMap);
-
     designerMap.setView(startCenter, startZoom);
+    window.bindGridWildPlanningBasemap(designerMap);
 
     designerMapLayers = {
-      boundary: L.layerGroup().addTo(designerMap),
+      boundary: L.featureGroup().addTo(designerMap),
       paths: L.layerGroup().addTo(designerMap),
-      exclusions: L.layerGroup().addTo(designerMap),
-      denseZones: L.layerGroup().addTo(designerMap),
+      exclusions: L.featureGroup().addTo(designerMap),
+      denseZones: L.featureGroup().addTo(designerMap),
       assets: L.layerGroup().addTo(designerMap),
       locality: L.layerGroup().addTo(designerMap),
       taxonHeat: L.layerGroup().addTo(designerMap)
@@ -2086,13 +2477,14 @@
     designerMap.on("click", handleDesignerMapClick);
     designerMap.on("dblclick", handleDesignerMapDoubleClick);
     designerMap.on("contextmenu", (evt) => {
+      if (touch?.active) return;
       if (activeTool !== "select") {
         L.DomEvent.stop(evt);
         finishDrawing();
       }
     });
 
-    setTimeout(() => designerMap.invalidateSize(), 80);
+    setTimeout(() => designerMap?.invalidateSize(), 80);
   }
 
   function normalizeSurveyForEdit(survey) {
@@ -2127,7 +2519,7 @@
       return;
     }
 
-    open(normalizeSurveyForEdit(existing));
+    open(existing);
   }
 
   async function deleteSurvey(surveyId) {
@@ -2148,8 +2540,7 @@
         (row) => row.survey_id !== surveyId
       );
 
-      window.GridWildSurveyLayer?.hide?.(surveyId);
-      window.GridWildSurveyLayer?.render?.();
+      window.dispatchEvent(new CustomEvent("gwSurveyStateChanged"));
 
       return true;
     } catch (err) {
@@ -2164,21 +2555,14 @@
 
     const g = draft.geometries || {};
 
-    if (Array.isArray(g.boundary) && g.boundary[0]?.lat != null) {
-      g.boundary.forEach((p) => pts.push([p.lat, p.lng]));
-    }
+    const bounds = getDesignLayers().boundary.getBounds();
 
     (g.paths || []).forEach((path) => {
       (path || []).forEach((p) => pts.push([p.lat, p.lng]));
     });
 
-    (g.exclusions || []).forEach((poly) => {
-      (poly || []).forEach((p) => pts.push([p.lat, p.lng]));
-    });
-
-    (g.denseZones || []).forEach((poly) => {
-      (poly || []).forEach((p) => pts.push([p.lat, p.lng]));
-    });
+    bounds.extend(getDesignLayers().exclusions.getBounds());
+    bounds.extend(getDesignLayers().denseZones.getBounds());
 
     (g.assets || []).forEach((a) => {
       if (Number.isFinite(Number(a.lat)) && Number.isFinite(Number(a.lng))) {
@@ -2186,16 +2570,59 @@
       }
     });
 
-    return pts.length ? L.latLngBounds(pts) : null;
+    return bounds.extend(L.latLngBounds(pts));
   }
 
-  function open(existingDraft = null) {
+  function previewSurvey() {
+    if (
+      outlineOnly ||
+      !window.GridWildSurveyPreview ||
+      preview ||
+      editing.saving ||
+      activeTool !== "select"
+    )
+      return;
+    const bounds = getCurrentDraftBounds();
+    if (!bounds.isValid()) {
+      showDesignerToast("Draw a shape or add a station to preview it in 3D.");
+      return;
+    }
+    preview = window.GridWildSurveyPreview.open({
+      root: designerRoot,
+      bounds,
+      layers: designerMapLayers,
+      center: designerMap.getCenter(),
+      survey: draft,
+      label: getGeometryLabel,
+      onClose(item) {
+        preview = null;
+        if (!item) return;
+        if (item.imported) {
+          designerMap.fitBounds(item.bounds.pad(0.25), { animate: false, maxZoom: 20 });
+          showDesignerToast("Imported outline · read-only");
+        } else {
+          selectObject(item.kind, item.index, true);
+        }
+      }
+    });
+  }
+
+  function open(existingDraft = null, local = null) {
+    if (designerMinimized && editing && (editing.dirty || drawingPoints.length)) {
+      restoreDesigner();
+      showDesignerToast("Save or close this survey before opening another.");
+      return;
+    }
     injectStyles();
     ensureLayers();
 
     if (designerRoot || designerMap) close();
 
     draft = existingDraft ? normalizeSurveyForEdit(existingDraft) : makeEmptySurvey();
+    editing = drafts.begin(
+      local ? local.base : (existingDraft?._dbRow?.updated_at ?? existingDraft?.updated_at ?? null),
+      local
+    );
 
     undoStack = [];
     redoStack = [];
@@ -2227,11 +2654,14 @@
           <label>Time range</label>
           <select id="gwCdTimeRange">
             <option value="permanent">Permanent / ongoing</option>
-            <option value="today">Today</option>
-            <option value="weekend">Weekend</option>
-            <option value="season">Seasonal</option>
-            <option value="custom">Custom later</option>
+            <option value="custom">Start and end dates</option>
           </select>
+          <div id="gwCdDates" hidden>
+            <label for="gwCdStart">Start date</label>
+            <input type="date" id="gwCdStart">
+            <label for="gwCdEnd">End date (inclusive)</label>
+            <input type="date" id="gwCdEnd">
+          </div>
         </div>
 
         <div class="gw-cd-field">
@@ -2271,7 +2701,8 @@
 
         <div class="gw-cd-section">
           <div class="gw-cd-section-title">Import</div>
-          <input id="gwCdGeoFile" type="file" accept=".geojson,.json,.kml,.kmz">
+          <div class="gw-cd-muted">GridWild JSON opens a new private copy. GeoJSON adds a map layer. KML and KMZ are unavailable.</div>
+          <input id="gwCdGeoFile" type="file" accept=".geojson,.json">
         </div>
 
         <div class="gw-cd-section">
@@ -2298,6 +2729,8 @@
           <button class="gw-cd-btn primary" id="gwCdAddAsset">Add Asset at Map Center</button>
         </div>
 
+        <div id="gwCdSaveStatus" role="status" class="gw-cd-sub"></div>
+        <button type="button" id="gwCdCopy" class="gw-cd-btn" hidden>Save private copy</button>
         <div class="gw-cd-top-actions">
           <button class="gw-cd-btn" id="gwCdClose">Close</button>
           <button class="gw-cd-btn" id="gwCdExport">Export JSON</button>
@@ -2306,6 +2739,9 @@
       </aside>
 
         <main class="gw-cd-map">
+        <button type="button" id="gwCdRepaint" hidden>Edit squares</button>
+        <button type="button" id="gwCdJoin" class="gw-cd-btn" hidden>Join saved survey</button>
+        <button type="button" id="gwCdPreview" class="gw-cd-btn" aria-label="Preview survey in 3D" title="Preview survey in 3D">3D</button>
         <div id="gwSurveyDesignerMap"></div>
 
         <div class="gw-cd-map-note" id="gwCdMapNote">
@@ -2315,12 +2751,21 @@
         </main>
 
       <aside class="gw-cd-panel gw-cd-right" id="gwCdRight">
+        <div class="gw-cd-title">Survey Status</div>
+        <div class="gw-cd-top-actions">
+          <button class="gw-cd-btn" id="gwCdUndo" type="button" disabled>↶ Undo</button>
+          <button class="gw-cd-btn" id="gwCdRedo" type="button" disabled>↷ Redo</button>
+        </div>
+        <div id="gwCdReport">
         ${renderRightPanel()}
+        </div>
       </aside>
     `;
 
     document.body.appendChild(designerRoot);
+    touch = window.GridWildSurveyTouch?.mount(designerRoot, touchAction);
     bind();
+    saveStatus(local ? "Saved on this device only. Retry to sync with GridWild." : "");
     setTool("select");
 
     initDesignerMap();
@@ -2331,7 +2776,10 @@
 
     const bounds = getCurrentDraftBounds();
     if (bounds?.isValid?.()) {
-      setTimeout(() => designerMap?.fitBounds(bounds.pad(0.2)), 120);
+      const currentMap = designerMap;
+      setTimeout(() => {
+        if (designerMap === currentMap) currentMap.fitBounds(bounds.pad(0.2), { animate: false });
+      }, 120);
     }
 
     updateUndoRedoButtons();
@@ -2343,8 +2791,13 @@
     };
 
     designerRoot.querySelectorAll(".gw-cd-tool-btn").forEach((btn) => {
-      btn.onclick = () => setTool(btn.dataset.tool);
+      btn.onclick = () => {
+        const kind = btn.dataset.tool;
+        if (["boundary", "dense", "exclusion"].includes(kind)) startArea(kind);
+        else setTool(kind);
+      };
     });
+    onClick("#gwCdRepaint", () => touchAction("repaint"));
 
     onClick("#gwCdUndo", undoDesignerAction);
     onClick("#gwCdRedo", redoDesignerAction);
@@ -2366,13 +2819,14 @@
       addDemoDenseZone();
     });
     onClick("#gwCdAddAsset", () => {
-      pushUndoState();
       addMapCenterAsset();
     });
     onClick("#gwCdMinimize", minimizeDesigner);
+    onClick("#gwCdPreview", previewSurvey);
 
     onClick("#gwCdClear", () => {
       pushUndoState();
+      setTool("select");
       clearLayers();
       draft.geometries = {
         boundary: [],
@@ -2389,9 +2843,10 @@
     designerRoot.querySelector("#gwCdClose").onclick = (evt) => {
       evt.preventDefault();
       evt.stopPropagation();
-      close();
+      requestClose();
     };
     designerRoot.querySelector("#gwCdSave").onclick = saveDraft;
+    designerRoot.querySelector("#gwCdCopy").onclick = savePrivateCopy;
     designerRoot.querySelector("#gwCdExport").onclick = exportDraftJson;
 
     designerRoot.querySelector("#gwCdGeoFile").onchange = (evt) => {
@@ -2399,14 +2854,21 @@
       evt.target.value = "";
     };
 
-    ["gwCdName", "gwCdDescription", "gwCdTimeRange", "gwCdTargetTaxon", "gwCdPublicMode"].forEach(
-      (id) => {
-        designerRoot.querySelector(`#${id}`)?.addEventListener("input", () => {
-          syncDraftFromForm();
-          refreshRightPanel();
-        });
-      }
-    );
+    [
+      "gwCdName",
+      "gwCdDescription",
+      "gwCdTimeRange",
+      "gwCdStart",
+      "gwCdEnd",
+      "gwCdTargetTaxon",
+      "gwCdPublicMode"
+    ].forEach((id) => {
+      designerRoot.querySelector(`#${id}`)?.addEventListener("input", () => {
+        syncDraftFromForm();
+        markChanged();
+        refreshRightPanel();
+      });
+    });
   }
 
   function showSurveyOnMap(surveyId) {
@@ -2420,17 +2882,14 @@
     const g = c.geometries || {};
 
     if (Array.isArray(g.boundary)) {
-      if (g.boundary.length && g.boundary[0]?.lat != null) {
-        L.polygon(
-          g.boundary.map((p) => [p.lat, p.lng]),
-          {
-            pane: "gwSurveyDesignerPane",
-            color: colorForKind("boundary"),
-            weight: 3,
-            fillColor: colorForKind("boundary"),
-            fillOpacity: 0.1
-          }
-        ).addTo(layers.boundary);
+      if (g.boundary.length && (g.boundary[0]?.lat != null || g.boundary[0]?.gridCells)) {
+        L.polygon(paint.polygon(g.boundary), {
+          pane: "gwSurveyDesignerPane",
+          color: colorForKind("boundary"),
+          weight: 3,
+          fillColor: colorForKind("boundary"),
+          fillOpacity: 0.1
+        }).addTo(layers.boundary);
       }
 
       g.boundary.forEach((obj) => {
@@ -2461,29 +2920,23 @@
     });
 
     (g.exclusions || []).forEach((poly) => {
-      L.polygon(
-        poly.map((p) => [p.lat, p.lng]),
-        {
-          pane: "gwSurveyDesignerPane",
-          color: colorForKind("exclusion"),
-          weight: 2,
-          fillColor: colorForKind("exclusion"),
-          fillOpacity: 0.2
-        }
-      ).addTo(layers.exclusions);
+      L.polygon(paint.polygon(poly), {
+        pane: "gwSurveyDesignerPane",
+        color: colorForKind("exclusion"),
+        weight: 2,
+        fillColor: colorForKind("exclusion"),
+        fillOpacity: 0.2
+      }).addTo(layers.exclusions);
     });
 
     (g.denseZones || []).forEach((poly) => {
-      L.polygon(
-        poly.map((p) => [p.lat, p.lng]),
-        {
-          pane: "gwSurveyDesignerPane",
-          color: colorForKind("dense"),
-          weight: 2,
-          fillColor: colorForKind("dense"),
-          fillOpacity: 0.22
-        }
-      ).addTo(layers.denseZones);
+      L.polygon(paint.polygon(poly), {
+        pane: "gwSurveyDesignerPane",
+        color: colorForKind("dense"),
+        weight: 2,
+        fillColor: colorForKind("dense"),
+        fillOpacity: 0.22
+      }).addTo(layers.denseZones);
     });
 
     (g.assets || []).forEach((a) => {
@@ -2508,7 +2961,16 @@
     });
   }
 
+  function accountChanged() {
+    if (editing && editing.owner !== drafts.owner()) close();
+  }
+  window.addEventListener("gwAccountChanged", accountChanged);
+  window.addEventListener("storage", accountChanged);
   window.GridWildSurveyDesigner = {
+    openLocal(id) {
+      const item = drafts.read(id);
+      if (item) open(item.draft, item);
+    },
     open,
     openExisting,
     close,

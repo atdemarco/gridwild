@@ -179,6 +179,7 @@ function fixture() {
           if (id === "./_gridwild-account-session") return account;
           if (id === "./_gridwild-player-session") return session;
           if (id === "../../js/gw-social-features") return require("../js/gw-social-features");
+          if (id === "../../js/gw-survey-rules") return require("../js/gw-survey-rules");
           return id.startsWith("./") ? load(id.slice(2)) : require(id);
         },
         async fetch(url, options) {

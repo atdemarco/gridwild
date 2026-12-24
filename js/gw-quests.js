@@ -713,6 +713,7 @@
       targetLocation: storedRecipe.targetLocation || storedRecipe.target?.mode || "anywhere",
       target: storedRecipe.target || null,
       surveyId: storedRecipe.surveyId || "none",
+      surveyRules: storedRecipe.surveyRules,
       quantity: storedRecipe.quantity || storedRecipe.targetCount || 1
     };
 
@@ -1305,7 +1306,8 @@
     } catch (err) {
       clearOptimisticQuest(optimisticQuest);
       console.error("DB quest create failed:", err);
-      alert(`Could not create quest: ${err.message}`);
+      if(recipe.surveyId && recipe.surveyId!=="none")window.showGridWildToast?.(err.message);
+      else alert(`Could not create quest: ${err.message}`);
       return null;
     }
   }
@@ -1883,17 +1885,17 @@
 
           <div class="gw-quest-status-line">
             <span>Target flavor</span>
-            <span>${esc(tax.icon)} ${esc(tax.label)}</span>
+            <span>${esc(tax.icon)} ${esc(r.surveyRules?.taxon || tax.label)}</span>
           </div>
 
           <div class="gw-quest-status-line">
             <span>Arena</span>
-            <span>${esc(RANGE_LABELS[r.range] || r.range)}</span>
+            <span>${esc(r.surveyRules ? "Survey square" : RANGE_LABELS[r.range] || r.range)}</span>
           </div>
 
           <div class="gw-quest-status-line">
             <span>Timeframe</span>
-            <span>${esc(TIMEFRAME_LABELS[r.timeframe] || r.timeframe)}</span>
+            <span>${esc(r.surveyRules ? (r.surveyRules.startDate ? r.surveyRules.startDate+" – "+r.surveyRules.endDate : "Ongoing") : TIMEFRAME_LABELS[r.timeframe] || r.timeframe)}</span>
           </div>
 
           <div class="gw-quest-status-line">
@@ -1903,7 +1905,7 @@
 
           <div class="gw-quest-status-line">
             <span>Reward</span>
-            <span>${esc(quest.pointValue)} XP</span>
+            <span>${esc(quest.pointValue)} ${r.surveyRules?"Wildpoints":"XP"}</span>
           </div>
         </div>
 
@@ -2128,7 +2130,7 @@
 
     const savedSurveys = window.GridWildSurveyDesigner?.loadSurveys?.() || [];
 
-    const allSurveyOptions = [...Object.values(CAMPAIGNS), ...savedSurveys];
+    const allSurveyOptions = [CAMPAIGNS.none, ...savedSurveys];
 
     const surveyRadiosHtml = allSurveyOptions
       .map(
@@ -2157,14 +2159,13 @@
       .join("");
 
     const root = document.createElement("div");
-    root.className = "gw-quest-modal-backdrop";
+    root.className = "gw-quest-modal-backdrop gw-survey-recipe";
 
     root.innerHTML = `
       <div class="gw-quest-modal">
         <div class="gw-quest-modal-title">Generate Quest</div>
         <div class="gw-quest-modal-subtitle">
-          Build a quest recipe from simple ingredients. These controls are placeholders now;
-          later they can drive real local biodiversity logic.
+          Choose a saved survey to generate a field quest using its own rules, or build a standalone quest.
         </div>
 
         <div class="gw-quest-form">
@@ -2247,6 +2248,7 @@
 
         <div class="gw-quest-field">
         <label>Survey</label>
+        <p id="gwSurveyRecipeNote" class="gw-quest-modal-subtitle" hidden></p>
         <div id="gwQuestSurveyRadios">
             ${surveyRadiosHtml}
         </div>
@@ -2262,6 +2264,15 @@
     document.body.appendChild(root);
 
     const diff = root.querySelector("#gwQuestDifficulty");
+    const chosen=()=>savedSurveys.find(c=>c.id===root.querySelector('input[name="gwQuestSurvey"]:checked')?.value);
+    const note=root.querySelector("#gwSurveyRecipeNote");
+    root.querySelector("#gwQuestSurveyRadios").onchange=()=>{
+      const survey=chosen();
+      root.querySelector(".gw-quest-form").style.display=survey?"none":"";
+      note.hidden=!survey;
+      note.textContent=survey?surveySummary(survey):"";
+    };
+    for(const btn of root.querySelectorAll(".gwSurveyInfoBtn"))btn.onclick=()=>openSurveyInfo(btn.dataset.surveyId);
     const diffLabel = root.querySelector("#gwQuestDifficultyLabel");
 
     diff.addEventListener("input", () => {
@@ -2285,6 +2296,7 @@
     root.querySelector("#gwQuestCancelBtn").onclick = () => closeModal(root);
 
     root.querySelector("#gwQuestCreateBtn").onclick = () => {
+      if(chosen())return generateSurveyQuest(chosen(),root.querySelector("#gwQuestCreateBtn"));
       const recipe = {
         targetLocation: root.querySelector("#gwQuestTargetLocation").value,
         surveyId: root.querySelector('input[name="gwQuestSurvey"]:checked')?.value || "none",
@@ -2403,13 +2415,13 @@
     root.addEventListener("click", (evt) => {
       const generateBtn = evt.target.closest("#gwGenerateQuestBtn");
       if (generateBtn && root.contains(generateBtn)) {
-        openQuestRecipeCreator();
+        Promise.resolve(window.ensureGridWildSurveyDataLoaded?.()).catch(()=>{}).then(openQuestRecipeCreator);
         return;
       }
 
       const surveysBtn = evt.target.closest("#gwExploreSurveysBtn");
       if (surveysBtn && root.contains(surveysBtn)) {
-        openSurveyExplorer();
+        Promise.resolve(window.ensureGridWildSurveyDataLoaded?.()).catch(()=>{}).then(openSurveyExplorer);
         return;
       }
 
@@ -2504,6 +2516,19 @@
   `;
   }
 
+  function surveySummary(c){
+    const dates=c.timeRange && c.timeRange!=="permanent" ?
+      (c.startDate&&c.endDate?c.startDate+" – "+c.endDate:"Dates required"):"Ongoing";
+    return (c.targetTaxon==="Any"?"Any life":c.targetTaxon||"Any life")+" · "+dates+" · One square · Photo with GPS ≤20 m · 0 Wildpoints";
+  }
+  async function generateSurveyQuest(c,button){
+    button.disabled=true;
+    try{
+      await startQuestFromRecipe({surveyId:c.id,targetLocation:"specific_square",timeframe:"permanent",evidence:"photo_gps20"},
+        {title:"Survey · "+c.name,source:"manual"});
+    }finally{button.disabled=false}
+  }
+
   function getSurveyById(surveyId) {
     const saved = window.GridWildSurveyDesigner?.loadSurveys?.() || [];
     return saved.find((c) => c.id === surveyId) || CAMPAIGNS[surveyId] || null;
@@ -2547,7 +2572,7 @@
   }
 
   function surveyShareUrl(surveyId) {
-    const url = new URL(window.location.href);
+    const url = new URL(window.location.pathname,window.location.origin);
     url.searchParams.set("survey", surveyId);
     return url.toString();
   }
@@ -2558,7 +2583,7 @@
     try {
       if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
       await navigator.clipboard.writeText(url);
-      alert("Survey link copied.");
+      window.showGridWildToast?.("Survey link copied.");
     } catch {
       prompt("Survey link", url);
     }
@@ -2580,23 +2605,21 @@
     if (!surveyId) return;
     if (sharedSurveyOpened) return;
 
-    if (getSurveyById(surveyId)) {
-      sharedSurveyOpened = true;
-      openSurveyInfo(surveyId);
-      return;
-    }
-
+    const owner=currentPlayerId();
+    sharedSurveyOpened=true;
     try {
+      await window.ensureGridWildSurveyDataLoaded?.();
+      if(currentPlayerId()!==owner)return;
       const result = await window.GridWildAPI?.getSurveyById?.(surveyId);
-      if (!result?.survey) return;
+      if (!result?.survey || currentPlayerId()!==owner) return;
 
       addSurveyRowToRuntime(result.survey);
       window.GridWildSurveyLayer?.render?.();
-      sharedSurveyOpened = true;
       openSurveyInfo(surveyId);
     } catch (err) {
+      sharedSurveyOpened=false;
       console.warn("Could not load shared survey:", err);
-      alert("That survey link is not available.");
+      window.showGridWildToast?.("That survey link is not available.");
     }
   }
 
@@ -2647,6 +2670,11 @@
           .join("")}
       </div>
 
+      ${saved?`<div class="gw-quest-modal-subtitle">${esc(surveySummary(c))}</div>
+        <div class="gw-quest-actions">
+          <button class="gw-quest-btn secondary" id="gwSurveyInfoJoin">${window.GridWildSurveyLayer.isJoined(surveyId)?"Leave":"Join"}</button>
+          <button class="gw-quest-btn primary" id="gwSurveyGenerate">Generate quest</button>
+        </div>`:""}
       <div class="gw-quest-actions ${shareable ? "gw-quest-actions-four" : owned ? "three" : ""}">
         <button class="gw-quest-btn secondary" id="gwSurveyInfoClose">Close</button>
 
@@ -2676,7 +2704,17 @@
       if (evt.target === root) root.remove();
     };
 
+    root.classList.add("gw-survey-info");
     root.querySelector("#gwSurveyInfoClose").onclick = () => root.remove();
+    root.querySelector("#gwSurveyGenerate")?.addEventListener("click",e=>generateSurveyQuest(c,e.currentTarget));
+    root.querySelector("#gwSurveyInfoJoin")?.addEventListener("click",async e=>{
+      const button=e.currentTarget;
+      const layer=window.GridWildSurveyLayer;
+      button.disabled=true;
+      await (layer.isJoined(surveyId)?layer.leave(surveyId):layer.join(surveyId));
+      button.textContent=layer.isJoined(surveyId)?"Leave":"Join";
+      button.disabled=false;
+    });
 
     root.querySelector("#gwSurveyInfoShare")?.addEventListener("click", () => {
       copySurveyShareLink(surveyId);
@@ -2688,8 +2726,8 @@
       window.GridWildSurveyDesigner?.openExisting?.(surveyId);
     });
 
-    root.querySelector("#gwSurveyInfoDelete")?.addEventListener("click", () => {
-      const ok = confirm(`Delete survey "${c.name || "Untitled Survey"}"? This cannot be undone.`);
+    root.querySelector("#gwSurveyInfoDelete")?.addEventListener("click", async () => {
+      const ok=await openQuestConfirmDialog({title:"Delete survey?",subject:c.name,message:"This removes the survey for all participants. This cannot be undone.",confirmLabel:"Delete survey",danger:true});
       if (!ok) return;
 
       window.GridWildSurveyDesigner?.deleteSurvey?.(surveyId).then((ok) => {
@@ -2707,10 +2745,10 @@
   function openSurveyExplorer() {
     injectStyles();
 
+    const drafts = window.GridWildSurveyDrafts;
+    const local = drafts?.list() || [];
     const savedSurveys = window.GridWildSurveyDesigner?.loadSurveys?.() || [];
-    const fallbackSurveys = Object.values(CAMPAIGNS).filter((c) => c.id !== "none");
-
-    const surveyRows = savedSurveys.length ? savedSurveys : fallbackSurveys;
+    const surveyRows = savedSurveys;
 
     const root = document.createElement("div");
     root.className = "gw-quest-modal-backdrop";
@@ -2722,6 +2760,24 @@
         Join surveys to enable their field geometry on the HUD map. Only joined surveys can be shown.
       </div>
 
+      ${
+        local.length
+          ? `<section aria-label="Local survey drafts">
+        <h3>On this device</h3>
+        <div class="gw-quest-modal-subtitle">These edits haven’t synced. Open a draft to review or retry.</div>
+        ${local
+          .map(
+            ({ draft }, i) => `
+          <div class="gw-rowline">
+            <span style="min-width:0;overflow-wrap:anywhere">${esc(draft.name || "Untitled Survey")}</span>
+            <button type="button" class="gw-mini-btn" data-survey-resume="${i}">Open draft</button>
+            <button type="button" class="gw-mini-btn" data-survey-discard="${i}">Discard</button>
+          </div>`
+          )
+          .join("")}
+      </section>`
+          : ""
+      }
       <div class="gw-list">
         ${surveyRows
           .map((c) => {
@@ -2781,7 +2837,36 @@
       if (evt.target === root) root.remove();
     };
 
+    root.classList.add("gw-survey-explorer");
     root.querySelector("#gwSurveyExplorerClose").onclick = () => root.remove();
+    root.querySelectorAll("[data-survey-resume]").forEach((btn) => {
+      btn.onclick = () => {
+        const item = local[btn.dataset.surveyResume];
+        root.remove();
+        if (drafts.owner() === item.owner) window.GridWildSurveyDesigner.openLocal(item.draft.id);
+      };
+    });
+    root.querySelectorAll("[data-survey-discard]").forEach((btn) => {
+      btn.onclick = async () => {
+        const item = local[btn.dataset.surveyDiscard];
+        if (
+          !(await openQuestConfirmDialog({
+            title: "Discard local survey draft?",
+            subject: item.draft.name,
+            message:
+              "This removes only the edits on this device. Any saved survey on GridWild stays unchanged.",
+            confirmLabel: "Discard draft",
+            cancelLabel: "Keep draft",
+            danger: true
+          }))
+        )
+          return;
+        if (!root.isConnected || drafts.owner() !== item.owner) return;
+        drafts.discard(item);
+        root.remove();
+        openSurveyExplorer();
+      };
+    });
 
     root.querySelector("#gwNewSurveyBtn").onclick = () => {
       root.remove();
@@ -2795,40 +2880,31 @@
       };
     });
 
-    root.querySelectorAll(".gwSurveyJoinBtn").forEach((btn) => {
-      btn.onclick = (evt) => {
-        evt.preventDefault();
+    for(const button of root.querySelectorAll(".gwSurveyJoinBtn,.gwSurveyVisibilityBtn")){
+      button.onclick=async evt=>{
         evt.stopPropagation();
-
-        const id = btn.dataset.surveyId;
-        if (window.GridWildSurveyLayer?.isJoined?.(id)) {
-          window.GridWildSurveyLayer.leave(id);
-        } else {
-          window.GridWildSurveyLayer?.join?.(id);
-        }
-
+        const id=button.dataset.surveyId;
+        const api=window.GridWildSurveyLayer;
+        const method=button.classList.contains("gwSurveyJoinBtn")
+          ? api.isJoined(id)?"leave":"join"
+          : api.isVisible(id)?"hide":"show";
+        button.disabled=true;
+        await api[method](id);
+        if(!root.isConnected)return;
         root.remove();
         openSurveyExplorer();
       };
-    });
-
-    root.querySelectorAll(".gwSurveyVisibilityBtn").forEach((btn) => {
-      btn.onclick = (evt) => {
-        evt.preventDefault();
-        evt.stopPropagation();
-
-        const id = btn.dataset.surveyId;
-        if (window.GridWildSurveyLayer?.isVisible?.(id)) {
-          window.GridWildSurveyLayer.hide(id);
-        } else {
-          window.GridWildSurveyLayer?.show?.(id);
-        }
-
-        root.remove();
-        openSurveyExplorer();
-      };
-    });
+    }
   }
+
+  function closeSurveyExplorer() {
+    document.querySelectorAll(".gw-survey-explorer,.gw-survey-info,.gw-survey-recipe").forEach((el) => el.remove());
+  }
+  window.addEventListener("gwAccountChanged", closeSurveyExplorer);
+  window.addEventListener("storage", (event) => {
+    if (!event.key || event.key === "gwPlayerId" || event.key === "gwAccount")
+      closeSurveyExplorer();
+  });
 
   function openNewSurveyConfigurator() {
     if (window.GridWildSurveyDesigner?.open) {

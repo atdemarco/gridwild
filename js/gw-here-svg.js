@@ -446,7 +446,8 @@
     } = world.detail;
     const camera = projection(world, view);
     const { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project } = camera;
-    const hit = (kind, index) => view.interactive ? ' data-pick="' + kind + ':' + index + '"' : "";
+    const hit = (kind, index) => view.interactive && (!world.features?.preview || kind === "survey")
+      ? ' data-pick="' + kind + ':' + index + '"' : "";
     // Existing marker, occlusion and quest tether calculations add half a cell.
     const point = view.walk?.point;
     const soften = world.layers?.soften;
@@ -2017,11 +2018,12 @@
         ${paved ? patchOutlines : ""}
         ${selectionEdges ? `<path data-layer="selection-edges" d="${selectionEdges}" fill="none" stroke="#ffe7a3" stroke-width="1.2"/>` : ""}
         ${features ? "" : niches}
-        ${features?.ground || ""}
+        ${world.features?.preview ? "" : features?.ground || ""}
         ${world.layers?.render(world, view, project, inBounds(userCell) ? userCell : null) || ""}
         ${view.navigation?.render(project) || ""}
         ${buildings}
         ${trees}
+        ${world.features?.preview ? features?.ground : ""}
         ${roadLabels}
         ${placeLabels}
         ${patchLabels}

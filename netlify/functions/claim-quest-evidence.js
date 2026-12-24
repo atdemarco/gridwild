@@ -30,9 +30,12 @@ exports.handler = async function (event) {
     const inat = await requireLinkedINatUser(supabase, event, player_id);
     const observation = await fetchINatObservation(inat.apiToken, obs_id);
     assertOwnedObservation(observation, inat.user);
-    assertObservationQualifiesForQuest(observation, quest);
-
-    const taxonContext = await fetchINatTaxonContext(inat.apiToken, observation);
+    const surveyOrder = ["Lepidoptera", "Diptera"].includes(quest.recipe?.surveyRules?.taxon);
+    const orderContext = surveyOrder
+      ? await fetchINatTaxonContext(inat.apiToken, observation)
+      : undefined;
+    assertObservationQualifiesForQuest(observation, quest, orderContext);
+    const taxonContext = orderContext || (await fetchINatTaxonContext(inat.apiToken, observation));
     const verifiedAchievements = await recordVerifiedObservation(supabase, {
       playerId: player_id,
       inatUser: inat.user,

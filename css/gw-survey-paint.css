@@ -1,0 +1,116 @@
+.gw-brushing .gw-cd-map::after,
+.gw-brushing #gwCdMapNote,
+.gw-brushing .gw-cd-dock,
+.gw-brushing #gwCdFind {
+  display: none !important;
+}
+.gw-brushing .gw-cd-panel,
+.gw-brushing .gw-cd-bar {
+  opacity: 0.5;
+}
+.gw-brushing #gwSurveyDesignerMap .leaflet-interactive {
+  pointer-events: none !important;
+}
+.gw-brush-grid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  touch-action: none;
+  cursor: crosshair;
+}
+.gw-brush {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  box-sizing: border-box;
+  width: min(390px, calc(100% - 16px));
+  padding: 8px;
+  border-radius: 19px;
+  background: #251c15fa;
+  border: 1px solid #ceae73ad;
+  box-shadow: 0 4px 14px #24150450;
+  display: grid;
+  gap: 6px;
+  color: #fae3b4;
+  text-align: center;
+  font:
+    700 13px/1.3 system-ui,
+    sans-serif;
+}
+.gw-brush div {
+  display: flex;
+  gap: 6px;
+}
+.gw-cd-compact .gw-brush {
+  position: static;
+  grid-area: dock;
+  transform: none;
+  width: 100%;
+  border-radius: 0;
+  justify-self: center;
+  border-width: 1px 0 0;
+  padding: 6px 8px;
+}
+.gw-cd-compact .gw-brush button {
+  min-height: 41px;
+}
+.gw-brush button,
+#gwCdRepaint:not([hidden]) {
+  flex: 1;
+  min-height: 42px;
+  border: 1px solid #e3c28765;
+  border-radius: 12px;
+  background: #403327;
+  color: #ffefce;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  padding: 3px;
+}
+.gw-brush button[aria-pressed="true"] {
+  color: #a8ffe2;
+  border-color: #76e7bf;
+  background: #17473c;
+}
+.gw-brush button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.gw-brush div:last-child button:last-child {
+  background: #ffdf84;
+  color: #2a1c0d;
+}
+#gwCdRepaint:not([hidden]) {
+  position: absolute;
+  right: 10px;
+  top: 64px;
+  z-index: 3;
+  padding: 6px 14px;
+  font: 700 14px system-ui;
+}
+.gw-cd-compact #gwCdRepaint {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 580px) {
+  .gw-cd-compact .gw-brush {
+    align-content: center;
+    overflow-y: auto;
+    border-width: 0 0 0 1px;
+  }
+  .gw-cd-compact .gw-brush div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .gw-cd-compact .gw-brush button:nth-child(3):has(+ [hidden]) {
+    grid-column: span 2;
+  }
+}
+@media (max-height: 330px) {
+  .gw-cd-compact .gw-brush {
+    align-content: start;
+  }
+}
