@@ -17,6 +17,7 @@
   ];
 
   const hereLook = new URLSearchParams(window.location.search).get("look");
+  const classicBuildings = new URLSearchParams(window.location.search).get("buildings3d") === "off";
   const hereDistance = new URLSearchParams(window.location.search).get("distance3d") === "off"
     ? null : window.GridWildHereDistance;
   const distanceProfile = () => hereDistance?.profile(window.GridWildRenderDistance?.level());
@@ -2353,7 +2354,7 @@
     const pitchDeg = hereCameraPitch(hereOverviewTilt(manualZoom));
     // The HUD scale is already bounded. Only a deliberate zoom-out adds tilt.
     const zoom = manualZoom / hudFov.scale;
-    return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg };
+    return { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg, classicBuildings };
   }
 
   // The optional backend owns one context across inset, expanded and immersed views.

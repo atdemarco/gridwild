@@ -11,6 +11,7 @@
 // --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
 // --features checks visible 3D patch, path, survey and niche interactions.
 // --roads compares projected road surfaces with the --no-roads fallback.
+// --buildings compares Atlas facades with the --classic-buildings fallback.
 // --selection checks 3D paint, erase, 2D handoff and GPS return.
 // --field-map checks the explorer-centered 3D inset and expanded map.
 // --presence tests the real presence bridge against synthetic signed-in responses.
@@ -38,6 +39,7 @@ const quests = process.argv.includes("--quests");
 const cards = process.argv.includes("--cards");
 const features = process.argv.includes("--features");
 const roads = process.argv.includes("--roads");
+const buildings = process.argv.includes("--buildings");
 const layers = process.argv.includes("--layers");
 const selection = process.argv.includes("--selection");
 const fieldMap = process.argv.includes("--field-map");
@@ -167,12 +169,18 @@ async function main() {
     if (process.argv.includes("--no-features")) params.set("features3d", "off");
     if (process.argv.includes("--no-layers")) params.set("layers3d", "off");
     if (process.argv.includes("--no-roads")) params.set("roads3d", "off");
-    if (!roads && !layers && !features && !fieldMap && !selection && !cards && !analytical && !hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
+    if (process.argv.includes("--classic-buildings")) params.set("buildings3d", "off");
+    if (!buildings && !roads && !layers && !features && !fieldMap && !selection && !cards && !analytical && !hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (buildings) {
+      await require("./walk-simulator/test-here-buildings")(page, webgl, params.has("buildings3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (roads) {
       await require("./walk-simulator/test-here-roads")(page, webgl, params.has("roads3d"));
       assert.deepEqual(errors, []);

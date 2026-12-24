@@ -596,6 +596,56 @@ test("measured buildings take precedence, extreme heights compress and foregroun
   assert.match(render(build(input), view), /data-layer="buildings"[^>]*opacity="0.96"/);
 });
 
+test("Atlas windows follow the wall through motion, simplify at a distance and keep taps intact", () => {
+  const input = fixture();
+  input.player = null;
+  input.gridSizeM = 6;
+  input.features.buildings[0].tags.height = 8;
+  const world = build(input);
+  const view = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1.4, fovDeg: 52, interactive: {} };
+  const near = render(world, view);
+  assert.match(near, /data-facade/);
+  const classic = render(world, { ...view, classicBuildings: true });
+  const walls = svg => svg.split('data-pick="building:0"')[1].split('data-layer=')[0]
+    .match(/<polygon points="[^"]+"/g);
+  assert.deepEqual(walls(near), walls(classic));
+  assert.doesNotMatch(classic, /data-facade/);
+  assert.doesNotMatch(render(world, { ...view, zoom: 0.5 }), /data-facade/);
+  const motion = render({ ...world, detail: { ...world.detail, lightweightMotion: true } }, view);
+  const facades = svg => svg.match(/<path data-facade[^>]+>/g);
+  assert.deepEqual(facades(motion), facades(near));
+  assert.deepEqual(facades(render(world, view, {})), facades(near));
+  input.player = fixture().player;
+  assert.doesNotMatch(render(build(input), view), /data-facade/);
+  input.layers.buildings = false;
+  assert.doesNotMatch(render(build(input), view), /data-layer="buildings"|data-facade/);
+});
+
+test("Atlas facade detail is bounded, with sparse steady lights at night", () => {
+  const input = fixture();
+  input.player = null;
+  input.gridSizeM = 6;
+  input.featureTier.buildingScale = 1;
+  input.features.buildings = Array.from({length: 40}, (_, id) => ({
+    id, tags: { building: "yes", height: 10 }, points: square(1.5)
+  }));
+  const view = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1.3, fovDeg: 52 };
+  for (const largeFrame of [false, true]) {
+    const world = build({ ...input, largeFrame });
+    const count = (svg, color) => [...svg.matchAll(/<path data-facade="" d="([^"]+)" fill="([^"]+)"/g)]
+      .filter(m => !color || m[2] === color).reduce((sum, m) => sum + m[1].split("M").length - 1, 0);
+    const day = render(world, view);
+    const glow = art.create("atlas", world.sky).facade.glow;
+    assert.equal(count(day, glow), 0);
+    assert.ok(count(day) > 0 && count(day) <= (largeFrame ? 180 : 54));
+    const night = { ...world, sky: { ...world.sky, phase: "night", sun: { altitudeDeg: -20, azimuthDeg: 60 } } };
+    const afterDark = render(night, view);
+    assert.equal(count(afterDark), count(day));
+    assert.ok(count(afterDark, glow) > 0 && count(afterDark, glow) < count(day) / 2);
+    assert.equal(render(night, view), afterDark);
+  }
+});
+
 test("lighting stays fixed during orbit and changes with solar azimuth", () => {
   const sky = fixture().sky;
   const a = art.create("diorama", sky, 0);

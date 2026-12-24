@@ -144,6 +144,30 @@ renderers on the same camera angles. They measure synchronous updates,
 excluding browser paint and compositing. Set `GW_ROAD_PREVIEW` to a file
 prefix to save walking, overview and close-up screenshots.
 
+## Illustrated Atlas buildings (12B)
+
+Use `?buildings3d=off` to compare the earlier styling while keeping the
+Buildings / Roofs layer on. Both 3D views use the same visibility, footprint,
+height and foreground fade rules. The 2D map and alternate landscape styles
+keep their existing appearance.
+
+The Atlas palette uses muted masonry and slate tones. Nearby walls have a
+fixed illustrative layout based on wall length and height. Window rows and
+columns stay stable through zoom changes. Some windows take on a warm tint
+at night. These decorations convey neither floor counts nor occupancy.
+
+The renderer groups the panes on a wall by color. It draws up to 180 panes
+in full screen or 54 in the inset. Windows fade as the view widens and
+disappear by 0.55× effective zoom. Foreground buildings that fade to reveal
+the explorer omit these details. During gestures the windows stay in place
+while sills, trim and cast shadows wait until the view settles.
+
+Run `node scripts/test-here-3d-browser.js --buildings` for the phone-sized
+day, night, overview and orbit checks. Add `--webgl` for GPU terrain or
+`--classic-buildings` for the earlier style. Set `GW_BUILDING_PREVIEW` to
+a file prefix to capture the four camera views. The timing comparison covers
+synchronous camera updates in desktop Chrome, excluding paint and compositing.
+
 ## Drawing a frame
 
 1. `js/gw-here-panel.js` reads the HUD selection, player, compass, layer settings,
@@ -232,7 +256,7 @@ the existing footprint estimate. Tall buildings are compressed for visibility.
 Windows, roof styles, shadows and tree clusters are illustrations. They do
 not establish actual habitats, individual tree locations or building occupancy.
 
-Windows and cast building shadows are omitted during gestures. Nearby details
+Cast building shadows are omitted during gestures. Nearby details
 are budgeted and foreground obstructions fade around the avatar. No additional
 map requests or persistent rendering loop are required.
 

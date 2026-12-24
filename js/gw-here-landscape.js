@@ -54,11 +54,17 @@
   };
   const clamp = (t) => Math.max(0, Math.min(t, 1));
   const css = (rgb) => "rgb(" + rgb.join(",") + ")";
-  function create(look, sky, heading = 0) {
+  // Close tonal values keep adjacent blocks together behind the heat and markers.
+  const masonry = {
+    walls: [[218, 203, 180], [199, 174, 153], [213, 193, 164], [197, 192, 175]],
+    roofs: [[129, 129, 121], [149, 124, 109], [126, 132, 134], [149, 141, 124]]
+  };
+  function create(look, sky, heading = 0, classicBuildings = false) {
     const style = Object.hasOwn(styles, look) ? look : "atlas";
     const theme = styles[style];
     const atlas = style === "atlas",
       soft = style === "woodland";
+    const materials = atlas && !classicBuildings ? masonry : theme;
     const altitude = sky.sun.altitudeDeg;
     const daylight = clamp((altitude + 10) / 17);
     const warmth = clamp(1 - Math.abs(altitude - 1) / 19);
@@ -92,9 +98,18 @@
     }
     function wall(seed, dx, dy, winding) {
       const sun = ((dy * lx - dx * ly) * winding) / Math.max(1e-6, Math.hypot(dx, dy));
+      if (materials === masonry)
+        return css(tint(masonry.walls[seed % 4], 0.87 + sun * (0.065 + daylight * 0.065)));
       return css(tint(theme.walls[seed % 3], 0.78 + sun * (0.1 + daylight * 0.13)));
     }
-    const roof = (seed) => css(tint(theme.roofs[seed % 3], 1.02));
+    const roofs = materials.roofs.map(color => css(tint(color, 1.02)));
+    const roof = (seed) => roofs[seed % roofs.length];
+    const facade = materials === masonry ? {
+      outline: css(tint([100, 91, 80])),
+      glass: css(tint([69, 81, 83])),
+      stone: css(tint([247, 231, 201])),
+      glow: "#ffcf91"
+    } : null;
     const leaves = theme.leaves.map((hex) =>
       css(tint([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))))
     );
@@ -175,6 +190,7 @@
       ground,
       wall,
       roof,
+      facade,
       symbols,
       tree
     };

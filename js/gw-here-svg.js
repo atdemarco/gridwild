@@ -429,7 +429,7 @@
     const muted = soften ? ' opacity="0.52"' : "";
     const edge = soften ? ' stroke-opacity="0.52"' : "";
     const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
-    const art = landscape.create(world.look, world.sky, headingDeg);
+    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings);
     const sky = renderHereSky(w, h, headingDeg, world.sky, art);
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
@@ -956,12 +956,71 @@
       );
     }
 
+    // Map decorative rectangles onto a wall, interpolating between its four
+    // projected corners. Keep window positions fixed when the camera moves.
+    function renderFacade(building, side, a, b, c, d, height, budget) {
+      const width = Math.min(Math.abs(b.x - a.x), Math.abs(c.x - d.x));
+      if (width < 10 || height < 6 || budget.left <= 0 ||
+          Math.max(a.x, b.x, c.x, d.x) < 0 || Math.min(a.x, b.x, c.x, d.x) > w ||
+          Math.max(c.y, d.y) < 0 || Math.min(a.y, b.y) > h) return "";
+      const { ring, seed, heightM, lift } = building;
+      const p = ring[side], q = ring[(side + 1) % ring.length];
+      const span = Math.hypot(q.ix - p.ix, q.iy - p.iy) * gridSizeM;
+      // Fix rows and columns in map space so a pinch doesn't add storeys.
+      const rows = clamp(Math.round((heightM || lift * gridSizeM) / 3.5), 1, 3);
+      const cols = clamp(Math.round(span / 5), 1, 7);
+      const visibility = clamp(Math.min(width / cols - 3, height / rows - 3.5) / 3, 0, 1)
+        * clamp((view.zoom - 0.55) / 0.3, 0, 1);
+      if (!visibility || rows * cols > budget.left) return "";
+      budget.left -= rows * cols;
+      function uv(u, v) {
+        const x = a.x + u * (b.x - a.x), y = a.y + u * (b.y - a.y);
+        return (x + v * (d.x + u * (c.x - d.x) - x)).toFixed(1) + " " +
+          (y + v * (d.y + u * (c.y - d.y) - y)).toFixed(1);
+      }
+      function rect(l, r, t, bottom) {
+        return "M" + uv(l,t) + "L" + uv(r,t) + "L" + uv(r,bottom) + "L" + uv(l,bottom) + "Z";
+      }
+      const palette = art.facade;
+      const inset = 0.08;
+      const spacing = (1 - 2 * inset) / cols;
+      const half = Math.min(spacing * 0.19, 0.98 / span);
+      const showSills = !lightweightMotion && height / rows > 6 && width / cols > 6;
+      let panes = "", warm = "", sills = "";
+      for (let row = 0; row < rows; row++) {
+        const top = 0.1 + (row + 0.18) * 0.82 / rows;
+        const bottom = top + 0.43 / rows;
+        for (let col = 0; col < cols; col++) {
+          const x = inset + (col + 0.5) * spacing;
+          const pane = rect(x - half, x + half, top, bottom);
+          if (art.daylight < 0.45 && (seed + side + col * 3 + row * 2) % 5 === 0)
+            warm += pane;
+          else panes += pane;
+          if (showSills)
+            sills += "M" + uv(x - half * 1.2, bottom) + "L" + uv(x + half * 1.2, bottom);
+          if (showSills && height / rows > 12 && width * half > 3)
+            sills += "M" + uv(x, top) + "L" + uv(x, bottom);
+        }
+      }
+      // Batch the entire wall by material, independent of its window count.
+      const glass = (path, color) => path
+        ? `<path data-facade="" d="${path}" fill="${color}" opacity="${(visibility * 0.57).toFixed(2)}"/>` : "";
+      const windows = glass(panes, palette.glass) + glass(warm, palette.glow);
+      if (lightweightMotion) return windows;
+      const trim = Math.min(0.08, 1.5 / height);
+      return windows +
+        `<path d="${rect(0,1,0,trim)}${rect(0,1,1-trim,1)}" fill="${palette.outline}" opacity="${(visibility * 0.34).toFixed(2)}"/>
+        <path d="M${uv(0,trim)}L${uv(1,trim)}${sills}" fill="none" stroke="${palette.stone}" stroke-width=".65" opacity="${(visibility * 0.66).toFixed(2)}"/>`;
+    }
+
     function renderBuildingExtrusions() {
       const maxRendered = Math.round(
         HERE_3D_BUILDING_MAX_FEATURES * (largeFeatureFrame ? 1.35 : 1) * featureTier.buildingScale
       );
       const rows = [];
       let detailBudget = largeFeatureFrame ? 36 : 12;
+      const paneBudget = { left: largeFeatureFrame ? 180 : 54 };
+      const palette = art.facade;
       for (const [index, building] of world.buildings.entries()) {
         const { ring, center, lift, winding, name, seed, roofShape } = building;
         if (rows.length >= maxRendered) break;
@@ -1003,7 +1062,10 @@
           const width = Math.hypot(dx, dy);
           const height = Math.min(d.y - a.y, c.y - b.y);
           let windows = "";
-          if (detailed && width > 8 && height > 4 && !lightweightMotion) {
+          if (palette) {
+            if (detailed && view.zoom > 0.55)
+              windows = renderFacade(building, i, a, b, c, d, height, paneBudget);
+          } else if (detailed && width > 8 && height > 4 && !lightweightMotion) {
             const floors = Math.min(3, Math.max(1, Math.floor(height / 6)));
             const color = art.daylight < 0.4 && (seed + i) % 3 ? "#ffcf78" : art.ink;
             const path = [];
@@ -1028,7 +1090,7 @@
           }
           walls.push({
             depth: (a.forward + b.forward) * 0.5,
-            markup: `<polygon points="${pointsAttr([a, b, c, d])}" fill="${fill}" stroke="${art.ink}" stroke-width="${art.atlas ? 0.52 : 0.23}"/>${windows}`
+            markup: `<polygon points="${pointsAttr([a, b, c, d])}" fill="${fill}" stroke="${palette?.outline || art.ink}" stroke-width="${palette ? 0.35 : art.atlas ? 0.52 : 0.23}"/>${windows}`
           });
         }
         const roofFill = art.roof(seed);
@@ -1055,7 +1117,8 @@
             const dx = q.ix - p.ix,
               dy = q.iy - p.iy;
             const lit = (winding * (dy * art.lx - dx * art.ly)) / Math.hypot(dx, dy);
-            facets += `<polygon points="${pointsAttr([roof[i], roof[j], peak])}" fill="${lit > 0 ? "#ffe3a5" : "#25182b"}" opacity="${(0.07 + Math.abs(lit) * 0.25).toFixed(2)}"/>`;
+            const strength = palette ? 0.04 + Math.abs(lit) * 0.14 : 0.07 + Math.abs(lit) * 0.25;
+            facets += `<polygon points="${pointsAttr([roof[i], roof[j], peak])}" fill="${lit > 0 ? palette?.stone || "#ffe3a5" : "#25182b"}" opacity="${strength.toFixed(2)}"/>`;
           }
         }
         let shadow = "";
@@ -1064,7 +1127,7 @@
           const cast = ring.map((p) =>
             project(p.ix - art.lx * reach, p.iy - art.ly * reach, terrainZAt(p.ix, p.iy, 0.02))
           );
-          shadow = `<polygon points="${pointsAttr(cast)}" fill="#192434" opacity=".22"/>`;
+          shadow = `<polygon points="${pointsAttr(cast)}" fill="#192434" opacity="${palette ? ".14" : ".22"}"/>`;
         }
         rows.push({
           depth,
@@ -1074,7 +1137,7 @@
             .sort((a, b) => b.depth - a.depth)
             .map((row) => row.markup)
             .join("")}
-          <polygon points="${pointsAttr(roof)}" fill="${roofFill}" stroke="${art.atlas ? art.ink : "#f7dfb4"}" stroke-width="${art.atlas ? 0.6 : 0.36}"/>${facets}</g>`
+          <polygon points="${pointsAttr(roof)}" fill="${roofFill}" stroke="${palette?.outline || (art.atlas ? art.ink : "#f7dfb4")}" stroke-width="${palette ? 0.45 : art.atlas ? 0.6 : 0.36}"/>${facets}</g>`
         });
       }
       rows.sort((a, b) => b.depth - a.depth);
