@@ -1295,6 +1295,7 @@
   }
 
   window.GridWildDraftObservations = {
+    dataUrlToBlob,
     draftToMirrorPayload,
     ready,
     validateSubmission,

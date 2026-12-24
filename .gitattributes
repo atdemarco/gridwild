@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Preserve the exact release bytes checked against pack.json in the browser.
+assets/offline-id/** -text
+scripts/inat-vision-lab/worker.js text eol=lf

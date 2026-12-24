@@ -1,5 +1,5 @@
 /* GridWild caches only its public interface, never API responses or photo transfers. */
-/* global importScripts, caches, self, Request */
+/* global importScripts, caches, self, Request, Response */
 importScripts("/offline-manifest.js");
 const { version, assets } = self.GW_OFFLINE_MANIFEST;
 const PREFIX = "gridwild-shell-";
@@ -61,6 +61,20 @@ self.addEventListener("fetch", (event) => {
     return;
   const navigation = request.mode === "navigate" && ["/", "/index.html"].includes(url.pathname);
   const key = navigation ? "/index.html" : url.pathname + url.search;
+  // The editor installs these public files only after confirmation. Never
+  // refill an evicted file in the background or put them in the startup cache.
+  if (
+    /^\/assets\/offline-id\/v1\/(?:worker\.js|runtime\.js|utils\.js|litert_wasm_internal\.(?:js|wasm)|vision\.tflite|labels\.json)$/.test(
+      key
+    )
+  ) {
+    event.respondWith(
+      caches
+        .open("gw-photo-id-v1")
+        .then(async (cache) => (await cache.match(key)) || Response.error())
+    );
+    return;
+  }
   if (!navigation && !paths.has(key)) return;
   event.respondWith(
     (async () => {

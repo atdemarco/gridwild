@@ -283,6 +283,7 @@
   }
 
   function close(s) {
+    s.photoId?.destroy();
     if (s.recovery) {
       s.recovery.closed = true;
       window.clearTimeout(s.recovery.timer);
@@ -478,6 +479,7 @@
   function render() {
     const s = session;
     if (!s) return;
+    s.photoId?.destroy();
     s.resizeObserver?.disconnect();
     s.photoGestures?.destroy();
     const draft = s.working,
@@ -546,6 +548,7 @@
     t.exposure = clamp(t.exposure, -60, 60);
     if (isEdited(t)) s.transforms.set(photo.id, t);
     else s.transforms.delete(photo.id);
+    s.photoId?.reset();
     updatePreview();
     scheduleRecovery(s);
   }
@@ -581,6 +584,7 @@
   }
 
   function setBusy(s, busy) {
+    if (busy) s.photoId?.destroy();
     s.busy = busy;
     s.root.querySelectorAll("button,input,select,textarea").forEach((el) => {
       el.disabled = busy;
@@ -725,6 +729,26 @@
     const gps = card.querySelector("#gwObsUseGpsBtn");
     if (gps) gps.onclick = useCurrentGps;
     bindGestures(card, s);
+    const selected = getSelectedPhoto(s);
+    if (selected && !selected.serverPreview && s.working.status !== "uploaded")
+      s.photoId = window.GridWildPhotoId?.attach({
+        select: card.querySelector("#gwObsKingdom"),
+        photo: selected,
+        index: s.working.photos.indexOf(selected),
+        confirm: (options) => ask(options, s),
+        getPhoto: async () => {
+          const transform = s.transforms.get(selected.id);
+          if (!transform) return store().dataUrlToBlob(selected.dataUrl);
+          const canvas = await renderEditedPhoto(selected, transform);
+          return new Promise((resolve, reject) =>
+            canvas.toBlob(
+              (blob) => (blob ? resolve(blob) : reject(new Error("Cannot read edited photo."))),
+              "image/jpeg",
+              0.82
+            )
+          );
+        }
+      });
   }
 
   function loadImage(src) {
@@ -736,6 +760,27 @@
     });
   }
 
+  async function renderEditedPhoto(photo, t) {
+    const img = await loadImage(photo.dataUrl),
+      scale = Math.min(1, 1000 / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext("2d"),
+      w = canvas.width,
+      h = canvas.height;
+    ctx.fillStyle = "#14110f";
+    ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.filter = `brightness(${100 + t.exposure}%)`;
+    ctx.translate(w / 2 + t.panX * w, h / 2 + t.panY * h);
+    ctx.rotate((t.rotation * Math.PI) / 180);
+    ctx.scale(t.zoom, t.zoom);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    ctx.restore();
+    return canvas;
+  }
+
   async function bakeEdits(s) {
     for (const [photoId, t] of [...s.transforms]) {
       if (!isEdited(t)) continue;
@@ -743,23 +788,9 @@
       if (!photo) continue;
       if (photo.serverPreview)
         throw new Error("Restore the full photo from your account before saving image edits.");
-      const img = await loadImage(photo.dataUrl),
-        scale = Math.min(1, 1000 / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext("2d"),
+      const canvas = await renderEditedPhoto(photo, t),
         w = canvas.width,
         h = canvas.height;
-      ctx.fillStyle = "#14110f";
-      ctx.fillRect(0, 0, w, h);
-      ctx.save();
-      ctx.filter = `brightness(${100 + t.exposure}%)`;
-      ctx.translate(w / 2 + t.panX * w, h / 2 + t.panY * h);
-      ctx.rotate((t.rotation * Math.PI) / 180);
-      ctx.scale(t.zoom, t.zoom);
-      ctx.drawImage(img, -w / 2, -h / 2, w, h);
-      ctx.restore();
       const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
       const id = `photo_copy_${Date.now()}_${Math.random().toString(16).slice(2)}`;
       s.working.photos.push({

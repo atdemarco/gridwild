@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GridWild · Offline ID lab</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(ellipse at 10% 0%, #284438, transparent 63%), #161813;
+      color: #fff3d9;
+      font: 16px/1.45 system-ui;
+    }
+    main {
+      max-width: 480px;
+      padding: clamp(18px, 5vw, 32px);
+      margin: auto;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: #f5d694;
+    }
+    b {
+      letter-spacing: 0.12em;
+      font-size: 13px;
+    }
+    small {
+      color: #b5dfc4;
+    }
+    h1,
+    h2 {
+      font:
+        normal 36px Georgia,
+        serif;
+      margin: 22px 0 8px;
+    }
+    p {
+      color: #dbcdb4;
+      font-size: 14px;
+      margin: 8px 0 18px;
+    }
+    section {
+      background: #29251e;
+      border: 1px solid #786143;
+      border-radius: 22px;
+      padding: 18px;
+    }
+    img {
+      width: 100%;
+      aspect-ratio: 1;
+      object-fit: cover;
+      border-radius: 12px;
+    }
+    label {
+      position: relative;
+      display: block;
+      cursor: pointer;
+      background: #f6d995;
+      color: #35250f;
+      font-weight: bold;
+      text-align: center;
+      padding: 13px;
+      border-radius: 26px;
+      margin-bottom: 14px;
+    }
+    label:has(:disabled) {
+      opacity: 0.5;
+    }
+    label:focus-within {
+      outline: 2px solid white;
+    }
+    input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+    h2 {
+      font-size: 26px;
+      margin-top: 12px;
+    }
+    #results div {
+      display: grid;
+      grid-template-columns: 1fr 1fr 46px;
+      gap: 8px;
+      align-items: center;
+      margin: 6px 0;
+      font-size: 14px;
+    }
+    meter {
+      width: 100%;
+    }
+    #timing {
+      display: block;
+      margin-top: 12px;
+    }
+    footer {
+      font-size: 12px;
+      margin-top: 18px;
+      color: #c9bda9;
+    }
+  </style>
+  <main>
+    <header>
+      <b>GRIDWILD / LAB</b><small id="status" role="status">Preparing offline files…</small>
+    </header>
+    <h1>Offline photo ID</h1>
+    <p>
+      Choose a field photo. The model looks at the center square. Your photo stays on this device.
+    </p>
+    <section>
+      <label>Choose a photo<input type="file" id="file" accept="image/*" disabled /></label>
+      <img id="image" alt="Center crop of your photo" hidden />
+      <h2 id="verdict" aria-live="polite">Try a close-up</h2>
+      <div id="results"></div>
+      <small id="timing"></small>
+    </section>
+    <p>
+      Experimental group scores can be misleading, even at 100%. The model always picks a living
+      thing, even for everyday objects.
+    </p>
+    <footer>
+      iNaturalist Small 2 · 507 taxa · Vision only<br />No identification is saved or submitted.
+    </footer>
+  </main>
+  <script src="/app.js"></script>
+</html>

@@ -1,0 +1,22 @@
+{
+  "name": "gridwild-inat-vision-lab",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "bench": "node benchmark.js",
+    "smoke": "node benchmark.js --smoke",
+    "field:setup": "node field-set.js && node field-set.js --controls",
+    "field:run": "node benchmark.js --field && node benchmark.js --field --controls && node field-report.js",
+    "field:report": "node field-report.js --reference",
+    "pilot:build": "node build-pilot.js && node ../build-offline.js",
+    "pilot": "npm run pilot:build && node pilot-server.js",
+    "pilot:test": "npm run pilot:build && node test-pilot.js",
+    "test": "node --test field-report.test.js"
+  },
+  "dependencies": {
+    "@litertjs/core": "2.6.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1"
+  }
+}
