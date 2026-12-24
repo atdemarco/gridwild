@@ -24,6 +24,7 @@
     ? null : window.GridWildHereDistance;
   const distanceProfile = () => hereDistance?.profile(window.GridWildRenderDistance?.level());
   const smoothDistance = new URLSearchParams(window.location.search).get("transitions3d") !== "classic";
+  const balanceHeat = new URLSearchParams(window.location.search).get("lighting3d") !== "classic";
   let heatRequest = null;
   const localHeatLimits = { tileLimit: 4 };
   // Keep transient controls outside the viewport that is redrawn on camera moves.
@@ -34,6 +35,7 @@
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const optimizeCamera = new URLSearchParams(window.location.search).get("camera3d") !== "classic";
+  const conservePower = new URLSearchParams(window.location.search).get("endurance3d") !== "classic";
   const adaptFraming = new URLSearchParams(window.location.search).get("framing3d") !== "classic";
   const refineRoads = new URLSearchParams(window.location.search).get("junctions3d") !== "classic";
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
@@ -76,6 +78,9 @@
   function here3dActive() {
     return hereMap3dImmersed || herePanelOpen;
   }
+  function herePaused() {
+    return conservePower && (document.hidden || !here3dActive());
+  }
   let hereMap3dYawOffsetDeg = 0;
   let hereMap3dPitchDeg = 48;
   let hereOverviewAdjustment = null;
@@ -94,7 +99,7 @@
   let hereCodexOpeningToken = 0;
   let hereElevationCacheLoaded = false;
   let hereElevationFetchInFlight = false;
-  let hereElevationFetchQueued = false;
+  let hereElevationTimer = null;
   let hereElevationDisabledUntil = 0;
   let hereElevationLastFetchAt = 0;
   let hereElevationRetryDelayMs = HERE_ELEVATION_RETRY_BASE_MS;
@@ -1932,11 +1937,10 @@
   }
 
   function scheduleHereElevationFlush(delayMs) {
-    if (hereElevationFetchQueued) return;
-    hereElevationFetchQueued = true;
-    setTimeout(
+    if (hereElevationTimer !== null || herePaused()) return;
+    hereElevationTimer = setTimeout(
       () => {
-        hereElevationFetchQueued = false;
+        hereElevationTimer = null;
         flushHereElevationQueue();
       },
       Math.max(0, Number(delayMs) || 0)
@@ -1944,7 +1948,7 @@
   }
 
   function flushHereElevationQueue() {
-    if (hereElevationFetchInFlight || !hereElevationPending.size) return;
+    if (herePaused() || hereElevationFetchInFlight || !hereElevationPending.size) return;
     const now = Date.now();
     const nextAllowedAt = Math.max(
       hereElevationDisabledUntil,
@@ -2045,7 +2049,7 @@
       hereElevationPending.set(point.key, point);
     }
 
-    if (!hereElevationPending.size || hereElevationFetchQueued) return;
+    if (!hereElevationPending.size) return;
     scheduleHereElevationFlush(HERE_ELEVATION_QUEUE_DELAY_MS);
   }
 
@@ -2340,6 +2344,7 @@
       questBounds: immersive && navigation && !selectedContext ? groundBounds : null,
       niches: lightweightMotion ? [] : overlappingNiches(renderBounds, features)
     });
+    if (showHeat && balanceHeat) world.heatLight = window.GridWildHereLandscape.heatLight(world.sky);
     if (layers) world.layers = layers.prepare(world, flags, showHeat);
     world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, latitude, refineRoads);
     if (features) {
@@ -2440,6 +2445,20 @@
     });
   }
 
+  // Let the existing walk filter decide whether GPS actually moved the camera.
+  // Accuracy can still change the visible ring while the explorer stands still.
+  function updateWalkFix(session, now) {
+    const fix = window.__gwLastUserLocation;
+    if (!fix || session.fix === fix) return false;
+    const radiusChanged = window.__gwState?.showGpsCircle &&
+      session.fix?.accuracyMeters !== fix.accuracyMeters;
+    session.fix = fix;
+    const size = gridApi().gridSizeM;
+    const meters = size * Math.cos(degToRad(fix.lat));
+    return session.motion.fix(latLngToGridPoint(fix, size), fix.accuracyMeters, meters, now,
+      reducedMotion?.matches) || radiusChanged;
+  }
+
   function walkPose(enabled) {
     if (!enabled || !walkModule || document.hidden) {
       stopWalkCamera();
@@ -2461,18 +2480,12 @@
       else motion.look(session.view?.headingDeg ?? 0);
       session.locked = locked;
     }
-    const fix = window.__gwLastUserLocation;
-    const size = gridApi().gridSizeM;
-    if (fix && session.fix !== fix) {
-      session.fix = fix;
-      const meters = size * Math.cos(degToRad(fix.lat));
-      motion.fix(latLngToGridPoint(fix, size), fix.accuracyMeters, meters, now, reducedMotion?.matches);
-    }
+    updateWalkFix(session, now);
     const pose = motion.sample(now, reducedMotion?.matches);
     session.lastPaint = now;
     if (pose.active) queueWalkFrame();
     const following = locked && !!pose.point;
-    const focus = following ? pose.point : latLngToGridPoint(hereLeafletMap().getCenter(), size);
+    const focus = following ? pose.point : latLngToGridPoint(hereLeafletMap().getCenter(), gridApi().gridSizeM);
     if (!focus) return null;
     if (!locked && !session.view) motion.look(pose.yaw);
     return { ...pose, following, focus };
@@ -3243,6 +3256,7 @@
   }
 
   function requestHere3dFallbackOsmCoverage(source, latLngBounds, featureTier) {
+    if (herePaused()) return;
     if (!source || !latLngBounds?.isValid?.()) return;
 
     const status = source.getCacheStatus?.() || {};
@@ -3564,7 +3578,34 @@
     here3dPuckSuppressDismiss = false;
   }
 
+  function syncHereActivity() {
+    if (herePaused()) {
+      ++refreshToken;
+      clearInterval(hereSkyRefreshTimer);
+      hereSkyRefreshTimer = null;
+      clearTimeout(scheduleRefresh.timer);
+      clearTimeout(hereMapOnlyRefreshTimer);
+      clearTimeout(hereMapMotionRefreshTimer);
+      hereMapMotionRefreshTimer = null;
+      clearTimeout(hereMap3dMotionSettleTimer);
+      hereMap3dMotionUntil = 0;
+      if (hereCameraFrame !== null) cancelAnimationFrame(hereCameraFrame);
+      hereCameraFrame = null;
+      // Drop only unsent samples. A new scene queues the current footprint on wake.
+      clearTimeout(hereElevationTimer);
+      hereElevationTimer = null;
+      for (const key of hereElevationPending.keys()) hereElevationRequestedAt.delete(key);
+      hereElevationPending.clear();
+    } else if (hereSkyRefreshTimer === null) {
+      hereSkyRefreshTimer = setInterval(() => {
+        if (conservePower) scheduleHereMapOnlyRefresh(20);
+        else if (here3dActive()) scheduleRefresh(20);
+      }, HERE_SKY_REFRESH_MS);
+    }
+  }
+
   function syncHerePanelState() {
+    syncHereActivity();
     const panel = ensurePanel();
     const btn = investigateButton();
     const minimizedToPuck = herePanelOpen && hereMap3dImmersed && here3dPuckActive;
@@ -4471,7 +4512,7 @@
 
   function renderHereMapOnlyForCurrentView(options = {}) {
     const api = gridApi();
-    if (!api || !here3dActive() || paintSession) return;
+    if (!api || herePaused() || !here3dActive() || paintSession) return;
 
     const mapEl = document.getElementById("gwHereMap");
     if (!mapEl) return;
@@ -4486,6 +4527,7 @@
   }
 
   function scheduleHereMapOnlyRefresh(delay = 10) {
+    if (herePaused()) return;
     clearTimeout(hereMapOnlyRefreshTimer);
     hereMapOnlyRefreshTimer = setTimeout(
       () => {
@@ -4497,7 +4539,7 @@
   }
 
   function scheduleHereMapMotionRefresh() {
-    if (!here3dActive()) return;
+    if (herePaused() || !here3dActive()) return;
     if (!pannedSelection && window.GridWildSelectionTool?.getSelection?.()) return;
     if (walkSession && (window.__gwState?.lockToLocation || hereMap3dDrag?.intent === "pan")) return;
 
@@ -4523,9 +4565,12 @@
   }
 
   async function refresh() {
+    if (herePaused()) return;
     const api = gridApi();
     if (!api || paintSession) return;
 
+    // A full refresh already redraws the map with the latest data.
+    if (conservePower) clearTimeout(hereMapOnlyRefreshTimer);
     ensurePanel();
     if (!herePanelOpen) {
       if (standalone3d) renderHereMapOnlyForCurrentView();
@@ -4628,6 +4673,7 @@
   }
 
   function scheduleRefresh(delay = 90) {
+    if (herePaused()) return;
     clearTimeout(scheduleRefresh.timer);
     scheduleRefresh.timer = setTimeout(refresh, delay);
   }
@@ -5251,8 +5297,11 @@
       });
     }
     window.addEventListener("gwUserLocationUpdated", () => {
-      if (walkSession) queueWalkFrame();
-      else if (here3dActive()) scheduleHereMapOnlyRefresh();
+      if (herePaused() || paintSession) return;
+      if (walkSession) {
+        if (!conservePower || walkSession.locked !== window.__gwState?.lockToLocation ||
+            updateWalkFix(walkSession, performance.now())) queueWalkFrame();
+      } else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     function walkHeading(value) {
       if (!walkSession) return;
@@ -5277,12 +5326,15 @@
       scheduleHereMapOnlyRefresh();
     });
     document.addEventListener("visibilitychange", () => {
+      syncHereActivity();
       if (document.hidden) {
         cancelHereHeat();
         interactions?.cancel();
         stopWalkCamera();
+      } else if (here3dActive()) {
+        if (conservePower && herePanelOpen) scheduleRefresh(10);
+        else scheduleHereMapOnlyRefresh();
       }
-      else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     window.addEventListener("gwOsmFeaturesUpdated", () => scheduleRefresh(40));
     window.addEventListener("gwRecentINatUpdated", () => scheduleRefresh(80));
@@ -5296,11 +5348,6 @@
     window.addEventListener("resize", () => {
       if (hereMap3dImmersed || terrainRenderer) scheduleRefresh(20);
     });
-    if (!hereSkyRefreshTimer) {
-      hereSkyRefreshTimer = setInterval(() => {
-        if (here3dActive()) scheduleRefresh(20);
-      }, HERE_SKY_REFRESH_MS);
-    }
     document.addEventListener("change", (evt) => {
       if (hereMap3dImmersed && window.GridWildHereLayers && evt.target?.matches?.(
         "#toggleFog, #toggleFogSmoothing, #toggleGodsEye, #toggleSuperchunkHeat, #toggleOsmBuildings, #toggleLockLocation"

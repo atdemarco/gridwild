@@ -51,33 +51,7 @@
       color = vec4(ink.rgb * a, a) + fill * (1.-a);
     }`;
 
-  // Colors produced by GWLenses and the default map styles.
-  function rgb(css) {
-    if (css[0] === "#") {
-      const hex =
-        css.length === 4
-          ? css
-              .slice(1)
-              .split("")
-              .map((c) => c + c)
-              .join("")
-          : css.slice(1);
-      const n = parseInt(hex, 16);
-      return [n >> 16, (n >> 8) & 255, n & 255];
-    }
-    const parts = css
-      .slice(css.indexOf("(") + 1, -1)
-      .split(",")
-      .map(parseFloat);
-    if (!css.startsWith("hsl")) return parts;
-    const [h, s, l] = parts;
-    const light = l / 100,
-      a = (s / 100) * Math.min(light, 1 - light);
-    return [0, 8, 4].map((n) => {
-      const k = (n + (((h % 360) + 360) % 360) / 30) % 12;
-      return 255 * (light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
-    });
-  }
+  const rgb = landscape.rgb;
 
   const stride = 12;
   // One 48-byte instance per quad, including all four DEM corner heights.

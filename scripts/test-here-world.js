@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { anchor, build } = require("../js/gw-here-world");
-const { render } = require("../js/gw-here-svg");
+const { render, terrainStyle } = require("../js/gw-here-svg");
 const walk = require("../js/gw-here-walk");
 const { groundAt, groundGrid } = require("../js/gw-here-interactions");
 const { trace } = require("../js/gw-here-selection");
@@ -749,6 +749,55 @@ test("the WebGL drawing buffer stays within phone limits in either orientation",
 
 const art = require("../js/gw-here-landscape");
 const { elevationSampler, buildingHeight } = require("../js/gw-here-world");
+
+test("heat lighting preserves lens strength from faint to full opacity under every sky", () => {
+  for (const altitudeDeg of [-25, 1, 45]) {
+    const light = art.heatLight({ sun: { altitudeDeg } });
+    assert.deepEqual(light("#f00", 0), { fill: "#f00", alpha: 0 });
+    assert.deepEqual(light("#f00", 1), { fill: "#f00", alpha: 1 });
+    for (const opacity of [0.08, 0.18, 0.22, 0.42, 0.92, 0.98]) {
+      const red = light("#f00", opacity);
+      const blue = light("hsl(240,100%,50%)", opacity);
+      assert.equal(red, light("#f00", opacity));
+      assert.equal(red.alpha, blue.alpha);
+      assert.ok(red.alpha > opacity && red.alpha < 1);
+      // Subtract two paints over the same ground to isolate the lens contribution.
+      const delta = (art.rgb(red.fill)[0] - art.rgb(blue.fill)[0]) * red.alpha;
+      assert.ok(Math.abs(delta - 255 * opacity) < 1);
+    }
+  }
+});
+
+test("balanced heat keeps SVG and WebGL aligned, preserving fog, selection and uncolored ground", () => {
+  const input = fixture();
+  input.heat = () => ({ fillColor: "hsl(210,68%,50%)", fillOpacity: 0.35, heatVisible: true });
+  const world = build(input);
+  const cell = world.cells[0];
+  const before = geometry(world).data;
+  const prior = terrainStyle(cell, world);
+  assert.ok(prior.landTint && prior.highlight);
+  world.heatLight = art.heatLight(world.sky);
+  const style = terrainStyle(cell, world);
+  assert.equal(style.landTint, "");
+  assert.equal(style.highlight, false);
+  assert.equal(style.fogAlpha, 0.12);
+  assert.equal(style.selected, true);
+  const mesh = geometry(world).data;
+  assert.deepEqual(mesh.slice(0, -4), before.slice(0, -4));
+  const rgb = art.rgb(style.fill);
+  const svg = render(world, { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52 });
+  assert.ok(svg.includes(`rgba(${rgb.join(",")},${style.alpha})`));
+  rgb.forEach((value, i) => {
+    const expected = (value * style.alpha * 0.88 + [9, 12, 14][i] * 0.12) / 255;
+    assert.ok(Math.abs(mesh.at(i - 4) - expected) < 1e-6);
+  });
+  delete world.heatLight;
+  assert.deepEqual(geometry(world).data, before);
+  cell.heat.heatVisible = false;
+  const neutral = geometry(world).data;
+  world.heatLight = art.heatLight(world.sky);
+  assert.deepEqual(geometry(world).data, neutral);
+});
 
 test("DEM sampling blends slopes across lattice edges and reuses cached samples", () => {
   let reads = 0;

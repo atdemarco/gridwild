@@ -59,6 +59,12 @@
     walls: [[218, 203, 180], [199, 174, 153], [213, 193, 164], [197, 192, 175]],
     roofs: [[129, 129, 121], [149, 124, 109], [126, 132, 134], [149, 141, 124]]
   };
+  function sunlight(altitude) {
+    return {
+      daylight: clamp((altitude + 10) / 17),
+      warmth: clamp(1 - Math.abs(altitude - 1) / 19)
+    };
+  }
   function create(look, sky, heading = 0, classicBuildings = false, vegetation, terrain, atmosphere) {
     const style = Object.hasOwn(styles, look) ? look : "atlas";
     const theme = styles[style];
@@ -66,8 +72,7 @@
       soft = style === "woodland";
     const materials = atlas && !classicBuildings ? masonry : theme;
     const altitude = sky.sun.altitudeDeg;
-    const daylight = clamp((altitude + 10) / 17);
-    const warmth = clamp(1 - Math.abs(altitude - 1) / 19);
+    const { daylight, warmth } = sunlight(altitude);
     const body = altitude < -6 ? sky.moon : sky.sun;
     const illumination = atmosphere?.lighting(sky, daylight, warmth);
     const strength = illumination?.strength ?? 1;
@@ -202,7 +207,59 @@
       tree: plants?.tree || tree
     };
   }
-  const api = { create };
+  // Colors produced by GWLenses and the default map styles.
+  function rgb(css) {
+    if (css[0] === "#") {
+      const hex =
+        css.length === 4
+          ? css
+              .slice(1)
+              .split("")
+              .map((c) => c + c)
+              .join("")
+          : css.slice(1);
+      const n = parseInt(hex, 16);
+      return [n >> 16, (n >> 8) & 255, n & 255];
+    }
+    const parts = css
+      .slice(css.indexOf("(") + 1, -1)
+      .split(",")
+      .map(parseFloat);
+    if (!css.startsWith("hsl")) return parts;
+    const [h, s, l] = parts;
+    const light = l / 100,
+      a = (s / 100) * Math.min(light, 1 - light);
+    return [0, 8, 4].map((n) => {
+      const k = (n + (((h % 360) + 360) % 360) / 30) % 12;
+      return 255 * (light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+    });
+  }
+
+  // Combine a lightly sunlit neutral base and the original 2D lens paint
+  // into one translucent fill. The lens's contribution is exactly its alpha.
+  // Leave some terrain visible and avoid a gray wash on very faint records.
+  function heatLight(sky) {
+    const { daylight, warmth } = sunlight(sky.sun.altitudeDeg);
+    const level = 157 + daylight * 16;
+    const base = [level + warmth * 6, level, level + 4 - daylight * 6 - warmth * 4];
+    const paints = new Map();
+    return (fill, opacity) => {
+      const key = fill + "/" + opacity;
+      const cached = paints.get(key);
+      if (cached) return cached;
+      const a = clamp(opacity);
+      const under = (1 - a) * 0.78 * Math.min(1, a / 0.22);
+      const alpha = a + under;
+      const color = under
+        ? css(rgb(fill).map((v, i) => Math.round((v * a + base[i] * under) / alpha)))
+        : fill;
+      const paint = { fill: color, alpha };
+      paints.set(key, paint);
+      return paint;
+    };
+  }
+
+  const api = { create, rgb, heatLight };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereLandscape = api;
 })();

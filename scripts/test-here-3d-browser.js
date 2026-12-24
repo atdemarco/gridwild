@@ -8,10 +8,12 @@
 // --coverage compares the explorer's projection while mapped extents change.
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --camera measures idle, repeated heading, turning and GPS walking redraws.
+// --endurance checks stationary GPS noise, background updates and repeated resumes.
 // --labels checks projected name collisions, orientation, size and tap handling.
 // --framing checks rotation, horizon visibility and gesture continuity.
 // --transitions checks outer geometry and camera cost. Add --horizon for the largest area.
 // --obstructions checks an approaching wall, building picking and camera cost.
+// --lighting samples finished lens colors under three sun angles.
 // --switch checks the tool wheel, independent Here sheet and return to 2D.
 // --quests checks the navigation HUD, route fallback and simulated arrival.
 // --cards checks overlapping inspection, quest navigation and sheets in standalone 3D.
@@ -45,9 +47,11 @@ const baseline = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const camera = process.argv.includes("--camera");
 const framing = process.argv.includes("--framing");
 const transitions = process.argv.includes("--transitions");
-const walking = camera || framing || process.argv.includes("--walking");
+const endurance = process.argv.includes("--endurance");
+const walking = camera || endurance || framing || process.argv.includes("--walking");
 const hudSwitch = process.argv.includes("--switch");
 const analytical = process.argv.includes("--analytical");
+const lighting = process.argv.includes("--lighting");
 const quests = process.argv.includes("--quests");
 const cards = process.argv.includes("--cards");
 const features = process.argv.includes("--features");
@@ -185,6 +189,8 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (process.argv.includes("--classic-endurance")) params.set("endurance3d", "classic");
+    if (process.argv.includes("--classic-lighting")) params.set("lighting3d", "classic");
     if (obstructions) params.set("sky", "day");
     if (process.argv.includes("--classic-obstructions")) params.set("obstructions3d", "classic");
     if (transitions) params.set("sky", "day");
@@ -294,6 +300,16 @@ async function main() {
     }
     if (analytical) {
       await require("./walk-simulator/test-analytical-heat")(page, webgl);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (lighting) {
+      await require("./walk-simulator/test-here-lighting")(page, webgl, params.has("lighting3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (endurance) {
+      await require("./walk-simulator/test-here-endurance")(page, webgl, params.has("endurance3d"));
       assert.deepEqual(errors, []);
       return;
     }

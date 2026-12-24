@@ -315,8 +315,11 @@
     const count = Number(item.metrics?.count) || 0;
     const style = item.heat;
     const osm = item.osm;
-    const fill = style.fillColor || "rgba(239,230,211,0.14)";
-    const alpha = Math.max(
+    const source = style.fillColor || "rgba(239,230,211,0.14)";
+    const paint = style.heatVisible && world.heatLight && Number.isFinite(style.fillOpacity)
+      ? world.heatLight(source, style.fillOpacity) : null;
+    const fill = paint?.fill ?? source;
+    const alpha = paint?.alpha ?? Math.max(
       style.heatVisible ? 0.18 : 0.06,
       Math.min(0.92, Number(style.fillOpacity || 0.2))
     );
@@ -324,7 +327,7 @@
     const fog = item.fog;
     const fogAlpha = typeof fog === "number" ? fog :
       fog && (fog === "unknown" || fog === "expired") ? 0.34 : fog === "surveyed" ? 0.12 : 0;
-    const landTint = slim
+    const landTint = slim || paint
       ? ""
       : {
           building: "rgba(126,92,64,0.20)",
@@ -338,14 +341,14 @@
           cemetery: "rgba(125,139,114,0.14)"
         }[osm?.landuseClass] || "";
     const elevationM =
-      !slim && elevationModel.hasElevation
+      !slim && !paint && elevationModel.hasElevation
         ? elevationModel.metersAt(item.ix + 0.5, item.iy + 0.5)
         : null;
     const elevationDeltaM =
       Number.isFinite(elevationM) && Number.isFinite(elevationModel.baseM)
         ? elevationM - elevationModel.baseM
         : 0;
-    const highlight = !slim && style.heatVisible && count > 0;
+    const highlight = !slim && !paint && style.heatVisible && count > 0;
     return { fill, alpha, selected, fogAlpha, landTint, elevationDeltaM, count, highlight };
   }
 

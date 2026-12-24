@@ -341,8 +341,8 @@ No extra package, CDN request, background render loop or separate tile set is ne
 
 `js/gw-here-webgl.js` draws a coarse terrain mesh and the grid in two instanced
 draw calls. Each instance uses 48 bytes with camera-relative coordinates, four
-height samples, selection and premultiplied color. The heat highlight is blended
-into the cell, so borders and translucent surfaces can look slightly different.
+height samples, selection and premultiplied color. Borders and translucent
+surfaces can look slightly different between the two renderers.
 SVG supplies the sky behind the canvas and the water, habitats, roads, buildings,
 trees, labels, character and game overlays in front. Both use the same camera.
 
@@ -480,6 +480,49 @@ Use `?obstructions3d=classic` for the original rectangular check. Run
 `node scripts/test-here-3d-browser.js --obstructions --webgl` to exercise a
 moving test wall and tap it through the actual inspection interface.
 Omit `--webgl` to test SVG or add `--classic-obstructions` for comparison.
+
+## Phase 12G.8 · Lens lighting
+
+The Here inset and full-screen 3D use the 2D lens color and opacity. For each
+colored square, `gw-here-landscape.js` mixes in a neutral backing that warms
+at sunset and cools slightly at night. The backing covers part of the terrain
+visible through the lens. It fades away for very faint records. Each scene
+caches the combined paint by color and opacity, with no extra draw pass.
+
+WebGL, SVG and the distant heat layer share this paint through `terrainStyle`.
+Colored squares skip the extra land-use tint, elevation wash and white highlight.
+Terrain relief, mapped habitats, water, fog, selection and distance fades remain.
+Ground without heat keeps its usual lighting.
+
+Compare `?sky=night` with `?sky=night&lighting3d=classic` in the local walking
+simulator. The `lighting3d=classic` switch restores the previous treatment.
+Run `node scripts/test-here-3d-browser.js --lighting --webgl` to sample 36
+woodland squares across six lenses in daylight, at sunset and at night. The
+test compares the average range of each RGB channel with the previous lighting
+for each lens. Omit `--webgl` for SVG or add `--classic-lighting` to check the
+rollback switch.
+
+## Phase 12G.9 · Mobile endurance
+
+The walking camera runs each GPS fix through its existing movement filter
+before requesting a frame. A rejected fix can still update the visible GPS
+accuracy ring. Quest guidance, compass, discovery and GPS collection retain
+their own event handlers.
+
+When the page is hidden or both 3D views are closed, Here stops its minute
+sky timer, cancels pending redraws and drops unsent elevation samples. Requests
+already in flight can finish. On return, the active view rebuilds from current
+data and requests coverage for its new footprint. A visible sky tick redraws
+the scene without rereading the Here report.
+
+Use `?endurance3d=classic` to compare the previous scheduling behavior.
+Run `node scripts/test-here-3d-browser.js --endurance --webgl` with and
+without `--classic-endurance`. Omit `--webgl` to test SVG. The test simulates
+stationary GPS noise, a change in accuracy, movement, three hide/resume cycles
+and a return to 2D. Add `--soak` for three walking laps across a sky update.
+Draw counts measure rendering work. To measure battery drain, repeat the same
+walk on the same phone with matched brightness, lens, distance and connectivity
+and compare the phone's battery usage over equal durations.
 
 ## Landscape style
 
