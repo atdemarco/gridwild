@@ -136,7 +136,7 @@ async function ensureGridWildHerePanelLoaded() {
     new URLSearchParams(window.location.search).get("presence3d") === "off"
       ? null : loadGridWildScript("js/gw-here-presence.js").catch(() => null),
     loadGridWildScript("js/gw-here-svg.js"),
-    new URLSearchParams(window.location.search).get("here3d") === "webgl"
+    new URLSearchParams(window.location.search).get("here3d") !== "svg"
       ? loadGridWildScript("js/gw-here-webgl.js").catch(() => null)
       : null,
     loadGridWildScript("js/gw-here-panel.js")

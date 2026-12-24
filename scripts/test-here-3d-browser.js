@@ -1,7 +1,8 @@
 // Optional mobile Chrome benchmark. Run from the repo root with playwright-core on NODE_PATH.
 // node scripts/test-here-3d-browser.js [baseline-commit]
 // Append --compare-world to ignore only the replaced avatar when comparing to Phase 2.
-// Append --webgl for accelerated terrain against the specified SVG baseline.
+// Benchmarks pin SVG for historical comparisons. --webgl tests the app default.
+// --renderer checks startup and fallback without instrumenting the Here panel.
 // --landscape compares the same backend across art revisions, checking
 // unchanged map overlays on flat terrain and avatar identity on slopes.
 // --coverage compares the explorer's projection while mapped extents change.
@@ -162,6 +163,11 @@ async function main() {
         ? r.continue()
         : r.abort()
     );
+    if (process.argv.includes("--renderer")) {
+      await require("./walk-simulator/test-here-renderer")(page, addr);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.route("**/" + file, (r) =>
       r.fulfill({
         contentType: "application/javascript",
@@ -171,7 +177,7 @@ async function main() {
     const params = new URLSearchParams();
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
-    if (webgl) params.set("here3d", "webgl");
+    if (!webgl) params.set("here3d", "svg");
     if (process.argv.includes("--no-presence")) params.set("presence3d", "off");
     if (process.argv.includes("--no-discovery")) params.set("discovery3d", "off");
     if (process.argv.includes("--no-features")) params.set("features3d", "off");

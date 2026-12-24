@@ -1,4 +1,4 @@
-// Optional Here terrain backend. One retained WebGL2 canvas, no animation loop.
+// Default Here terrain backend. One retained WebGL2 canvas, no animation loop.
 // The sky and interactive overlays share the original SVG camera and styling.
 /* global module, require */
 (function () {

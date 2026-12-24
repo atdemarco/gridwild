@@ -291,8 +291,8 @@ backend or rollback. Set `GW_SKY_PREVIEW` to a screenshot filename prefix.
    coordinate converter and the lookups for this frame.
 3. `GridWildHereSvg.render(world, view)` in `js/gw-here-svg.js` returns SVG markup.
    It handles projection, screen visibility, draw limits, depth order, sky colors,
-   labels and escaping. To try another renderer, use the same scene at
-   `drawHereViewport3d` and keep the SVG renderer as a fallback.
+   labels and escaping. By default `drawHereViewport3d` passes the same scene
+   to WebGL for terrain and heat, with SVG supplying the other layers.
 
 ## Conventions
 
@@ -330,11 +330,13 @@ limit redraw work. One outfit is retained at a time. North is a valid heading.
 With no reading the default angle shows the face. The old marker remains the
 fallback if the optional character script or portrait data is unavailable.
 
-## Optional mobile WebGL prototype
+## Phase 12G.1 · WebGL terrain by default
 
-Open `/?here3d=webgl` and tap Here. Opening the plain URL uses the
-default SVG renderer. The query parameter is local to the page and does not
-change account or device preferences. The optional module uses native WebGL 2.
+Here and full-screen 3D try native WebGL 2 on first use. The 2D HUD
+doesn't create a terrain context. Use `/?here3d=svg` to skip the WebGL
+module for this page only. Existing `/?here3d=webgl` links still work.
+To restore the previous default, change the `here3d` check in
+`js/gw-shell.js` from `!== "svg"` to `=== "webgl"`.
 No extra package, CDN request, background render loop or separate tile set is needed.
 
 `js/gw-here-webgl.js` draws a coarse terrain mesh and the grid in two instanced
@@ -348,12 +350,17 @@ One low-power context follows the active viewport. The drawing buffer is limited
 to 1.5× CSS resolution, one million pixels and 2,048 pixels per side. Camera-only
 gestures reuse the current world and vertex buffer. Settling, changing the map or
 receiving new data rebuilds the scene. Turning 3D off or closing Here releases the
-context. Missing WebGL support or context loss returns the page to SVG until reload.
+context. A missing module, unavailable context, rendering exception or context
+loss switches the page to SVG until reload.
+
+Run `node scripts/test-here-3d-browser.js --renderer` for startup and fallback
+checks. The other mobile browser benchmarks pin SVG for historical comparisons.
+Append `--webgl` to run them with the default renderer at device scale factor 3.
 
 ## Landscape style
 
-Illustrated Atlas is the default for both SVG and WebGL. Use `?here3d=webgl`
-for accelerated terrain. The optional `look` parameter selects `diorama`,
+Illustrated Atlas is the default for both SVG and WebGL.
+The optional `look` parameter selects `diorama`,
 `woodland` or `atlas` for the current page only.
 `gw-here-landscape.js` owns the lighting, terrain colors, materials
 and reusable tree silhouettes for both backends. The sun and moon come from
@@ -420,8 +427,8 @@ The extra strokes exclude the near portion and retain the original feature
 for inspection. Orbiting reuses the scene's samples and line geometry.
 
 Compare `http://localhost:8891/` with `http://localhost:8891/?distance3d=off`
-in the walking simulator. Append `&here3d=webgl` to the second URL or use
-`?here3d=webgl` on the first for accelerated terrain. Run
+in the walking simulator. For SVG, append `&here3d=svg` to the second URL
+and `?here3d=svg` to the first. Run
 `node scripts/test-here-3d-browser.js 4b27ee959 --coverage` with and without
 `--webgl`, or use `--near-only` in place of `--coverage` for a comparison
 against the previous SVG markup with the extension disabled.
@@ -503,7 +510,7 @@ when the page is hidden, or on exit. Reduced motion skips interpolation and
 animated steps. No new GPS watch is installed.
 
 For a local preview run `npm run dev:walk` and open `http://localhost:8891/`.
-Hold W or an arrow key to walk. Use `?here3d=webgl` to try accelerated terrain.
+Hold W or an arrow key to walk. Use `?here3d=svg` to compare the fallback.
 Run `node scripts/test-here-3d-browser.js --walking` with Chrome and
 `playwright-core` on the module path, optionally adding `--webgl`.
 Use `?walk3d=off` to compare against the previous camera on either renderer.
@@ -625,7 +632,7 @@ coverage and the sky when entering and restoring full-screen mode.
 Append `--webgl` to test at device scale factor 3 and time consecutive camera
 movements on the GPU terrain backend. It also checks rotation and forced
 context loss. Desktop emulation cannot establish phone frame rate or energy use.
-Before changing the default, check a physical phone in portrait and landscape,
+For field validation, check a physical phone in portrait and landscape,
 pinch and orbit at several zooms, switch modes, background and resume, and
 compare sustained frame times, thermal behavior and battery drain against SVG.
 
