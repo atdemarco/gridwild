@@ -22,7 +22,8 @@
     Aves: "Birds",
     Mammalia: "Mammals"
   };
-  const cutoff = 0.8;
+  const tentativeCutoff = 0.6;
+  const standardCutoff = 0.8;
   async function installed() {
     if (!(await window.caches.has(cacheName))) return false;
     const keys = await (await window.caches.open(cacheName)).keys();
@@ -74,6 +75,7 @@
       style.textContent = `
         .gw-photo-id { margin-top:8px; display:flex; gap:7px; flex-wrap:wrap; align-items:center; font-size:12px; line-height:1.4; color:#efe6d3; }
         .gw-photo-id [role=status] { flex:1 1 105px; }
+        .gw-photo-id [role=status] strong { display:block; color:#ffe082; }
         .gw-photo-id img { width:40px; height:40px; border-radius:8px; object-fit:cover; }
         .gw-photo-id .gw-obs-btn { color:#ffe082; background:#ffe08210; }
         .gw-photo-id .primary { background:#ffe082; color:#21301f; }
@@ -189,15 +191,16 @@
         const [group, score] = await predict(await getPhoto(), signal);
         if (signal.aborted) return;
         const elapsed = ((window.performance.now() - start) / 1000).toFixed(1) + " s";
-        if (!Object.hasOwn(labels, group) || !(score >= cutoff)) {
+        if (!Object.hasOwn(labels, group) || !(score >= tentativeCutoff)) {
           show(
             "Uncertain · " + elapsed + ". Try zooming in on the subject.",
             button("Dismiss", reset)
           );
           return;
         }
+        const tentative = score < standardCutoff;
         show(
-          "Possibly " + labels[group] + "? · " + elapsed,
+          (tentative ? "" : "Possibly ") + labels[group] + "? · " + elapsed,
           button(
             "Use " + labels[group],
             () => {
@@ -205,10 +208,15 @@
               select.value = group;
               select.dispatchEvent(new Event("change", { bubbles: true }));
             },
-            "gw-obs-btn primary"
+            tentative ? "gw-obs-btn" : "gw-obs-btn primary"
           ),
           button("Dismiss", reset)
         );
+        if (tentative) {
+          const indicator = document.createElement("strong");
+          indicator.textContent = "Tentative";
+          status.prepend(indicator);
+        }
       } catch {
         if (job !== controller) return;
         show(

@@ -39,7 +39,9 @@ two similar walks with and without suggestions. Record time, starting and
 ending battery percentage, number of attempts, failures and response times.
 Desktop mobile emulation cannot measure this.
 
-The editor uses a tentative suggestion at a group score of 0.80 or above.
+The editor marks supported groups scoring at least 0.60 and below 0.80 as
+**Tentative**. Higher scores get the standard suggestion. Lower scores and
+the catch-all Other class show **Uncertain**. These scores are uncalibrated.
 Only Use changes the existing manual selector. Save and Submit retain their
 normal behavior. The editor sends only the selected local photo to a dedicated
 worker and terminates it on completion, cancellation or editor replacement.

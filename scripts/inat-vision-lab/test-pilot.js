@@ -65,7 +65,7 @@ async function run() {
       await page.locator("#gwObsDetailsTab").click();
     };
     await open();
-    const images = ["5.jpg", "6.png"].map(
+    const images = ["5.jpg", "3.jpg", "0.jpg"].map(
       (file) =>
         "data:image/" +
         (file.endsWith("jpg") ? "jpeg" : "png") +
@@ -120,6 +120,7 @@ async function run() {
     } else await click("Suggest ID");
     await click("Download & suggest");
     await page.getByText("Use Mammals", { exact: true }).waitFor({ timeout: 45000 });
+    assert.equal(await page.locator(".gw-photo-id strong").count(), 0);
     assert.equal(await manual(), "Fungi");
     assert.equal(downloads().filter((url) => url.includes("?install=1")).length, 7);
     console.log("Opt-in pack, manual choice preserved", downloads());
@@ -143,11 +144,31 @@ async function run() {
     await page.locator("#gwObsDetailsTab").click();
     await click("Suggest ID");
     await page.getByText(/Uncertain ·/).waitFor({ timeout: 45000 });
+    assert.equal(
+      await page.locator(".gw-photo-id").getByRole("button", { name: /^Use / }).count(),
+      0
+    );
     console.log(await page.locator(".gw-photo-id [role=status]").innerText());
     assert.equal(await manual(), "Plantae");
     console.log(
       "Offline restart, cancel, manual override, second photo and uncertain result passed"
     );
+    await page.locator("#gwObsPhotoTab").click();
+    await page.locator('[data-photo-id="test2"]').click();
+    await page.locator("#gwObsDetailsTab").click();
+    await page.locator("#gwObsKingdom").selectOption("Unknown");
+    await click("Suggest ID");
+    await page.getByText("Tentative", { exact: true }).waitFor({ timeout: 45000 });
+    assert.equal(await manual(), "Unknown");
+    await page.screenshot({ path: "results/tentative.png" });
+    await click("Dismiss");
+    assert.equal(await manual(), "Unknown");
+    await click("Suggest ID");
+    await page.getByText("Tentative", { exact: true }).waitFor({ timeout: 45000 });
+    await click("Use Plants");
+    assert.equal(await manual(), "Plantae");
+    assert.equal(await page.locator(".gw-photo-id strong").count(), 0);
+    console.log("Offline tentative Plants, dismissal and explicit acceptance passed");
     await page.locator("#gwObsPhotoTab").click();
     await page.locator('[data-photo-id="test0"]').click();
     await page.locator('[data-photo-tool="lighter"]').click();
@@ -170,7 +191,7 @@ async function run() {
     await page.locator("#gwObsEditorCard").waitFor({ state: "detached" });
     const saved = await page.evaluate(() => window.GridWildDraftObservations.getDraft("pilot"));
     assert.equal(saved.suggestedId.kingdom, "Mammalia");
-    assert.equal(saved.photos.length, 3);
+    assert.equal(saved.photos.length, images.length + 1);
     assert.equal(saved.notes, "Field test");
     console.log("Edited photo, explicit acceptance, removal and offline save passed");
   } catch (e) {
