@@ -646,6 +646,8 @@
     const sender = playerName(row.sender);
     const recipient = playerName(row.recipient);
     const party = row.party?.name || row.payload?.party_name || "party";
+    if (row.type === "vista_share")
+      return [`Vista from ${sender}`, row.payload?.title || "Shared view"];
 
     if (row.status === "declined") {
       if (row.type === "friend_request")
@@ -729,8 +731,9 @@
       `;
     }
 
-    if (row.status === "declined") {
+    if (row.status === "declined" || row.type === "vista_share") {
       return `
+        ${row.type === "vista_share" ? `<button class="gw-player-inbox-action" type="button" data-gw-vista-mail="${esc(row.vista_snapshot_id)}">Open Vista</button>` : ""}
         <button class="gw-player-inbox-action" type="button" data-gw-interaction-response="dismiss" data-interaction-id="${esc(row.id)}">
           Dismiss
         </button>
@@ -821,7 +824,7 @@
     return `
       <div class="gw-player-inbox-item">
         <div class="gw-player-inbox-item-title">Inbox clear</div>
-        <div class="gw-player-inbox-item-copy">Chat, party, and quest assignments will appear here.</div>
+        <div class="gw-player-inbox-item-copy">Vistas, chats, party invites and quest assignments will appear here.</div>
       </div>
     `;
   }
@@ -1004,6 +1007,15 @@
       } else {
         toast("Account tools are still loading.");
       }
+    });
+
+    root.querySelectorAll("[data-gw-vista-mail]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (!window.GridWildVistas) return toast("Vistas is unavailable.");
+        inboxOpen = false;
+        renderHud();
+        window.GridWildVistas.openMail(button.dataset.gwVistaMail);
+      });
     });
 
     root.querySelectorAll("[data-gw-interaction-response]").forEach((button) => {

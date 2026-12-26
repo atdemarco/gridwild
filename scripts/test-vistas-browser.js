@@ -274,6 +274,67 @@ async function test() {
     console.log(
       "Saved and reopened 2D and 3D, edited metadata, returned, restored filters across reload"
     );
+    // Move the camera after opening. The link and mail must restore the saved revision.
+    await set({ ...actual, bearing: 210, lat: actual.lat + 0.001 });
+    await page.waitForFunction(
+      () => window.GridWildHerePanel.getSurveyCamera()?.headingDeg === 210
+    );
+    await page.locator("#gwVistaNotice [data-v=share]").tap();
+    const panel = page.locator("#gwVistaShare");
+    await panel.locator("input[type=search]").fill("bo");
+    await panel.locator("select").selectOption(bob);
+    await shot("share");
+    await panel.locator("button[type=submit]").tap();
+    await panel.getByText("Sent to @bob.").waitFor();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await panel.locator("[data-create]").tap();
+    await panel.locator("[readonly]").waitFor();
+    const urlText = await panel.locator("[readonly]").inputValue();
+    const sharedUrl = new URL(urlText);
+    assert.equal(sharedUrl.searchParams.get("snapshot"), "1");
+    for (const [name, scheme] of [
+      ["email", "mailto:"],
+      ["text", "sms:"]
+    ]) {
+      const href = await panel.locator("[data-" + name + "]").getAttribute("href");
+      assert.ok(href.startsWith(scheme) && decodeURIComponent(href).includes(urlText));
+    }
+    assert.ok(
+      await panel.evaluate(
+        (el) =>
+          el.querySelector("[data-copy]").getBoundingClientRect().bottom <=
+          el.getBoundingClientRect().bottom + 1
+      )
+    );
+    await shot("share-links");
+    assert.equal(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+    await panel.locator("[data-close]").tap();
+    await page.locator("#gwVistaNotice [data-v=run]").waitFor();
+    await page.close();
+    await launch(null, sharedUrl.search);
+    await page.waitForSelector("#gwVistaNotice [data-v=run]");
+    await page.waitForFunction(
+      () => window.GridWildHerePanel.getSurveyCamera()?.headingDeg === 133
+    );
+    assert.ok(Math.abs((await get()).lat - actual.lat) < 0.00001);
+    await page.close();
+    await launch(bob);
+    const mail = (await db.db.query("select * from player_interactions where type='vista_share'"))
+      .rows;
+    assert.equal(mail.length, 1);
+    await page.evaluate(async (notifications) => {
+      window.GridWildAPI.getSessionToken = () => "simulated";
+      window.GridWildAPI.getPlayerInteractions = async () => ({ notifications });
+      await window.GridWildPlayerInteractions.refresh();
+    }, mail);
+    await page.locator("[data-gw-inbox-toggle]").first().tap();
+    await page.locator("[data-gw-vista-mail]").tap();
+    await page.waitForFunction(
+      () => window.GridWildHerePanel.getSurveyCamera()?.headingDeg === 133
+    );
+    assert.equal(await page.locator("#gwVistaNotice [data-v=share]").count(), 0);
+    assert.equal((await get()).lens, actual.lens);
+    console.log("Shared the original camera by email/text link and recipient-only GridWild inbox");
     await page.close();
     await launch(bob, "?vista=" + first.id);
     await page.waitForSelector("#gwVistaNotice [data-v=run]");

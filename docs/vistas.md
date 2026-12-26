@@ -28,3 +28,15 @@ npm.cmd run test:vistas:browser
 ```
 
 The tests run the SQL migration in disposable Postgres with a minimal account fixture, an in-memory storage adapter and simulated sessions. The browser test runs against the walking simulator. Setting `GW_WALK_MAP=1` switches to a public map tile smoke test. Set `GW_SCREENSHOTS=1` to write previews under `.netlify`.
+
+## Sharing a fixed view
+
+Apply `supabase/migrations/20261226010000_vista_sharing.sql` after the Vistas and party invitations migrations. Deploy the inbox, Vistas scripts and Netlify functions together. This extends the existing player interaction types and reuses the friends and username directory. No new polling or photo storage is required.
+
+Share uses the revision that was opened or selected in the gallery. The server freezes the original title, creator name, description and camera and layer settings. Underlying map data and lighting can still change. If the revision has changed before the first share, reopen the Vista to share the updated version. A later edit leaves already shared snapshots unchanged.
+
+- GridWild mail goes to one signed-in explorer. They can use Open Vista from the inbox until they dismiss it. Mail access checks the recipient and blocks in either direction. Duplicate pending mail is suppressed. Mail IDs cannot act as external links.
+- Email, text and copy use an unlisted link in the form `/?vista=<random-token>&snapshot=1`. Anyone with this link can view and forward the snapshot, including its exact location. Creating a link keeps a private original out of Community. Older public `?vista=<id>` links still open the current public record.
+- The owner can use **Stop sharing previous snapshots** to revoke all links and inbox entries for a Vista. Deleting the source or switching a public Vista to private also revokes snapshots. Content already seen or copied cannot be recalled.
+
+The local tests cover the SQL permissions, blocks, revocation, edits, original camera restoration, guest links and inbox delivery. They inspect the email and SMS drafts without sending any real messages.

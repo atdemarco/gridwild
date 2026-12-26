@@ -13,13 +13,31 @@ async function fixture() {
   await db.exec(`create schema storage;
  create table storage.buckets(id text primary key,name text,public boolean,file_size_limit integer,allowed_mime_types text[]);
  create table public.players(id uuid primary key, display_name text, archetype text default 'naturalist',color text default 'fern');
- create table public.gridwild_accounts(player_id uuid primary key);
+ create table public.gridwild_accounts(player_id uuid primary key, username text);
+ create table parties(id uuid primary key);
+ create table party_members(party_id uuid,player_id uuid,joined_at timestamptz);
+ create table gridwild_inat_connections(player_id uuid primary key,inat_user_id bigint);
  create role anon; create role authenticated; create role service_role bypassrls;
  grant select on public.players to service_role;
  insert into players(id,display_name) values ('${alice}','Alice'),('${bob}','Bob');
- insert into gridwild_accounts select id from players;`);
+ insert into gridwild_accounts select id,lower(display_name) from players;`);
+  await db.exec(
+    fs
+      .readFileSync("netlify/schema/player_interactions.sql", "utf8")
+      .replace("create extension if not exists pgcrypto;", "")
+  );
+  await db.exec(
+    fs.readFileSync("supabase/migrations/20261216000000_party_invitations.sql", "utf8")
+  );
+  await db.exec("grant select,insert,update,delete on all tables in schema public to service_role");
   await db.exec(fs.readFileSync("supabase/migrations/20261226000000_vistas.sql", "utf8"));
+  await db.exec(fs.readFileSync("supabase/migrations/20261226010000_vista_sharing.sql", "utf8"));
   await db.exec("set role authenticated");
+  await assert.rejects(db.query("select * from public.vista_snapshots"), /permission denied/);
+  await assert.rejects(
+    db.query("select public.gridwild_vista_share(null,'snapshot','{}')"),
+    /permission denied/
+  );
   await assert.rejects(db.query("select * from public.vistas"), /permission denied/);
   await assert.rejects(
     db.query("select public.gridwild_vistas(null,'list','{}')"),
@@ -44,7 +62,8 @@ async function fixture() {
       })
     },
     async rpc(name, { p_player, p_action, p }) {
-      const result = await db.query("select public.gridwild_vistas($1,$2,$3) as data", [
+      assert.ok(["gridwild_vistas", "gridwild_vista_share"].includes(name));
+      const result = await db.query(`select public.${name}($1,$2,$3) as data`, [
         p_player,
         p_action,
         JSON.stringify(p)
@@ -52,7 +71,7 @@ async function fixture() {
       return result.rows[0];
     }
   };
-  return { run: (player, data) => handle(api, player, data), files, close: () => db.close() };
+  return { db, run: (player, data) => handle(api, player, data), files, close: () => db.close() };
 }
 module.exports = { fixture, alice, bob };
 if (require.main === module)
@@ -164,6 +183,84 @@ if (require.main === module)
         const end = await run(null, { action: "list", scope: "newest", offset: 12 });
         assert.equal(end.more, false);
         assert.equal(new Set([...page.items, ...end.items].map((i) => i.id)).size, 15);
+      } finally {
+        await close();
+      }
+    }
+  );
+
+if (require.main === module)
+  require("node:test")(
+    "Shared revisions, inbox privacy, deduplication and revocation",
+    async () => {
+      const { run, db, close } = await fixture();
+      try {
+        const save = {
+          action: "save",
+          title: "Original",
+          description: "The original view",
+          place: "Park",
+          auto: "Park",
+          view: { version: 1, lat: 39, lng: -77, zoom: 18, mode: "2d" }
+        };
+        const row = (await run(alice, save)).items[0];
+        const source = { id: row.id, revision: row.updated_at };
+        const mail = { action: "mail", recipient: bob, ...source };
+        const link = { action: "link", ...source };
+        const recipients = { action: "recipients", term: "bo" };
+        const inbox = async () =>
+          (await db.query("select * from player_interactions where type='vista_share'")).rows;
+        const snapshot = (player, id) =>
+          run(player, { action: "snapshot", id }).then((r) => r.items[0]);
+        assert.deepEqual((await run(alice, recipients)).items, [{ id: bob, username: "bob" }]);
+        await assert.rejects(run(null, mail));
+        await assert.rejects(run(bob, link));
+        await assert.rejects(run(alice, { ...mail, recipient: alice }));
+        await db.query("insert into player_blocks values($1,$2)", [bob, alice]);
+        assert.equal((await run(alice, recipients)).items.length, 0);
+        await assert.rejects(run(alice, mail));
+        await db.query("delete from player_blocks");
+        assert.ok((await run(alice, mail)).sent);
+        assert.equal((await run(alice, mail)).sent, false);
+        const [msg] = await inbox();
+        assert.equal(msg.recipient_player_id, bob);
+        const mid = msg.vista_snapshot_id;
+        assert.equal((await snapshot(bob, mid)).forwardable, false);
+        await assert.rejects(snapshot(null, mid));
+        await assert.rejects(snapshot(alice, mid));
+        await assert.rejects(run(bob, { action: "link", snapshot: mid }));
+        const { token } = await run(alice, link);
+        assert.notEqual(token, mid);
+        assert.equal(token, (await run(alice, link)).token);
+        await assert.rejects(snapshot(null, mid));
+        assert.equal((await run(null, { action: "list", scope: "newest" })).items.length, 0);
+        const edited = (
+          await run(alice, {
+            ...save,
+            ...source,
+            title: "Edited",
+            view: { ...save.view, zoom: 16 }
+          })
+        ).items[0];
+        await assert.rejects(run(alice, link));
+        assert.equal((await snapshot(null, token)).title, "Original");
+        assert.deepEqual((await snapshot(bob, mid)).view_state, row.view_state);
+        await assert.rejects(run(bob, { action: "revoke", id: row.id }));
+        await run(alice, { action: "revoke", id: row.id });
+        await assert.rejects(snapshot(null, token));
+        assert.equal((await inbox()).length, 0);
+        const pub = (
+          await run(alice, {
+            ...save,
+            id: row.id,
+            revision: edited.updated_at,
+            visibility: "public"
+          })
+        ).items[0];
+        const second = (await run(bob, { ...link, revision: pub.updated_at })).token;
+        assert.equal((await snapshot(null, second)).forwardable, true);
+        await run(alice, { ...save, id: row.id, revision: pub.updated_at, visibility: "private" });
+        await assert.rejects(snapshot(null, second));
       } finally {
         await close();
       }

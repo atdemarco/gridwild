@@ -229,6 +229,7 @@ exports.handler = async function (event) {
     }
 
     if (response !== "dismiss") {
+      if (row.type === "vista_share") throw httpError(400, "Vista mail can only be dismissed.");
       if (!isRecipient) {
         throw httpError(403, "Only the recipient can respond to this request.");
       }

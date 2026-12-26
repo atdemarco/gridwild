@@ -340,3 +340,130 @@
     transition: none;
   }
 }
+
+#gwVistaNotice .vs-notice-buttons {
+  position: sticky;
+  bottom: 0;
+  background: #231d18;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+#gwVistaNotice .vs-notice-buttons [data-v="run"] {
+  margin: 0;
+  flex: 1 1 auto;
+}
+#gwVistaNotice [data-v="share"],
+#gwVistaShare .vs-primary {
+  background: linear-gradient(#ffe6a1, #edc468);
+  color: #302416;
+}
+#gwVistaShare {
+  box-sizing: border-box;
+  width: min(420px, 94vw);
+  max-height: 90dvh;
+  padding: 16px;
+  border: 1px solid #c39c57;
+  border-radius: 22px;
+  background: radial-gradient(ellipse at top left, #423426, #231d18 65%);
+  color: #f6ecd9;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  color-scheme: dark;
+  box-shadow: 0 16px 60px #110c0a77;
+}
+#gwVistaShare::backdrop {
+  background: #150f0ab3;
+}
+#gwVistaShare [hidden] {
+  display: none;
+}
+#gwVistaShare header,
+#gwVistaShare .vs-link-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#gwVistaShare h2,
+#gwVistaShare h3 {
+  margin: 0;
+  color: #ffe19d;
+}
+#gwVistaShare h2 {
+  font-size: 21px;
+}
+#gwVistaShare h3 {
+  font-size: 16px;
+}
+#gwVistaShare p {
+  font-size: 13px;
+  color: #e0cfb2;
+  margin: 6px 0 10px;
+}
+#gwVistaShare section {
+  border-top: 1px solid #d8b46c52;
+  margin-top: 14px;
+  padding-top: 12px;
+}
+#gwVistaShare label {
+  display: block;
+  font-weight: 600;
+  margin-top: 8px;
+  font-size: 13px;
+}
+#gwVistaShare :is(button, input, select, a) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: 1px solid #d8b46c69;
+  border-radius: 12px;
+  background: #372d23;
+  color: #ffe19d;
+  font:
+    bold 14px/1.4 system-ui,
+    sans-serif;
+  padding: 9px;
+  cursor: pointer;
+  text-decoration: none;
+  text-align: center;
+}
+#gwVistaShare :is(input, select) {
+  margin-top: 4px;
+  text-align: left;
+  background: #171310;
+  color: #fff4e3;
+  font-size: 16px;
+  font-weight: 400;
+}
+#gwVistaShare [readonly] {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+#gwVistaShare [data-close] {
+  width: 42px;
+  font-size: 18px;
+  border-radius: 50%;
+  padding: 0;
+}
+#gwVistaShare [role="status"]:not(:empty) {
+  margin-top: 8px;
+  color: #ffe19d;
+}
+#gwVistaShare :disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+#gwVistaShare a {
+  display: grid;
+  place-content: center;
+}
+#gwVistaShare :focus-visible {
+  outline: 2px solid #ffe19d;
+  outline-offset: 1px;
+}

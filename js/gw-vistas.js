@@ -86,20 +86,36 @@
     note.replaceChildren();
     note.onclick = null;
   });
-  function notice(title, detail = "", action, run, ms = 4800) {
+  function notice(title, detail = "", action, run, ms = 4800, vista = null) {
     clearTimeout(noticeTimer);
     note.hidden = false;
+    note.scrollTop = 0;
     note.innerHTML =
       btn("dismiss", "×", "vs-x") +
       "<strong>" +
       esc(title) +
       "</strong>" +
       (detail ? "<p>" + esc(detail) + "</p>" : "") +
-      (action ? btn("run", action) : "");
+      (action
+        ? '<div class="vs-notice-buttons">' +
+          btn("run", action) +
+          (vista ? btn("share", "Share") : "") +
+          "</div>"
+        : "");
     note.querySelector(".vs-x").setAttribute("aria-label", "Dismiss");
     note.onclick = (e) => {
       const cmd = e.target.closest("button")?.dataset.v;
       if (!cmd) return;
+      if (cmd === "share") {
+        clearTimeout(noticeTimer);
+        const previous = note.onclick;
+        return share(vista, () => {
+          if (note.onclick === previous && !note.hidden)
+            noticeTimer = setTimeout(() => {
+              note.hidden = true;
+            }, ms);
+        });
+      }
       note.hidden = true;
       if (cmd === "run") perform(run);
     };
@@ -309,13 +325,14 @@
           ["update", "Update with current view"],
           ["refresh", "Refresh thumbnail"],
           ["copy", "Duplicate"],
-          ["share", "Share link"],
+          ["share", "Share"],
+          ["revoke", "Stop sharing previous snapshots"],
           ["delete", "Delete"]
         ]
       : [
           ["bookmark", row.bookmarked ? "Remove bookmark" : "Bookmark"],
           ["copy", "Save a copy"],
-          ["share", "Share link"],
+          ["share", "Share"],
           ["profile", "View creator"],
           ["report", "Report Vista"]
         ];
@@ -384,7 +401,7 @@
     const publicView = body.querySelector("[name=visibility]")?.value === "public";
     body.querySelector(".vs-access").textContent = publicView
       ? "Anyone can open this exact map location and see your explorer name. Check for sensitive places before publishing."
-      : "Only you can see this Vista.";
+      : "This Vista stays out of Community. Use Stop sharing to revoke previously shared snapshots.";
     body.querySelector("[data-v=save]").textContent =
       editor.kind === "update"
         ? publicView
@@ -414,7 +431,7 @@
     notice(
       saved.visibility === "private" ? "Vista saved privately" : "Vista published",
       saved.title,
-      saved.visibility === "public" ? "Share link" : null,
+      "Share",
       () => share(saved)
     );
   }
@@ -469,12 +486,12 @@
       7500
     );
   }
-  async function visit(id, shared = false) {
+  async function visit(id, shared = false, snapshot = false) {
     const current = revision;
-    const { items } = await api("get", { id });
+    const { items } = await api(snapshot ? "snapshot" : "get", { id });
     if (!shared && current !== revision) return;
     const row = items[0];
-    if (!row || (shared && row.visibility !== "public"))
+    if (!row || (shared && !snapshot && row.visibility !== "public"))
       throw new Error("This shared Vista is no longer available.");
     const previous = hud.capture();
     const personal = window.__gwFilters?.onlyMe;
@@ -490,26 +507,12 @@
         row.description,
       "Return to previous view",
       () => hud.restore(previous, personal),
-      20000
+      20000,
+      !snapshot || row.forwardable ? row : null
     );
   }
-  async function share(row) {
-    if (row.visibility !== "public") return edit(row, "publish");
-    const link = new URL("/", location.origin);
-    link.searchParams.set("vista", row.id);
-    if (navigator.share) {
-      try {
-        return await navigator.share({ title: row.title, url: link.href });
-      } catch (err) {
-        if (err.name === "AbortError") return;
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(link.href);
-      notice("Vista link copied");
-    } catch {
-      notice("Copy this link", link.href, null, null, 20000);
-    }
+  function share(row, onClose) {
+    window.GridWildVistaShare.open(row, { api, logged, login, onClose });
   }
   async function action(cmd, row) {
     switch (cmd) {
@@ -560,11 +563,22 @@
       case "profile":
         close();
         return window.GridWildAvatarInspection.openPlayer(row.player_id);
+      case "revoke":
+        return show(
+          "<h3>Stop sharing snapshots?</h3><p>All snapshot links and inbox messages for this Vista will stop working. Its Community visibility will stay the same.</p>" +
+            btn("back", "Cancel") +
+            btn("confirm-revoke", "Stop sharing", "vs-danger")
+        );
+      case "confirm-revoke":
+        await api("revoke", { id: row.id });
+        if (shown()) gallery();
+        notice("Snapshot links and mail removed");
+        break;
       case "delete":
         return show(
           "<h3>Delete " +
             esc(row.title) +
-            "?</h3><p>This removes the saved view and its thumbnail. This cannot be undone.</p>" +
+            "?</h3><p>This removes the saved view, thumbnail, shared links and Vista mail. This cannot be undone.</p>" +
             btn("back", "Cancel") +
             btn("remove", "Delete Vista", "vs-danger")
         );
@@ -611,13 +625,21 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && shown()) close();
   });
+  window.GridWildVistas = {
+    openMail(id) {
+      return perform(async () => {
+        await window.ensureGridWildHerePanelLoaded();
+        await visit(id, true, true);
+      });
+    }
+  };
   const linked = new URLSearchParams(location.search).get("vista");
   if (linked !== null) {
     const start = () =>
       perform(async () => {
         if (!/^[a-f0-9-]{36}$/i.test(linked)) throw new Error("This Vista link is invalid.");
         await window.ensureGridWildHerePanelLoaded();
-        await visit(linked, true);
+        await visit(linked, true, new URLSearchParams(location.search).get("snapshot") === "1");
       });
     if (window.__gwState?.bootstrapReady) start();
     else window.addEventListener("gwBootstrapReady", start, { once: true });

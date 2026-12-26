@@ -33,13 +33,15 @@ function jpeg(url) {
 async function handle(db, player, body) {
   const action = body.action;
   const bucket = db.storage.from("gridwild-vistas");
-  const rpc = async (op, p) => {
-    const { data, error } = await db.rpc("gridwild_vistas", { p_player: player, p_action: op, p });
+  const rpc = async (op, p, name = "gridwild_vistas") => {
+    const { data, error } = await db.rpc(name, { p_player: player, p_action: op, p });
     if (error) throw error;
     if (!data)
       throw httpError(404, "This Vista is unavailable or has changed. Refresh the gallery.");
     return data;
   };
+  const share = (p) => rpc(action, p, "gridwild_vista_share");
+  if (action === "snapshot") return share({ id: id(body.id) });
   async function download(path) {
     if (!path) return null;
     try {
@@ -84,6 +86,23 @@ async function handle(db, player, body) {
     return { items: items.slice(0, 12), more: items.length > 12 };
   }
   if (!player) throw httpError(403, "Log in to GridWild to save and manage Vistas.");
+  if (action === "recipients") {
+    const term = text(body.term, 64).replace(/^@/, "");
+    if (term && term.length < 2) throw httpError(400, "Enter at least two characters.");
+    return share({ term });
+  }
+  if (action === "revoke") return share({ id: id(body.id) });
+  if (action === "mail" || action === "link") {
+    const source = body.snapshot
+      ? { snapshot: id(body.snapshot) }
+      : { id: id(body.id), revision: text(body.revision, 50) };
+    if (!source.snapshot && !Number.isFinite(Date.parse(source.revision))) invalid();
+    if (action === "mail") source.recipient = id(body.recipient);
+    const result = await share(source);
+    if (result.error === "recipient") throw httpError(403, "This explorer is unavailable.");
+    if (result.error === "limit") throw httpError(429, "Wait a minute before sending more Vistas.");
+    return result;
+  }
   if (action === "bookmark") return rpc(action, { id: id(body.id), active: body.active === true });
   if (action === "report")
     return rpc(action, { id: id(body.id), reason: text(body.reason, 500) || invalid() });
