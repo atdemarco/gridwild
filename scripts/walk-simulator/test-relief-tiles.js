@@ -4,7 +4,8 @@
 const assert = require("node:assert/strict");
 const { coverage } = require("../plan-terrain-r2");
 module.exports = async function checkTiles(page) {
-  const real = process.argv.includes("--dem-sample");
+  const pilot = process.argv.includes("--dem-pilot");
+  const real = pilot || process.argv.includes("--dem-sample");
   const png = Buffer.from(
     await page.evaluate(() => {
       const canvas = document.createElement("canvas");
@@ -24,13 +25,22 @@ module.exports = async function checkTiles(page) {
     const file = new URL(r.request().url()).pathname.split("/us-v1/")[1];
     if (file === "coverage.json") {
       indices++;
+      if (pilot && !missing) {
+        const index = await fetch("https://assets.gridwild.com/terrain/pilot-v1/coverage.json");
+        assert.ok(index.ok);
+        return r.fulfill({ json: await index.json() });
+      }
       return missing ? r.fulfill({ status: 404 }) : r.fulfill({ json: manifest });
     }
     assert.match(file, /^terrarium\/(11|13)\/\d+\/\d+\.png$/);
     requests++;
     let body = png;
     if (real) {
-      const res = await fetch("https://s3.amazonaws.com/elevation-tiles-prod/" + file);
+      const res = await fetch(
+        (pilot
+          ? "https://assets.gridwild.com/terrain/pilot-v1/"
+          : "https://s3.amazonaws.com/elevation-tiles-prod/") + file
+      );
       assert.ok(res.ok);
       body = Buffer.from(await res.arrayBuffer());
     }
@@ -106,5 +116,5 @@ module.exports = async function checkTiles(page) {
   assert.equal(indices, 2);
   assert.equal(requests, previous);
   assert.equal(await page.evaluate(() => window.lastRelief.detailed), false);
-  console.log({ real, base, requests, offlineReload: true, missingRelease: true });
+  console.log({ real, pilot, base, requests, offlineReload: true, missingRelease: true });
 };

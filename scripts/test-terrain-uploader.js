@@ -1,0 +1,98 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { crc32, deflateSync } = require("node:zlib");
+const { retry, journal, store, upload, reconcile, parse } = require("./upload-terrain-r2");
+const { inventory, tiles, pilotIndex, validatePNG } = require("./terrain-release");
+function chunk(name, payload) {
+  const bytes = Buffer.alloc(12 + payload.length);
+  bytes.writeUInt32BE(payload.length);
+  bytes.write(name, 4);
+  payload.copy(bytes, 8);
+  bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+  return bytes;
+}
+const png = Buffer.concat([
+  Buffer.from("89504e470d0a1a0a", "hex"),
+  chunk("IHDR", Buffer.from("00000100000001000802000000", "hex")),
+  chunk("IDAT", deflateSync(Buffer.alloc(256 * 769))),
+  chunk("IEND", Buffer.alloc(0))
+]);
+test("pilot and national staging are isolated and read-only by default", () => {
+  assert(!parse([]).upload);
+  assert(!parse(["--stage-us"]).upload);
+  assert(!parse(["--upload"]).nation);
+  assert.throws(() => parse(["--jobs", "0"]));
+  assert.throws(() => parse(["--upload", "--verify", "--limit", "1"]));
+  const pilot = inventory();
+  assert.equal(new Set(tiles(pilot.rows)).size, 90);
+  assert.deepEqual(JSON.parse(pilotIndex(pilot)).rows, pilot.rows);
+  assert.throws(() => pilotIndex(inventory(true)));
+});
+test("reject incomplete or corrupt tiles", () => {
+  validatePNG(png);
+  assert.throws(() => validatePNG(png.subarray(0, -12)));
+  const bad = Buffer.from(png);
+  bad[44] ^= 1;
+  assert.throws(() => validatePNG(bad), /CRC/);
+});
+test("retry only transient failures and stop at six attempts", async () => {
+  let calls = 0;
+  const wait = async () => {};
+  await assert.rejects(
+    retry(() => {
+      calls++;
+      throw Object.assign(Error("busy"), { status: 503 });
+    }, wait)
+  );
+  assert.equal(calls, 6);
+  await assert.rejects(
+    retry(() => {
+      calls++;
+      throw Object.assign(Error("forbidden"), { status: 403 });
+    }, wait)
+  );
+  assert.equal(calls, 7);
+  assert.equal(
+    await retry(() => {
+      if (calls++ === 7) throw Object.assign(Error(), { code: "ECONNRESET" });
+      return 42;
+    }, wait),
+    42
+  );
+});
+test("resume skips completed work, recovers an unjournaled PUT and refuses conflicts", async (t) => {
+  const release = { prefix: "terrain/pilot-v1/", rows: { 11: { 50: [1, 4] } }, total: 4 };
+  const db = journal(":memory:", release);
+  t.after(() => db.close());
+  const objects = new Map();
+  const client = {
+    async send({ input: p }) {
+      if (p.Prefix) {
+        const list = [...objects].map(([Key, o]) => ({ Key, ETag: o.ETag, Size: o.ContentLength }));
+        return p.ContinuationToken
+          ? { Contents: list.slice(2) }
+          : { Contents: list.slice(0, 2), IsTruncated: true, NextContinuationToken: "2" };
+      }
+      if (!p.Body) return objects.get(p.Key);
+      assert.equal(p.IfNoneMatch, "*");
+      if (objects.has(p.Key)) throw Object.assign(Error("existing"), { status: 412 });
+      const ETag = '"' + Buffer.from(p.ContentMD5, "base64").toString("hex") + '"';
+      objects.set(p.Key, { ...p, ETag });
+      return { ETag };
+    }
+  };
+  const options = { client, release, db, jobs: 3, read: async () => ({ body: png }) };
+  const first = await upload({ ...options, limit: 1 });
+  assert.equal(first.created, 1);
+  const key = release.prefix + "terrarium/11/2/50.png";
+  await store(client, key, png);
+  const second = await upload(options);
+  assert.equal(second.skipped, 1);
+  assert.equal(second.recovered, 1);
+  assert.equal(second.created, 2);
+  assert.equal(await reconcile(client, release, db), 4);
+  assert.equal((await upload(options)).skipped, 4);
+  await assert.rejects(store(client, key, Buffer.from("other")), /Refusing/);
+  objects.delete(key);
+  await assert.rejects(reconcile(client, release, db), /Incomplete/);
+});

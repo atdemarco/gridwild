@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev:walk": "node scripts/walk-simulator/server.js",
+    "test:terrain-upload": "node scripts/test-terrain-uploader.js",
     "test:walk": "node --test scripts/walk-simulator/test.js",
     "test:walk:browser": "node scripts/walk-simulator/browser.js",
     "test:vistas": "node scripts/test-vistas.js",
