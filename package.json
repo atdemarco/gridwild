@@ -7,6 +7,8 @@
     "dev:walk": "node scripts/walk-simulator/server.js",
     "test:walk": "node --test scripts/walk-simulator/test.js",
     "test:walk:browser": "node scripts/walk-simulator/browser.js",
+    "test:vistas": "node scripts/test-vistas.js",
+    "test:vistas:browser": "node scripts/test-vistas-browser.js",
     "build:offline": "node scripts/build-offline.js",
     "test:offline": "node scripts/build-offline.js && node scripts/test-offline.js",
     "test:offline:browser": "node scripts/test-offline-browser.js",

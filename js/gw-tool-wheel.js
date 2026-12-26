@@ -108,6 +108,14 @@
     };
     stop();
     wake();
+    if (button?.hasAttribute("data-wheel-hold") && drag.canActivate && button.classList.contains("is-centered")) {
+      const gesture = drag;
+      gesture.timer = setTimeout(() => {
+        if (drag !== gesture || gesture.moving || document.hidden) return;
+        gesture.canActivate = false;
+        button.dispatchEvent(new CustomEvent("gwWheelHold"));
+      }, 650);
+    }
     (button || wheel).setPointerCapture(e.pointerId);
   }
   function move(e) {
@@ -129,6 +137,7 @@
     const cancelled = e.type !== "pointerup";
     if (!cancelled && (e.clientY !== drag.lastY || (!drag.moving && e.clientX !== drag.x))) move(e);
     const gesture = drag;
+    clearTimeout(gesture.timer);
     drag = null;
     wheel.classList.remove("is-dragging");
     if (cancelled) return snap(position);

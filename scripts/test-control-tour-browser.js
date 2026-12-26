@@ -87,6 +87,7 @@ async function run() {
       }
       for (const id of [
         "#gwHudViewSwitch",
+        "#gwVistas",
         "#gwHudSelectTool",
         "#gwFieldGuideBookBtn",
         "#gwOverviewShell",

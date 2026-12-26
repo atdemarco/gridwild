@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="css/gw-patch-banner.css" />
     <link rel="stylesheet" href="css/gw-paths.css" />
     <link rel="stylesheet" href="css/gw-tool-wheel.css" />
+    <link rel="stylesheet" href="css/gw-vistas.css" />
     <link rel="stylesheet" href="css/gw-id-key.css" />
     <link rel="stylesheet" href="css/gw-field-courses.css" />
     <link rel="stylesheet" href="css/gw-knowledge.css" />
@@ -650,6 +651,16 @@
     <div class="gw-backdrop" id="gwBackdrop"></div>
 
     <!-- ME sheet -->
+    <section class="gw-sheet" id="sheetVistas" aria-label="Vistas">
+      <div class="gw-sheet-card">
+        <div class="gw-sheet-header">
+          <div class="gw-sheet-title">Vistas<small>Saved map views</small></div>
+          <button class="gw-sheet-close" data-v="expand" aria-label="Expand Vistas">↕</button>
+          <button class="gw-sheet-close" data-close-sheet aria-label="Close Vistas">&times;</button>
+        </div>
+        <div class="gw-sheet-body"></div>
+      </div>
+    </section>
     <section class="gw-sheet" id="sheetMe">
       <div class="gw-sheet-card">
         <div class="gw-sheet-handle"></div>
@@ -1112,5 +1123,8 @@
     <script src="js/mobilepanels.js"></script>
     <script src="js/gw-shell.js"></script>
     <script src="js/gw-tool-wheel.js"></script>
+    <script src="js/gw-vista-state.js"></script>
+    <script src="js/gw-vista-map.js"></script>
+    <script src="js/gw-vistas.js"></script>
   </body>
 </html>

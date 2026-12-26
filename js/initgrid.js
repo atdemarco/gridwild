@@ -448,6 +448,7 @@ function restoreGridHeatStaleFrame(frame, reason) {
   gridHeatCtx.setTransform(1, 0, 0, 1, 0, 0);
   gridHeatCtx.clearRect(0, 0, gridHeatCanvas.width, gridHeatCanvas.height);
   gridHeatCtx.drawImage(frame.canvas, 0, 0, frame.width, frame.height, dx, dy, dw, dh);
+  gridHeatCanvas.gwPublicFrame = false;
   gridHeatCtx.restore();
 
   if (gridHeatLastRenderState) {
@@ -10469,6 +10470,9 @@ function renderGridHeatCanvas() {
   const pyriteEnabled = window.GridWildPyriteLake?.isEnabled?.() === true;
   const coarseHeatEnabled = isCoarseHeatEnabled();
   const pmtilesGate = getPMTilesHeatGateState();
+  // A private or stale canvas can outlive a filter change for several frames.
+  gridHeatCanvas.gwPublicFrame = !pyriteEnabled && !window.__gwFilters?.onlyMe &&
+    !window.__gwState?.showFog && !window.__gwState?.dynamicINatEnabled;
   const pmtilesHeatEnabled = pmtilesGate.allowed;
   const staticCountsReady = counts instanceof Map;
   const hasStaticCounts = staticCountsReady && counts.size > 0;

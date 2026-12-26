@@ -2365,6 +2365,7 @@
       questBounds: immersive && navigation && !selectedContext ? groundBounds : null,
       niches: lightweightMotion ? [] : overlappingNiches(renderBounds, features)
     });
+    world.privateHeat = !!(window.__gwFilters?.onlyMe || window.GridWildPyriteLake?.isEnabled?.());
     if (showHeat && balanceHeat) world.heatLight = window.GridWildHereLandscape.heatLight(world.sky);
     if (layers) world.layers = layers.prepare(world, flags, showHeat);
     world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, latitude, refineRoads);
@@ -2454,7 +2455,10 @@
     const manualZoom = clamp(hereMap3dZoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
     const pitchDeg = hereCameraPitch(hereOverviewTilt(manualZoom));
     // The HUD scale is already bounded. Only a deliberate zoom-out adds tilt.
-    const zoom = manualZoom / hudFov.scale;
+    const composition = immersive && vistaFrame && !window.__gwState?.lockToLocation &&
+      hereLeafletMap().getZoom() === vistaFrame.zoom && manualZoom === vistaFrame.cameraZoom
+      ? vistaFrame : null;
+    const zoom = composition?.effectiveZoom ?? manualZoom / hudFov.scale;
     const screenScale = immersive ? Math.min(window.innerWidth / w, window.innerHeight / h) : null;
     const view = { w, h, headingDeg, pitchDeg, zoom, fovDeg: HERE_3D_CAMERA.fovDeg, classicBuildings, optimizeCamera, screenScale };
     if (adaptFraming && immersive && w > h) {
@@ -2466,15 +2470,26 @@
       // Keep the explorer's feet above the camera button on short screens.
       view.targetRatio = clamp(1 - 119 / window.innerHeight, 0.5, 0.62);
     }
+    if (composition) {
+      // Preserve projection depth even when the original framing came from
+      // a selection. Do not recreate the selection or change the tile budget.
+      const last = composition.span - 1;
+      view.cameraBounds = { minIx: 0, maxIx: last, minIy: 0, maxIy: last };
+      if (composition.width === window.innerWidth && composition.height === window.innerHeight) {
+        view.fovDeg = composition.fov;
+        view.targetRatio = composition.targetRatio;
+      }
+    }
     return view;
   }
 
   // The optional backend owns one context across inset, expanded and immersed views.
   let terrainRenderer = null;
   let terrainScene = null;
-  // Keep only the rendered camera, including camera-only orbit frames. The
-  // survey editor takes a snapshot on open and never follows live GPS changes.
+  // Reference the current frame for on-demand postcards, including orbit frames.
+  // The survey editor still receives just the camera snapshot.
   let immersiveCamera = null;
+  let vistaFrame = null;
   function getSurveyCamera() {
     if (!hereMap3dImmersed || !immersiveCamera) return null;
     const { view, cameraCell, renderBounds } = immersiveCamera;
@@ -2483,6 +2498,11 @@
       center: gridPointToLatLng(focus.ix, focus.iy),
       headingDeg: view.headingDeg,
       pitchDeg: view.pitchDeg,
+      manualZoom: hereMap3dZoom,
+      basePitch: hereMap3dPitchDeg,
+      fovDeg: view.fovDeg,
+      span: view.cameraBounds ? view.cameraBounds.maxIx + 1 :
+        Math.max(renderBounds.maxIx - renderBounds.minIx, renderBounds.maxIy - renderBounds.minIy) + 1,
       zoom: view.zoom,
       targetRatio: view.targetRatio ?? 0.62,
       focalPx: (view.w * view.screenScale) / (2 * Math.tan(degToRad(view.fovDeg / 2))),
@@ -2626,7 +2646,7 @@
     }
     if (immersive && scene) {
       const { cameraCell, renderBounds } = scene.world;
-      immersiveCamera = { view: scene.view, cameraCell, renderBounds };
+      immersiveCamera = { view: scene.view, world: scene.world, cameraCell, renderBounds };
       window.GridWildOverviewMap?.showHereView?.(scene);
     }
     if (immersive && scene && !selection) scene.view.obstructions = window.GridWildHereObstructions;
@@ -3744,6 +3764,7 @@
   }
 
   function setHereMap3dImmersed(immersed, options = {}) {
+    vistaFrame = null;
     standalone3d = immersed === true && options.standalone === true;
     const next = standalone3d || (immersed === true && herePanelOpen);
     if (next !== hereMap3dImmersed) window.GridWildSelectionTool?.cancelDraft?.();
@@ -4216,6 +4237,7 @@
       hereMap3dYawOffsetDeg = normalizeHere3dYaw(next.yaw);
     }
     if (Object.prototype.hasOwnProperty.call(next, "zoom")) {
+      vistaFrame = null;
       hereMap3dZoom = clamp(next.zoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
       if (hereMap3dZoom >= HERE_3D_CAMERA.overviewStartZoom) hereOverviewAdjustment = null;
     }
@@ -5287,6 +5309,25 @@
       readGuideArea,
       surveyScene,
       getSurveyCamera,
+      getVistaScene: () => immersiveCamera,
+      restoreVistaCamera(view) {
+        if (paintSession) return false;
+        const enter = view.mode === "3d";
+        setHerePanelOpen(false, { refresh: false });
+        stopWalkCamera();
+        setHereMap3dImmersed(enter, { standalone: enter, refresh: false });
+        if (enter) {
+          vistaFrame = view.span ? view : null;
+          fieldMapYaw = view.bearing;
+          hereMap3dZoom = view.cameraZoom;
+          const tilt = hereOverviewTilt(view.cameraZoom);
+          hereMap3dPitchDeg = view.basePitch ?? clamp(view.pitch - tilt, 16, 78);
+          hereOverviewAdjustment = tilt ? { tilt, delta: view.pitch - hereMap3dPitchDeg - tilt } : null;
+          terrainScene = immersiveCamera = null;
+          scheduleHereMapOnlyRefresh(0);
+        } else releaseHereTerrain();
+        return true;
+      },
       refresh,
       scheduleRefresh,
       open: () => setHerePanelOpen(true),
@@ -5417,6 +5458,7 @@
       else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     document.getElementById("recenterFab")?.addEventListener("click", () => {
+      vistaFrame = null;
       if (!hereMap3dImmersed) return;
       const tool = window.GridWildSelectionTool;
       if (paintSession || tool.getSelection()) {
@@ -5433,6 +5475,8 @@
       if (document.hidden) {
         cancelHereHeat();
         interactions?.cancel();
+        if (vistaFrame && !window.__gwState?.lockToLocation && walkSession?.view)
+          fieldMapYaw = walkSession.view.headingDeg;
         stopWalkCamera();
       } else if (here3dActive()) {
         if (conservePower && herePanelOpen) scheduleRefresh(10);

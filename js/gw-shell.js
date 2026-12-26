@@ -4,6 +4,7 @@
 const gwBackdrop = document.getElementById("gwBackdrop");
 
 const sheets = {
+  vistas: document.getElementById("sheetVistas"),
   me: document.getElementById("sheetMe"),
   info: document.getElementById("sheetInfo"),
   community: document.getElementById("sheetCommunity"),
@@ -2181,31 +2182,25 @@ window.GridWildHudGeometryFoldout = (function () {
 })();
 window.GridWildHudGeometryFoldout.bind();
 
+function activateLensCard(card, persist = true) {
+  const lens = card.dataset.lens;
+  window.__gwState.activeLens = lens;
+  if (persist) localStorage.setItem("gwActiveLens", lens);
+  window.dispatchEvent(new CustomEvent("gridwild:lenschange", { detail: { lens } }));
+  updateLegendText();
+  window.GridWildHudLegend?.refresh?.();
+  window.GridWildHudCompactLegend?.refresh?.();
+  window.GridWildOsmPriorsLayer?.handleLensChange?.(lens);
+  if (typeof updateGrid === "function") updateGrid();
+  if (typeof paintLegendFromHeatFunction === "function") paintLegendFromHeatFunction();
+  document.querySelectorAll(".gw-lens-card").forEach((c) => c.classList.remove("is-active"));
+  card.classList.add("is-active");
+}
+window.activateGridWildLens = activateLensCard;
 function bindLensCards() {
   document.querySelectorAll(".gw-lens-card").forEach((card) => {
     card.onclick = () => {
-      const lens = card.dataset.lens;
-
-      window.__gwState.activeLens = lens;
-      localStorage.setItem("gwActiveLens", lens);
-      window.dispatchEvent(new CustomEvent("gridwild:lenschange", { detail: { lens } }));
-      updateLegendText();
-      window.GridWildHudLegend?.refresh?.();
-      window.GridWildHudCompactLegend?.refresh?.();
-      window.GridWildOsmPriorsLayer?.handleLensChange?.(lens);
-
-      if (typeof updateGrid === "function") {
-        updateGrid();
-      }
-
-      if (typeof paintLegendFromHeatFunction === "function") {
-        paintLegendFromHeatFunction();
-      }
-
-      document.querySelectorAll(".gw-lens-card").forEach((c) => c.classList.remove("is-active"));
-
-      card.classList.add("is-active");
-
+      activateLensCard(card);
       closeAllSheets();
     };
   });

@@ -41,6 +41,11 @@
           : "Tap 3D for a ground view. Drag to look around, pinch to zoom or drag with two fingers to move away. Tap 2D to return."
       },
       {
+        selector: "#gwVistas",
+        title: "Save a Vista",
+        body: "Tap the framed mountains to collect map views or explore Community Vistas. Hold the centered icon to save a private view."
+      },
+      {
         selector: "#gwLocationPickerBtn",
         title: "Jump to a place",
         body: "Use the pin to enter coordinates, save a favorite location or return to a place you’ve saved."
@@ -825,7 +830,8 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    if (!localStorage.getItem(STORAGE_KEY) && !window.GridWildPartyInvites?.hasLanding()) {
+    if (!localStorage.getItem(STORAGE_KEY) && !window.GridWildPartyInvites?.hasLanding() &&
+        !new URLSearchParams(location.search).has("vista")) {
       setTimeout(launchSplash, 600);
     }
   });

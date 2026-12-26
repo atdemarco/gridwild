@@ -16,7 +16,19 @@
     const saved = Number(localStorage.getItem(distanceKey));
     if (distanceLabels[saved]) distanceLevel = saved;
   } catch { /* Settings remain available in memory. */ }
-  window.GridWildRenderDistance = { level: () => distanceLevel };
+  window.GridWildRenderDistance = {
+    level: () => distanceLevel,
+    preview(level) {
+      if (!distanceLabels[level] || level === distanceLevel) return;
+      distanceLevel = level;
+      const slider = $("gwRenderDistance");
+      if (slider) {
+        slider.value = level;
+        slider.dispatchEvent(new Event("input"));
+      }
+      window.dispatchEvent(new CustomEvent("gridwild:renderdistance"));
+    }
+  };
 
   function $(id) {
     return document.getElementById(id);

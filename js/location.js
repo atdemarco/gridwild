@@ -170,6 +170,7 @@ const COMPASS_ORIENTATION_TRANSITION_MS = 420;
 const COMPASS_CAMERA_WRITE_LOG_LIMIT = 80;
 
 let mapHeadingDeg = 0;
+let fixedMapBearing = null;
 let mapHeadingRaf = null;
 let mapHeadingTransformApplied = false;
 let orientationMode = window.__gwState?.lockToLocation
@@ -228,6 +229,7 @@ function cameraBearingForOrientationMode(mode, headingDeg = lastHeading) {
 }
 
 function cameraBearingForMode(headingDeg = lastHeading) {
+  if (fixedMapBearing !== null) return fixedMapBearing;
   if (orientationTransition) {
     return normalizeHeading(Number(mapHeadingDeg) || 0);
   }
@@ -236,7 +238,7 @@ function cameraBearingForMode(headingDeg = lastHeading) {
 }
 
 function shouldUseMapBearingOrientation() {
-  return orientationTransition !== null || orientationMode === COMPASS_ORIENTATION_HEADS_UP;
+  return fixedMapBearing !== null || orientationTransition !== null || orientationMode === COMPASS_ORIENTATION_HEADS_UP;
 }
 
 function shouldTreatCameraAsHeadingUp() {
@@ -439,6 +441,7 @@ function setLockButtonVisual() {
 }
 
 function enableLocationLock(options = {}) {
+  fixedMapBearing = null;
   const { zoom = null, mode = null, recenterNow = true, force = true } = options;
 
   window.__gwState = window.__gwState || {};
@@ -1053,6 +1056,7 @@ function startOrientationTransition(targetMode = targetCompassOrientationMode(),
 }
 
 function syncCompassTracking(options = {}) {
+  if (window.__gwState?.lockToLocation) fixedMapBearing = null;
   const targetMode = targetCompassOrientationMode();
 
   if (targetMode === COMPASS_ORIENTATION_HEADS_UP) {
@@ -1393,6 +1397,15 @@ window.stopCompassTracking = stopCompassTracking;
 window.syncCompassTracking = syncCompassTracking;
 window.enableDeviceOrientation = enableDeviceOrientation;
 window.GridWildCompass = {
+  setFixedBearing(deg) {
+    if (window.__gwState?.lockToLocation) return;
+    if (orientationTransitionRaf) cancelAnimationFrame(orientationTransitionRaf);
+    orientationTransitionToken++;
+    orientationTransition = orientationTransitionRaf = orientationTransitionTarget = null;
+    orientationMode = COMPASS_ORIENTATION_NORTH_UP;
+    fixedMapBearing = normalizeHeading(deg) || null;
+    applyMapRotation(deg, { source: "fixed-view" });
+  },
   start: startCompassTracking,
   stop: stopCompassTracking,
   sync: syncCompassTracking,

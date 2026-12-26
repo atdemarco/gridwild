@@ -436,6 +436,17 @@ function getSelectedBaseMap() {
 
 // Opening a shared location temporarily turns follow off for this view only.
 let preserveLinkedViewLockPreference = !!GRIDWILD_INITIAL_MAP_LINK_VIEW;
+// Move to a shared view without overwriting the user's next-start preference.
+window.pauseGridWildFollow = function () {
+  preserveLinkedViewLockPreference = true;
+  window.__gwState.lockToLocation = false;
+  window.__gwState.suspendAutoCenterUntil = Number.POSITIVE_INFINITY;
+  for (const id of ["toggleLockLocation", "toggleLockLocation_clone"]) {
+    const cb = document.getElementById(id);
+    if (cb) cb.checked = false;
+  }
+  window.setLockButtonVisual?.();
+};
 
 function saveUIState() {
   const byId = (id) => document.getElementById(id);
