@@ -3,14 +3,17 @@ const assert = require("node:assert/strict");
 const { crc32, deflateSync } = require("node:zlib");
 const { retry, journal, store, upload, reconcile, parse } = require("./upload-terrain-r2");
 const { Blob } = require("node:buffer");
-const { decodePacked } = require("../js/gw-here-relief");
+const { decodePacked, groupAddress, groupPart } = require("../js/gw-here-relief");
 const {
   inventory,
   tiles,
   pilotIndex,
   validatePNG,
   heights,
-  encodeHeights
+  encodeHeights,
+  packGroup,
+  members,
+  groupRows
 } = require("./terrain-release");
 function chunk(name, payload) {
   const bytes = Buffer.alloc(12 + payload.length);
@@ -41,6 +44,34 @@ test("pilot and national staging are isolated and read-only by default", () => {
   assert.deepEqual(packed.rows, pilot.rows);
   assert.equal(JSON.parse(pilotIndex(packed)).unitsPerMetre, 1);
   assert.throws(() => pilotIndex(inventory(true, true)));
+});
+test("2x2 groups preserve all pilot samples exactly once, including sparse edges", async () => {
+  const r = inventory(false, true, true);
+  assert.equal(r.total, 40);
+  assert.equal(r.tileCount, 90);
+  assert.equal(JSON.parse(pilotIndex(r)).groupSize, 2);
+  const seen = [];
+  for (const key of tiles(r.groups)) {
+    const parts = members(r, key);
+    for (const [slot, file] of parts.entries()) {
+      if (!file) continue;
+      assert.deepEqual(groupAddress(file.slice(0, -4)), { path: key.slice(0, -4), slot });
+      seen.push(file);
+    }
+  }
+  assert.deepEqual(seen.sort(), Array.from(tiles(r.rows)).sort());
+  const data = [1, 2, null, 4].map((v) => v && encodeHeights(new Int32Array(65536).fill(v * 256)));
+  const packed = packGroup(data);
+  for (let i = 0; i < 4; i++) {
+    const blob = await groupPart(new Blob([packed]), i);
+    if (i === 2) assert.equal(blob, null);
+    else assert.equal((await decodePacked(blob))[0], i + 1);
+  }
+  await assert.rejects(groupPart(new Blob([packed.subarray(0, -1)]), 0));
+  packed[0] ^= 1;
+  await assert.rejects(groupPart(new Blob([packed]), 0));
+  assert(!parse(["--groups", "--stage-us"]).upload);
+  assert.throws(() => pilotIndex(inventory(true, true, true)));
 });
 test("reject incomplete or corrupt tiles", () => {
   validatePNG(png);
@@ -134,6 +165,20 @@ test("resume skips completed work, recovers an unjournaled PUT and refuses confl
   assert.equal(object.ContentType, "application/octet-stream");
   assert.equal((await decodePacked(new Blob([object.Body])))[0], -32768);
   assert.equal(await reconcile(client, packedRelease, packedDb), 4);
+  const grouped = {
+    ...packedRelease,
+    prefix: "terrain/pilot-m1-g2-v1/",
+    groups: groupRows(release.rows),
+    total: 3,
+    tileCount: 4
+  };
+  const groupDb = journal(":memory:", grouped);
+  t.after(() => groupDb.close());
+  const groupOptions = { ...options, release: grouped, db: groupDb };
+  assert.equal((await upload({ ...groupOptions, limit: 1 })).created, 1);
+  assert.equal((await upload(groupOptions)).skipped, 1);
+  assert.equal(groupDb.summary().tiles, 4);
+  assert.equal(await reconcile(client, grouped, groupDb), 3);
   objects.delete(key);
   await assert.rejects(reconcile(client, release, db), /Incomplete/);
 });

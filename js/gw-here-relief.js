@@ -7,7 +7,11 @@
     typeof window !== "undefined" &&
     typeof DecompressionStream === "function" &&
     new URLSearchParams(window.location.search).get("relief3d") !== "png";
-  const BASE = "https://assets.gridwild.com/terrain/" + (packed ? "us-m1-v1/" : "us-v1/");
+  const grouped =
+    packed && new URLSearchParams(window.location.search).get("relief3d") !== "single";
+  const BASE =
+    "https://assets.gridwild.com/terrain/" +
+    (grouped ? "us-m1-g2-v1/" : packed ? "us-m1-v1/" : "us-v1/");
   const INDEX = BASE + "coverage.json";
   function covered(rows, key) {
     const [z, x, y] = key.split("/").map(Number);
@@ -15,7 +19,7 @@
     for (let i = 0; i < spans.length; i += 2) if (x >= spans[i] && x <= spans[i + 1]) return true;
     return false;
   }
-  const CACHE = packed ? "gw-relief-m1-v1" : "gw-relief-v1",
+  const CACHE = grouped ? "gw-relief-m1-g2-v1" : packed ? "gw-relief-m1-v1" : "gw-relief-v1",
     KEY = "gw_relief_budget_v1";
   const MAX_BYTES = 256 * 1024,
     MAX_DAILY = 12;
@@ -184,6 +188,27 @@
       image.close();
     }
   }
+  function groupAddress(key) {
+    const [z, x, y] = key.split("/").map(Number);
+    return { path: z + "/" + (x >> 1) + "/" + (y >> 1), slot: (y & 1) * 2 + (x & 1) };
+  }
+  // GWG1 stores four independent GWH1 streams in NW, NE, SW, SE order.
+  // A zero length is an omitted border tile. Only inflate the requested tile.
+  async function groupPart(blob, slot) {
+    if (blob.size < 20 || blob.size > MAX_BYTES) throw Error("Bad terrain group size");
+    const header = new DataView(await blob.slice(0, 20).arrayBuffer());
+    if (header.getUint32(0) !== 0x47574731) throw Error("Bad terrain group format");
+    let offset = 20,
+      part = null;
+    for (let i = 0; i < 4; i++) {
+      const length = header.getUint32(4 + i * 4, true);
+      if (length && length < 26) throw Error("Bad group member");
+      if (i === slot && length) part = blob.slice(offset, offset + length);
+      offset += length;
+    }
+    if (offset !== blob.size) throw Error("Bad terrain group offsets");
+    return part;
+  }
   function reserve(storage, now) {
     // Conservative reservations count interrupted requests too. If storage is
     // unavailable, don't silently start a fresh allowance on every page load.
@@ -208,12 +233,15 @@
       reserve,
       level,
       decodePacked,
-      decodePNG
+      decodePNG,
+      groupAddress,
+      groupPart
     };
     return;
   }
 
   const decode = packed ? decodePacked : decodePNG;
+  const groups = new Map();
   const memory = new Map(),
     failed = new Map(),
     targets = new Map();
@@ -246,6 +274,7 @@
       if (!response.ok) throw Error("Release not ready");
       const index = await response.json();
       if (
+        (grouped && index.groupSize !== 2) ||
         (packed && (index.format !== "GWH1" || index.unitsPerMetre !== 1)) ||
         index.version !== 1 ||
         !index.rows?.[11] ||
@@ -262,15 +291,32 @@
     }
   }
   async function read(key, signal) {
-    const url = BASE + (packed ? "height/" + key + ".bin" : "terrarium/" + key + ".png");
+    const group = grouped ? groupAddress(key) : null;
+    const url =
+      BASE +
+      (group
+        ? "groups/" + group.path + ".bin"
+        : packed
+          ? "height/" + key + ".bin"
+          : "terrarium/" + key + ".png");
+    const unpackBlob = async (blob) => {
+      if (!group) return decode(blob);
+      const part = await groupPart(blob, group.slot);
+      if (!part) return null;
+      const values = await decodePacked(part);
+      groups.set(url, blob);
+      if (groups.size > 8) groups.delete(groups.keys().next().value);
+      return values;
+    };
     cachePromise ||= window.caches ? caches.open(CACHE).catch(() => null) : Promise.resolve(null);
     const cache = await cachePromise;
-    const hit = await cache?.match(url).catch(() => null);
+    const hit = groups.get(url) || (await cache?.match(url).catch(() => null));
     if (hit) {
       try {
-        return await decode(await hit.blob());
+        return await unpackBlob(groups.get(url) || (await hit.blob()));
       } catch {
-        await cache.delete(url).catch(() => {});
+        groups.delete(url);
+        await cache?.delete(url).catch(() => {});
       }
     }
     if (signal.aborted || !canFetch() || !covered(await coverage(cache, signal), key)) return null;
@@ -282,7 +328,7 @@
       throw Error("Terrain tile unavailable");
     }
     const blob = await response.blob(),
-      values = await decode(blob);
+      values = await unpackBlob(blob);
     if (cache) {
       try {
         await cache.put(url, new Response(blob));

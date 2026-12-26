@@ -4,14 +4,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { chromium } = require("playwright-core");
 const { sites, CDN } = require("./terrain-release");
-const { plan } = require("../js/gw-here-relief");
+const { plan, groupAddress } = require("../js/gw-here-relief");
 async function main() {
-  const metres = process.argv.includes("--metres");
-  const prefix = metres ? "terrain/pilot-m1-v1/" : "terrain/pilot-v1/";
-  const pathFor = (k) => (metres ? "height/" + k + ".bin" : "terrarium/" + k + ".png");
+  const grouped = process.argv.includes("--groups");
+  const metres = grouped || process.argv.includes("--metres");
+  const prefix = grouped
+    ? "terrain/pilot-m1-g2-v1/"
+    : metres
+      ? "terrain/pilot-m1-v1/"
+      : "terrain/pilot-v1/";
+  const pathFor = (k) =>
+    grouped
+      ? "groups/" + groupAddress(k).path + ".bin"
+      : metres
+        ? "height/" + k + ".bin"
+        : "terrarium/" + k + ".png";
   const code = fs
     .readFileSync("js/gw-here-relief.js", "utf8")
-    .replace(metres ? "us-m1-v1/" : "us-v1/", prefix.slice(8));
+    .replace(grouped ? "us-m1-g2-v1/" : metres ? "us-m1-v1/" : "us-v1/", prefix.slice(8));
   const browser = await chromium.launch({
     executablePath:
       process.env.CHROME_PATH || "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
@@ -24,7 +34,9 @@ async function main() {
         viewport: { width: 390, height: 844 }
       });
       const page = await context.newPage();
-      const url = "https://gridwild.com/terrain-test" + (metres ? "" : "?relief3d=png");
+      const url =
+        "https://gridwild.com/terrain-test" +
+        (grouped ? "" : metres ? "?relief3d=single" : "?relief3d=png");
       const origin = {
         ix: (((lon * Math.PI) / 180) * 6378137) / 6.096,
         iy: (Math.asinh(Math.tan((lat * Math.PI) / 180)) * 6378137) / 6.096
@@ -58,9 +70,8 @@ async function main() {
       );
       assert.equal(
         await page.evaluate(
-          async (m) =>
-            (await (await caches.open(m ? "gw-relief-m1-v1" : "gw-relief-v1")).keys()).length,
-          metres
+          async (name) => (await (await caches.open(name)).keys()).length,
+          grouped ? "gw-relief-m1-g2-v1" : metres ? "gw-relief-m1-v1" : "gw-relief-v1"
         ),
         expected.size
       );
@@ -81,6 +92,8 @@ async function main() {
       if (name === "Boulder") assert(result.base > 1300 && result.range > 20);
       if (name === "Key Largo") assert(Math.abs(result.base) < 15);
       assert.equal(requests.length, expected.size);
+      const initial = requests.length - 1;
+      if (grouped) assert(initial < keys.length);
       // Stay within the real daily allowance while crossing a z13 tile boundary.
       const width = (2 * Math.PI * 6378137) / 8192 / 6.096;
       const seam = { ...origin, ix: Math.round(origin.ix / width) * width };
@@ -100,7 +113,7 @@ async function main() {
       assert.equal(requests.length, expected.size);
       console.log(
         name,
-        keys.length + " tiles",
+        keys.length + " tiles in " + initial + " requests",
         result.base.toFixed(1) + " m, local range " + result.range.toFixed(1) + " m"
       );
       await context.close();

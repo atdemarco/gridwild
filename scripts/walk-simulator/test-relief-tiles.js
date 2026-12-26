@@ -4,8 +4,9 @@
 const assert = require("node:assert/strict");
 const { coverage } = require("../plan-terrain-r2");
 module.exports = async function checkTiles(page) {
-  const metres = process.argv.includes("--metres");
-  const version = metres ? "-m1-v1" : "-v1";
+  const grouped = process.argv.includes("--groups");
+  const metres = grouped || process.argv.includes("--metres");
+  const version = grouped ? "-m1-g2-v1" : metres ? "-m1-v1" : "-v1";
   const cacheName = "gw-relief" + version;
   const cdn = "https://assets.gridwild.com/terrain/pilot" + version + "/";
   const pilot = process.argv.includes("--dem-pilot");
@@ -23,6 +24,7 @@ module.exports = async function checkTiles(page) {
   );
   const manifest = {
     version: 1,
+    ...(grouped ? { groupSize: 2 } : {}),
     ...(metres ? { format: "GWH1", unitsPerMetre: 1 } : {}),
     rows: { 11: coverage(11), 13: coverage(13) }
   };
@@ -42,7 +44,11 @@ module.exports = async function checkTiles(page) {
     }
     assert.match(
       file,
-      metres ? /^height\/(11|13)\/\d+\/\d+\.bin$/ : /^terrarium\/(11|13)\/\d+\/\d+\.png$/
+      grouped
+        ? /^groups\/(11|13)\/\d+\/\d+\.bin$/
+        : metres
+          ? /^height\/(11|13)\/\d+\/\d+\.bin$/
+          : /^terrarium\/(11|13)\/\d+\/\d+\.png$/
     );
     requests++;
     let body = png;
@@ -56,6 +62,7 @@ module.exports = async function checkTiles(page) {
     }
     if (metres && !real)
       body = require("../terrain-release").encodeHeights(new Int32Array(65536).fill(84 * 256));
+    if (grouped && !real) body = require("../terrain-release").packGroup([body, body, body, body]);
     return r.fulfill({ contentType: metres ? "application/octet-stream" : "image/png", body });
   });
   async function open() {
@@ -109,6 +116,7 @@ module.exports = async function checkTiles(page) {
   await page.waitForTimeout(900);
   assert.ok(requests >= 2 && requests <= 8);
   assert.equal(indices, 1);
+  if (grouped) assert.equal(requests, 3);
   const previous = requests;
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.evaluate(() => Object.defineProperty(navigator, "onLine", { value: false }));

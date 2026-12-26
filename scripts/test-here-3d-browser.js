@@ -228,7 +228,7 @@ async function main() {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
-    if (process.argv.includes("--relief-tiles") && !process.argv.includes("--metres")) params.set("relief3d","png");
+    if (process.argv.includes("--relief-tiles") && !process.argv.includes("--groups")) params.set("relief3d",process.argv.includes("--metres")?"single":"png");
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
     if (process.argv.includes("--compare-elevation")) {

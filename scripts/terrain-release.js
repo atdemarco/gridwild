@@ -21,9 +21,11 @@ function center(lat, lon, z) {
     Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * n) / 2)
   ];
 }
-function inventory(nation = false, metres = false) {
+function inventory(nation = false, metres = false, grouped = false) {
+  if (grouped) metres = true;
   const rows = {};
-  const prefix = "terrain/" + (nation ? "us" : "pilot") + (metres ? "-m1" : "") + "-v1/";
+  const prefix =
+    "terrain/" + (nation ? "us" : "pilot") + (grouped ? "-m1-g2" : metres ? "-m1" : "") + "-v1/";
   for (const z of [11, 13]) {
     const all = coverage(z);
     if (nation) {
@@ -42,7 +44,11 @@ function inventory(nation = false, metres = false) {
   }
   const total = count(rows[11]) + count(rows[13]);
   assert.equal(total, nation ? 2853126 : 90);
-  return { prefix, total, rows, metres };
+  if (!grouped) return { prefix, total, rows, metres };
+  const groups = groupRows(rows);
+  const objects = count(groups[11]) + count(groups[13]);
+  assert.equal(objects, nation ? 715147 : 40);
+  return { prefix, total: objects, tileCount: total, rows, metres, groups };
 }
 function* tiles(rows) {
   for (const [z, table] of Object.entries(rows))
@@ -50,12 +56,58 @@ function* tiles(rows) {
       for (let i = 0; i < spans.length; i += 2)
         for (let x = spans[i]; x <= spans[i + 1]; x++) yield z + "/" + x + "/" + y + ".png";
 }
+// Collapse each pair of source rows to one row of objects. Keep the fine
+// inventory separately so boundary groups contain only in-coverage tiles.
+function groupRows(rows) {
+  const result = {};
+  for (const [z, table] of Object.entries(rows)) {
+    const grouped = (result[z] = {});
+    for (const [y, spans] of Object.entries(table)) {
+      const ranges = (grouped[y >> 1] ||= []);
+      for (let i = 0; i < spans.length; i += 2) ranges.push([spans[i] >> 1, spans[i + 1] >> 1]);
+    }
+    for (const [y, ranges] of Object.entries(grouped)) {
+      const spans = [];
+      for (const [lo, hi] of ranges.sort((a, b) => a[0] - b[0])) {
+        if (!spans.length || lo > spans.at(-1) + 1) spans.push(lo, hi);
+        else spans[spans.length - 1] = Math.max(spans.at(-1), hi);
+      }
+      grouped[y] = spans;
+    }
+  }
+  return result;
+}
+function members(release, object) {
+  if (!release.groups) return [object];
+  const [z, x, y] = object.slice(0, -4).split("/").map(Number);
+  return [0, 1, 2, 3].map((i) => {
+    const key = [z, 2 * x + (i & 1), 2 * y + (i >> 1)].join("/");
+    return covered(release.rows, key) ? key + ".png" : null;
+  });
+}
+function packGroup(parts) {
+  assert(parts.length === 4 && parts.some(Boolean));
+  const header = Buffer.alloc(20);
+  header.write("GWG1");
+  parts.forEach((p, i) => header.writeUInt32LE(p?.length || 0, 4 + 4 * i));
+  const body = Buffer.concat([header, ...parts.filter(Boolean)]);
+  assert(body.length <= 262144, "Group exceeds mobile download budget");
+  return body;
+}
 function pilotIndex(release) {
-  assert.equal(release.prefix, release.metres ? "terrain/pilot-m1-v1/" : "terrain/pilot-v1/");
+  assert.equal(
+    release.prefix,
+    release.groups
+      ? "terrain/pilot-m1-g2-v1/"
+      : release.metres
+        ? "terrain/pilot-m1-v1/"
+        : "terrain/pilot-v1/"
+  );
   return Buffer.from(
     JSON.stringify({
       version: 1,
       ...(release.metres ? { format: "GWH1", unitsPerMetre: 1 } : {}),
+      ...(release.groups ? { groupSize: 2 } : {}),
       rows: release.rows,
       source: "Mapzen Terrain Tiles, AWS Open Data",
       attribution:
@@ -172,5 +224,8 @@ module.exports = {
   pilotIndex,
   validatePNG,
   heights,
-  encodeHeights
+  encodeHeights,
+  groupRows,
+  members,
+  packGroup
 };

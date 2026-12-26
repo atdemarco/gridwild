@@ -19,7 +19,9 @@ const {
   pilotIndex,
   validatePNG,
   heights,
-  encodeHeights
+  encodeHeights,
+  members,
+  packGroup
 } = require("./terrain-release");
 const md5 = (body) => createHash("md5").update(body).digest("hex");
 const status = (e) => e.$metadata?.httpStatusCode || e.status;
@@ -30,10 +32,17 @@ const media = (key) =>
     : key.endsWith(".png")
       ? "image/png"
       : "application/json";
-const folder = (release) => (release.metres ? "height/" : "terrarium/");
+const folder = (release) =>
+  release.groups ? "groups/" : release.metres ? "height/" : "terrarium/";
 const targetName = (release, key) => (release.metres ? key.replace(/\.png$/, ".bin") : key);
 
-async function retry(fn, wait = sleep) {
+// Allow a long national run to survive a network outage. Integrity and
+// permissions failures still stop immediately, preserving the journal.
+const nationalRun =
+  require.main === module &&
+  process.argv.includes("--stage-us") &&
+  process.argv.includes("--upload");
+async function retry(fn, wait = sleep, longRun = nationalRun) {
   for (let n = 0; ; n++) {
     try {
       return await fn();
@@ -45,15 +54,21 @@ async function retry(fn, wait = sleep) {
           /^(ECONN|EPIPE|EAI_|ENOTFOUND|ETIMEDOUT|ENET|EHOST|UND_ERR_)/.test(
             e.cause?.code || e.code
           );
-      if (!transient || n >= 5) throw e;
-      await wait(Math.min(15000, 500 * 2 ** n) + Math.random() * 300);
+      if (!transient || n >= (longRun ? 30 : 5)) throw e;
+      if (n === 5)
+        console.warn(
+          new Date().toISOString(),
+          "Transfer temporarily unavailable, retrying",
+          code || e.cause?.code || e.name
+        );
+      await wait(Math.min(longRun ? 120000 : 15000, 500 * 2 ** n) + Math.random() * 300);
     }
   }
 }
 function journal(file, release) {
   const db = new DatabaseSync(file);
   db.exec(
-    "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, fingerprint TEXT); CREATE TABLE IF NOT EXISTS done(key TEXT PRIMARY KEY, bytes INTEGER, sha256 TEXT, md5 TEXT, saved INTEGER) WITHOUT ROWID;"
+    `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, fingerprint TEXT); CREATE TABLE IF NOT EXISTS done(key TEXT PRIMARY KEY, bytes INTEGER, sha256 TEXT, md5 TEXT, saved INTEGER${release.groups ? ", tiles INTEGER" : ""}) WITHOUT ROWID;`
   );
   const id = sha(JSON.stringify([SOURCE, BUCKET, release.prefix, release.rows]));
   db.prepare("INSERT OR IGNORE INTO run VALUES(1,?)").run(id);
@@ -63,15 +78,30 @@ function journal(file, release) {
     "Terrain inventory changed. Use a new version."
   );
   const find = db.prepare("SELECT * FROM done WHERE key=?");
-  const insert = db.prepare("INSERT OR IGNORE INTO done VALUES(?,?,?,?,?)");
+  const insert = db.prepare(
+    release.groups
+      ? "INSERT OR IGNORE INTO done VALUES(?,?,?,?,?,?)"
+      : "INSERT OR IGNORE INTO done VALUES(?,?,?,?,?)"
+  );
   return {
     get: (key) => find.get(key),
     record: (key, info) => {
-      insert.run(key, info.bytes, info.sha256, info.md5, Date.now());
+      insert.run(
+        key,
+        info.bytes,
+        info.sha256,
+        info.md5,
+        Date.now(),
+        ...(release.groups ? [info.tiles] : [])
+      );
       assert.equal(find.get(key).sha256, info.sha256);
     },
     summary: () =>
-      db.prepare("SELECT count(*) AS completed, coalesce(sum(bytes),0) AS bytes FROM done").get(),
+      db
+        .prepare(
+          `SELECT count(*) AS completed, coalesce(sum(bytes),0) AS bytes${release.groups ? ", coalesce(sum(tiles),0) as tiles" : ""} FROM done`
+        )
+        .get(),
     close: () => db.close()
   };
 }
@@ -140,8 +170,8 @@ async function upload({
   read = download
 }) {
   const start = Date.now(),
-    iter = tiles(release.rows);
-  const stats = { created: 0, recovered: 0, skipped: 0, bytesSent: 0 };
+    iter = tiles(release.groups || release.rows);
+  const stats = { created: 0, recovered: 0, skipped: 0, bytesSent: 0, tiles: 0 };
   let scheduled = 0,
     failure;
   async function worker() {
@@ -155,16 +185,27 @@ async function upload({
       }
       scheduled++;
       try {
-        const { body: png } = await read(SOURCE + sourceKey);
-        const body = release.metres ? encodeHeights(heights(png)) : png;
-        if (!release.metres) validatePNG(png);
+        // Each worker has at most one transfer in flight, even for groups.
+        const parts = [];
+        for (const file of members(release, sourceKey)) {
+          if (!file) {
+            parts.push(null);
+            continue;
+          }
+          const { body: png } = await read(SOURCE + file);
+          if (!release.metres) validatePNG(png);
+          parts.push(release.metres ? encodeHeights(heights(png)) : png);
+        }
+        const body = release.groups ? packGroup(parts) : parts[0];
         const info = await store(client, release.prefix + folder(release) + key, body);
+        info.tiles = parts.filter(Boolean).length;
         db.record(key, info);
+        stats.tiles += info.tiles;
         if (info.created) {
           stats.created++;
           stats.bytesSent += body.length;
         } else stats.recovered++;
-        if ((stats.created + stats.recovered) % 1000 === 0)
+        if ((stats.created + stats.recovered) % (release.groups ? 250 : 1000) === 0)
           console.log({ ...stats, seconds: (Date.now() - start) / 1000 });
       } catch (e) {
         failure ||= Object.assign(e, { tile: key });
@@ -203,7 +244,10 @@ async function verifyPilot(release, db, jobs) {
   const index = pilotIndex(release);
   const files = [
     "coverage.json",
-    ...Array.from(tiles(release.rows), (k) => folder(release) + targetName(release, k))
+    ...Array.from(
+      tiles(release.groups || release.rows),
+      (k) => folder(release) + targetName(release, k)
+    )
   ];
   const counts = {};
   async function check(file, origin) {
@@ -248,6 +292,7 @@ function parse(args) {
       upload: { type: "boolean" },
       verify: { type: "boolean" },
       metres: { type: "boolean" },
+      groups: { type: "boolean" },
       "stage-us": { type: "boolean" },
       jobs: { type: "string", default: "4" },
       limit: { type: "string" }
@@ -261,7 +306,8 @@ function parse(args) {
   return {
     jobs,
     limit,
-    metres: !!v.metres,
+    metres: !!(v.metres || v.groups),
+    grouped: !!v.groups,
     nation: !!v["stage-us"],
     upload: v.upload,
     verify: v.verify
@@ -269,7 +315,7 @@ function parse(args) {
 }
 async function main() {
   const options = parse(process.argv.slice(2));
-  const release = inventory(options.nation, options.metres);
+  const release = inventory(options.nation, options.metres, options.grouped);
   console.log({ bucket: BUCKET, prefix: release.prefix, planned: release.total });
   if (!options.upload && !options.verify) return;
   assert(process.env.GRIDWILD_R2_BUCKET === BUCKET, "Check GridWild R2 target");
@@ -290,6 +336,7 @@ async function main() {
       if (options.verify) throw Error("Finish the terrain copy before verifying");
       return;
     }
+    if (release.groups) assert.equal(summary.tiles, release.tileCount, "Incomplete tile count");
     if (options.verify || (options.upload && !options.nation)) {
       console.log({ listed: await reconcile(client, release, db) });
       if (!options.nation) {
