@@ -87,7 +87,6 @@ dialog.gw-plan-preview {
   overflow: hidden;
   background: #594a37;
 }
-.gw-cd-previewing .gw-cd-map::after,
 .gw-cd-previewing .gw-cd-map > :not(.gw-plan-preview) {
   visibility: hidden;
 }
@@ -102,19 +101,6 @@ dialog.gw-plan-preview {
   height: 100%;
   padding: 0;
   z-index: 6;
-}
-.gw-cd-previewing .gw-plan-stage::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  border: 2px solid #fff2bf;
-  box-shadow: 0 0 0 1.5px #39291c;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  pointer-events: none;
 }
 .gw-plan-place {
   position: absolute;

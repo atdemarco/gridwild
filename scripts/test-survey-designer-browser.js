@@ -4,6 +4,25 @@ const { chromium } = require("playwright-core");
 const { createServer } = require("./walk-simulator/server");
 const assert = require("node:assert/strict");
 
+async function saveArea(page, kind) {
+  const type = page.locator("#gwGeomType");
+  await type.waitFor();
+  assert.equal(await type.inputValue(), kind === "boundary" ? "boundary" : "dense");
+  if (kind !== "boundary") assert.ok(await type.locator('[value="boundary"]').isDisabled());
+  await type.selectOption(kind);
+  await page.click("#gwGeomEditSave");
+}
+
+async function repaintBoundary(page) {
+  await page.tap("[data-panel=objects]");
+  await page
+    .locator(".gw-cd-object-list button")
+    .filter({ hasText: /^Boundary/ })
+    .first()
+    .tap();
+  await page.tap("[data-action=repaint]");
+}
+
 async function main() {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -117,12 +136,19 @@ async function main() {
     await page.tap("#gwFieldSurveyBuilderBtn");
     await page.fill("#gwCdName", "Creek test");
     const counts = () => page.locator("#gwCdRight .gw-cd-stat b").allTextContents();
+    assert.deepEqual(
+      await page
+        .locator(".gw-cd-tools [data-tool]")
+        .evaluateAll((buttons) => buttons.map((b) => b.dataset.tool)),
+      ["select", "area", "path", "asset"]
+    );
+    assert.equal(await page.locator("#gwCdAssetName").count(), 0);
     async function draw(tool, points) {
-      await page.click("[data-tool=" + tool + "]");
-      if (["boundary", "dense", "exclusion"].includes(tool))
-        await page.click(".gw-brush button:text-is('Outline')");
+      await page.click(tool === "path" ? "[data-tool=path]" : "[data-tool=area]");
+      if (tool !== "path") await page.click(".gw-brush button:text-is('Outline')");
       for (const [x, y] of points.slice(0, -1)) await page.mouse.click(x, y);
       await page.mouse.dblclick(...points.at(-1), { delay: 50 });
+      if (tool !== "path") await saveArea(page, tool);
       await page.waitForSelector("[data-tool=select].active");
     }
     await draw("boundary", [
@@ -163,12 +189,40 @@ async function main() {
       [610, 430],
       [580, 490]
     ]);
+    const editAt = async (x, y) => {
+      await page.mouse.click(x, y, { button: "right" });
+      await page.click('.gw-cd-context-menu [data-action="edit"]');
+    };
+    await editAt(650, 466);
+    assert.equal(await page.inputValue("#gwGeomType"), "dense");
+    await page.fill("#gwGeomLabel", "Pond");
+    await page.fill("#gwGeomLineWeight", "6");
+    await page.selectOption("#gwGeomType", "exclusion");
+    assert.equal(await page.inputValue("#gwGeomFillColor"), "#ff7a6b");
+    await page.click("#gwGeomEditSave");
+    assert.deepEqual(await counts(), ["1", "1", "2", "0", "0"]);
+    await editAt(650, 466);
+    assert.equal(await page.inputValue("#gwGeomLabel"), "Pond");
+    assert.equal(await page.inputValue("#gwGeomLineWeight"), "6");
+    await page.selectOption("#gwGeomType", "dense");
+    await page.click("#gwGeomEditCancel");
+    assert.deepEqual(await counts(), ["1", "1", "2", "0", "0"]);
+    await page.click("#gwCdUndo");
     await page.tap("[data-tool=asset]");
     await page.touchscreen.tap(650, 466);
+    await editAt(650, 466);
+    assert.equal(await page.inputValue("#gwAssetEditType"), "other");
+    await page.fill("#gwAssetEditName", "Creek light");
+    await page.selectOption("#gwAssetEditType", "light_trap");
+    await page.fill("#gwAssetEditInstructions", "By the bridge");
+    await page.click("#gwAssetEditSave");
     const all = ["1", "1", "1", "1", "1"];
     assert.deepEqual(await counts(), all);
     await page.tap("#gwCdUndo");
+    assert.deepEqual(await counts(), all);
+    await page.tap("#gwCdUndo");
     assert.deepEqual(await counts(), ["1", "1", "1", "1", "0"]);
+    await page.tap("#gwCdRedo");
     await page.tap("#gwCdRedo");
     assert.deepEqual(await counts(), all);
     await page.tap("#gwCdMinimize");
@@ -182,6 +236,8 @@ async function main() {
     const [saved] = await list();
     assert.equal(saved.draft.geometries.boundary.length, 4);
     assert.equal(saved.draft.geometries.paths[0].length, 3);
+    assert.equal(saved.draft.geometries.assets[0].instructions, "By the bridge");
+    assert.equal(saved.draft.geometries.assets[0].name, "Creek light");
     assert.ok(saved.owner);
     console.log("Nested geometry, undo, redo, minimize, local save passed");
     mode = "ok";
@@ -334,7 +390,7 @@ async function checkField(page, enter, requests, reconnect) {
   await page.waitForSelector('.gw-plan-viewport svg[role="img"]');
   await sleepAndResume();
   await tap("[data-back]");
-  await tap("[data-tool=boundary]");
+  await repaintBoundary(page);
   await settle();
   assert.match(await page.textContent(".gw-brush output"), /2400/);
   await tap(".gw-brush button:text-is('Erase')");
@@ -380,8 +436,9 @@ async function checkField(page, enter, requests, reconnect) {
   await tap("[data-survey-resume]");
   await settle();
   assert.ok(await page.isHidden("#gwCdPreview"));
-  await tap("[data-tool=boundary]");
+  await tap("[data-tool=area]");
   assert.ok(await page.isHidden(".gw-brush"));
+  await tap("[data-action=cancel]");
   assert.ok(await page.isVisible("[data-tool=select].active"));
   await tap("#gwCdSave");
   await page.waitForFunction(() => !window.GridWildSurveyDrafts.list().length);
@@ -390,7 +447,7 @@ async function checkField(page, enter, requests, reconnect) {
   await tap("#gwCdClose");
   await page.evaluate(() => window.GridWildSurveyDesigner.open());
   await settle();
-  await tap("[data-tool=boundary]");
+  await tap("[data-tool=area]");
   for (const [x, y] of [
     [81, 198],
     [280, 235],
@@ -398,6 +455,7 @@ async function checkField(page, enter, requests, reconnect) {
   ])
     await page.touchscreen.tap(x, y);
   await tap("[data-action=finish]");
+  await saveArea(page, "boundary");
   await tap("#gwCdSave");
   await page.waitForFunction(
     () => document.getElementById("gwCdSaveStatus").textContent === "Saved to GridWild"
@@ -665,8 +723,8 @@ async function checkPaint(page, requests) {
   const count = async () =>
     Number((await page.textContent(".gw-brush output")).split(" · ")[1].split(" ")[0]);
   const wait = () => page.waitForTimeout(160);
-  const tool = async (kind) => {
-    await tap("[data-tool=" + kind + "]");
+  const areaTool = async () => {
+    await tap("[data-tool=area]");
     await wait();
   };
   const save = async () => {
@@ -681,7 +739,7 @@ async function checkPaint(page, requests) {
   await tap("[data-panel=details]");
   await page.fill("#gwCdName", "Painted meadow");
   await tap("[data-panel=map]");
-  await tool("boundary");
+  await areaTool();
   const session = await page.context().newCDPSession(page);
   const finger = (type, x) =>
     session.send("Input.dispatchTouchEvent", { type, touchPoints: x ? [{ x, y: 287 }] : [] });
@@ -707,6 +765,7 @@ async function checkPaint(page, requests) {
   assert.ok(await page.locator(".gw-brush").evaluate((el) => el.scrollWidth <= el.clientWidth));
   assert.equal(await count(), full - 1);
   await action("Done");
+  await saveArea(page, "boundary");
   await page.setViewportSize({ width: 390, height: 844 });
   await wait();
   await tap("[data-action=repaint]");
@@ -715,7 +774,7 @@ async function checkPaint(page, requests) {
   await page.touchscreen.tap(230, 450);
   await action("Cancel");
   for (const kind of ["dense", "exclusion"]) {
-    await tool(kind);
+    await areaTool();
     await page.touchscreen.tap(100, 287);
     await page.touchscreen.tap(235, 287);
     await action("Erase");
@@ -723,6 +782,7 @@ async function checkPaint(page, requests) {
     await wait();
     assert.equal(await count(), 1);
     await action("Done");
+    await saveArea(page, kind);
   }
   await tap("[data-action=cancel]");
   await tap("#gwCdUndo");
@@ -732,10 +792,36 @@ async function checkPaint(page, requests) {
   assert.equal(g.boundary[0].gridCells.length, full - 1);
   assert.equal(g.denseZones[0][0].gridCells.length, 1);
   assert.deepEqual(g.exclusions, g.denseZones);
+  await tap("[data-panel=objects]");
+  await page
+    .locator(".gw-cd-object-list button")
+    .filter({ hasText: /^Boundary/ })
+    .first()
+    .tap();
+  await tap("[data-action=edit]");
+  await page.fill("#gwGeomLabel", "Meadow edge");
+  await page.fill("#gwGeomLineColor", "#acbfef");
+  await page.selectOption("#gwGeomType", "dense");
+  await tap("#gwGeomEditSave");
+  const moved = (await save()).geometries;
+  assert.deepEqual(moved.boundary, []);
+  assert.deepEqual(moved.denseZones, [...g.denseZones, g.boundary]);
+  assert.equal(moved.labels.denseZones[1], "Meadow edge");
+  assert.equal(moved.styles.denseZones[1].lineColor, "#acbfef");
+  await tap("[data-action=edit]");
+  await page.selectOption("#gwGeomType", "boundary");
+  await tap("#gwGeomEditSave");
+  const restored = (await save()).geometries;
+  assert.deepEqual(restored.boundary, g.boundary);
+  assert.deepEqual(restored.denseZones, g.denseZones);
+  assert.deepEqual(restored.labels.denseZones, g.labels.denseZones);
+  assert.equal(restored.labels.boundary, "Meadow edge");
+  assert.equal(restored.styles.boundary.lineColor, "#acbfef");
   await tap("#gwCdClose");
   await page.evaluate((id) => window.GridWildSurveyDesigner.openExisting(id), survey.id);
   await page.waitForTimeout(350);
-  await tool("boundary");
+  await repaintBoundary(page);
+  await wait();
   assert.equal(await count(), full - 1);
   await action("Cancel");
   await tap("#gwCdPreview");
@@ -758,7 +844,13 @@ async function checkPaint(page, requests) {
   await page.setViewportSize({ width: 1366, height: 850 });
   await page.evaluate((id) => window.GridWildSurveyDesigner.openExisting(id), survey.id);
   await page.waitForTimeout(350);
-  await page.click("[data-tool=boundary]");
+  await page
+    .locator('#gwSurveyDesignerMap .leaflet-overlay-pane path[stroke="#acbfef"]')
+    .first()
+    .evaluate((el) => {
+      el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+  await page.click("#gwCdRepaint");
   await wait();
   assert.equal(await count(), full - 1);
   await page.mouse.move(620, 330);
@@ -799,9 +891,9 @@ async function checkPaint(page, requests) {
 async function checkPhone(page, enter, requests) {
   const tap = (selector) => page.tap(selector);
   const tool = async (name) => {
-    await tap("[data-tool=" + name + "]");
-    if (["boundary", "dense", "exclusion"].includes(name))
-      await tap(".gw-brush button:text-is('Outline')");
+    const area = ["boundary", "dense", "exclusion"].includes(name);
+    await tap("[data-tool=" + (area ? "area" : name) + "]");
+    if (area) await tap(".gw-brush button:text-is('Outline')");
   };
   const action = (name) => tap("[data-action=" + name + "]");
   const panel = (name) => tap("[data-panel=" + name + "]");
@@ -884,6 +976,7 @@ async function checkPhone(page, enter, requests) {
   await tap("#gwCdRedo");
   await tap("#gwCdRedo");
   await action("finish");
+  await saveArea(page, "boundary");
   assert.equal(await corners.count(), 4);
   await point(55, 210);
   await point(64, 233);
@@ -936,6 +1029,7 @@ async function checkPhone(page, enter, requests) {
     await tool(name);
     for (const [x, y] of points) await point(x, y);
     await action("finish");
+    if (name !== "path") await saveArea(page, name);
     await point(...points[0]);
     assert.ok(await page.isDisabled("[data-action=remove]"));
     await action("cancel");
@@ -951,23 +1045,28 @@ async function checkPhone(page, enter, requests) {
   await page.fill("#gwAssetEditInstructions", "By the gate");
   await tap("#gwAssetEditSave");
   await panel("details");
-  await page.fill("#gwCdAssetName", "Center station");
-  await page.locator("#gwCdAddAsset").scrollIntoViewIfNeeded();
+  assert.equal(await page.locator("#gwCdAddAsset").count(), 0);
   await checkMap();
   const target = await page.locator("#gwSurveyDesignerMap").boundingBox();
   const form = await page.locator(".gw-cd-left").boundingBox();
   assert.ok(target.y + target.height <= form.y + 1);
-  assert.ok(await page.locator("#gwSurveyDesignerMap").evaluate((map) => {
-    const r = map.getBoundingClientRect();
-    return map.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-  }));
-  await tap("#gwCdAddAsset");
+  assert.ok(
+    await page.locator("#gwSurveyDesignerMap").evaluate((map) => {
+      const r = map.getBoundingClientRect();
+      return map.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })
+  );
+  await panel("map");
+  await tool("asset");
+  await point(135, 320);
   await pause();
-  assert.equal(await page.textContent(".gw-cd-station-label"), "Center station");
-  const placed = await page.locator("#gwSurveyDesignerMap").boundingBox();
-  const marker = await page.locator("#gwSurveyDesignerMap .leaflet-overlay-pane path").last().boundingBox();
-  assert.ok(Math.abs(marker.x + marker.width / 2 - placed.x - placed.width / 2) < 2);
-  assert.ok(Math.abs(marker.y + marker.height / 2 - placed.y - placed.height / 2) < 2);
+  assert.equal(await page.textContent(".gw-cd-station-label"), "Station 2");
+  const marker = await page
+    .locator("#gwSurveyDesignerMap .leaflet-overlay-pane path")
+    .last()
+    .boundingBox();
+  assert.ok(Math.abs(marker.x + marker.width / 2 - 135) < 2);
+  assert.ok(Math.abs(marker.y + marker.height / 2 - 320) < 2);
   await action("delete");
   await tap("#gwCdUndo");
   assert.equal((await counts())[4], "2");
@@ -1031,7 +1130,9 @@ async function checkPhone(page, enter, requests) {
   await panel("details");
   const landscape = await page.locator("#gwSurveyDesignerMap").boundingBox();
   assert.ok(landscape.width > 300 && landscape.height > 200);
-  assert.ok(landscape.x + landscape.width <= (await page.locator(".gw-cd-left").boundingBox()).x + 1);
+  assert.ok(
+    landscape.x + landscape.width <= (await page.locator(".gw-cd-left").boundingBox()).x + 1
+  );
   await panel("map");
   await tap("#gwCdClose");
   await enter(false);
@@ -1232,14 +1333,11 @@ async function checkPreview(page, svg) {
   };
   await open();
   await tap("[data-panel=details]");
-  await page.fill("#gwCdAssetName", "Vista");
-  await page.locator("#gwCdAddAsset").scrollIntoViewIfNeeded();
   await page.waitForTimeout(220);
   assert.ok((await page.locator(".gw-plan-viewport").boundingBox()).height > 180);
-  await tap("#gwCdAddAsset");
-  await page.waitForSelector(".gw-cd-station-label");
+  await place("asset", 25);
   assert.equal(await count(), "1");
-  assert.equal(await page.textContent(".gw-cd-station-label"), "Vista");
+  assert.equal(await page.textContent(".gw-cd-station-label"), "Station 1");
   await open();
   await place("move", 48);
   assert.equal(await count(), "1");

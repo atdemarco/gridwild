@@ -318,6 +318,7 @@
         align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
+        margin-bottom: 10px;
       }
 
       .gw-cd-title {
@@ -405,6 +406,14 @@
         grid-template-columns: 1fr 1fr;
         gap: 8px;
       }
+      .gw-survey-designer:not(.gw-cd-compact) .gw-cd-pair {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .gw-cd-pair .gw-cd-field {
+        grid-template-columns: minmax(0, 1fr);
+      }
 
       .gw-cd-tool-span,
       .gw-cd-btn.wide {
@@ -485,10 +494,8 @@
       }
 
         #gwSurveyDesignerMap.gw-cd-tool-select { cursor: default; }
-#gwSurveyDesignerMap.gw-cd-tool-boundary { cursor: crosshair; }
+#gwSurveyDesignerMap.gw-cd-tool-area { cursor: crosshair; }
 #gwSurveyDesignerMap.gw-cd-tool-path { cursor: cell; }
-#gwSurveyDesignerMap.gw-cd-tool-exclusion { cursor: not-allowed; }
-#gwSurveyDesignerMap.gw-cd-tool-dense { cursor: copy; }
 #gwSurveyDesignerMap.gw-cd-tool-asset { cursor: grab; }
 /* While placing points, existing SVG shapes must not consume map gestures. */
 #gwSurveyDesignerMap:not(.gw-cd-tool-select) .leaflet-overlay-pane .leaflet-interactive {
@@ -704,6 +711,7 @@
   function colorForKind(kind) {
     return (
       {
+        area: "#f0d18a",
         boundary: "#76e7bf",
         path: "#ffe082",
         exclusion: "#ff7a6b",
@@ -748,12 +756,14 @@
 
     if (kind === "asset") {
       layer.bringToFront();
-      layer.bindTooltip(esc(draftArray[index].name || "Station"), {
-        permanent: true,
-        direction: "top",
-        offset: [0, -14],
-        className: "gw-cd-station-label"
-      }).openTooltip();
+      layer
+        .bindTooltip(esc(draftArray[index].name || "Station"), {
+          permanent: true,
+          direction: "top",
+          offset: [0, -14],
+          className: "gw-cd-station-label"
+        })
+        .openTooltip();
       return;
     }
 
@@ -846,8 +856,7 @@
     selectEditableLayer(layer, kind, draft.geometries[key], index);
   }
 
-  function deleteObject(kind, index) {
-    pushUndoState();
+  function removeGeometry(kind, index) {
     const g = draft.geometries;
     const key = groupKey[kind];
     if (kind === "boundary") {
@@ -859,6 +868,11 @@
       g.styles[key]?.splice(index, 1);
       g.labels[key]?.splice(index, 1);
     }
+  }
+
+  function deleteObject(kind, index) {
+    pushUndoState();
+    removeGeometry(kind, index);
     setTool("select");
     redrawSurveyDraft();
     refreshRightPanel();
@@ -977,7 +991,7 @@
         break;
       case "edit":
         if (item.kind === "asset") showAssetEditModal(item.draftArray[item.index], item.index);
-        else showGeometryEditModal(item.kind, item.index, item.layer, item.draftArray);
+        else showGeometryEditModal(item.kind, item.index);
         break;
       case "delete":
         deleteObject(item.kind, item.index);
@@ -1009,7 +1023,7 @@
       L.DomEvent.stop(evt);
       if (touch?.active) return;
       showSurveyContextMenu(evt.containerPoint, {
-        onEdit: () => showGeometryEditModal(kind, index, layer, draftArray),
+        onEdit: () => showGeometryEditModal(kind, index),
         onDelete: () => deleteObject(kind, index)
       });
     });
@@ -1106,18 +1120,20 @@
     };
   }
 
-  function showGeometryEditModal(kind, index, layer, draftArray) {
+  function newArea(points) {
+    setTool("select");
+    redrawSurveyDraft();
+    const kind = draft.geometries.boundary.length ? "dense" : "boundary";
+    showGeometryEditModal(kind, null, points);
+  }
+
+  function showGeometryEditModal(kind, index, newPoints = null) {
     document.getElementById("gwCdAssetModalBackdrop")?.remove();
 
-    const style = getGeometryStyle(kind, index);
-    const title =
-      kind === "boundary"
-        ? "Edit Boundary"
-        : kind === "path"
-          ? "Edit Path"
-          : kind === "exclusion"
-            ? "Edit Exclusion Zone"
-            : "Edit Dense Zone";
+    const style = newPoints ? defaultGeometryStyle(kind) : getGeometryStyle(kind, index);
+    const title = newPoints ? "New Area" : kind === "path" ? "Edit Path" : "Edit Area";
+    const boundaryTaken = kind !== "boundary" && getDraftPointsForEditable("boundary").length > 0;
+    const label = newPoints ? defaultGeometryLabel(kind) : getGeometryLabel(kind, index);
 
     const backdrop = document.createElement("div");
     backdrop.id = "gwCdAssetModalBackdrop";
@@ -1127,9 +1143,23 @@
     <div class="gw-cd-asset-modal">
       <div class="gw-cd-title">${esc(title)}</div>
 
+      ${
+        kind === "path"
+          ? ""
+          : `
+      <div class="gw-cd-field">
+        <label for="gwGeomType">Type</label>
+        <select id="gwGeomType">
+          <option value="boundary" ${boundaryTaken ? "disabled" : ""}>Boundary${boundaryTaken ? " (already drawn)" : ""}</option>
+          <option value="dense">Dense Zone</option>
+          <option value="exclusion">Exclusion</option>
+        </select>
+      </div>`
+      }
+
       <div class="gw-cd-field">
         <label>Label / title</label>
-        <input id="gwGeomLabel" value="${esc(getGeometryLabel(kind, index))}">
+        <input id="gwGeomLabel" value="${esc(label)}">
       </div>
 
       <div class="gw-cd-field">
@@ -1164,6 +1194,25 @@
     L.DomEvent.disableClickPropagation(backdrop);
     L.DomEvent.disableScrollPropagation(backdrop);
 
+    const type = backdrop.querySelector("#gwGeomType");
+    const name = backdrop.querySelector("#gwGeomLabel");
+    if (type) {
+      type.value = kind;
+      let previous = kind;
+      type.onchange = () => {
+        const before = defaultGeometryStyle(previous);
+        const after = defaultGeometryStyle(type.value);
+        if (name.value === defaultGeometryLabel(previous))
+          name.value = defaultGeometryLabel(type.value);
+        // Follow the new type's palette without resetting customized fields.
+        for (const key of Object.keys(before)) {
+          const field = backdrop.querySelector("#gwGeom" + key[0].toUpperCase() + key.slice(1));
+          if (field.value === String(before[key])) field.value = after[key];
+        }
+        previous = type.value;
+      };
+    }
+
     backdrop.querySelector("#gwGeomEditCancel").onclick = (evt) => {
       L.DomEvent.stop(evt);
       backdrop.remove();
@@ -1185,17 +1234,27 @@
       if (!Number.isFinite(nextStyle.fillOpacity)) nextStyle.fillOpacity = 0.15;
       nextStyle.fillOpacity = Math.max(0, Math.min(1, nextStyle.fillOpacity));
 
-      setGeometryLabel(
-        kind,
-        index,
-        backdrop.querySelector("#gwGeomLabel").value || getGeometryLabel(kind, index)
-      );
-
-      setGeometryStyle(kind, index, nextStyle);
+      const target = type?.value || kind;
+      let targetIndex = index;
+      if (newPoints || target !== kind) {
+        const g = draft.geometries;
+        const points = newPoints || getDraftPointsForEditable(kind, g[groupKey[kind]], index);
+        if (!newPoints) removeGeometry(kind, index);
+        if (target === "boundary") {
+          setBoundaryPoints(points);
+          targetIndex = 0;
+        } else {
+          targetIndex = g[groupKey[target]].push(points) - 1;
+        }
+      }
+      setGeometryLabel(target, targetIndex, name.value.trim() || defaultGeometryLabel(target));
+      setGeometryStyle(target, targetIndex, nextStyle);
 
       backdrop.remove();
+      setTool("select");
       redrawSurveyDraft();
       refreshRightPanel();
+      selectObject(target, targetIndex);
     };
   }
 
@@ -1216,6 +1275,12 @@
     L.DomEvent.disableScrollPropagation(contextMenuEl);
 
     document.getElementById("gwSurveyDesignerMap").appendChild(contextMenuEl);
+    const host = contextMenuEl.parentElement;
+    contextMenuEl.style.left =
+      Math.max(0, Math.min(containerPoint.x, host.clientWidth - contextMenuEl.offsetWidth)) + "px";
+    contextMenuEl.style.top =
+      Math.max(0, Math.min(containerPoint.y, host.clientHeight - contextMenuEl.offsetHeight)) +
+      "px";
 
     contextMenuEl.querySelector('[data-action="edit"]')?.addEventListener("click", (evt) => {
       L.DomEvent.stop(evt);
@@ -1263,18 +1328,6 @@
 
     bindEditableLayer(layer, "boundary", draft.geometries.boundary, 0);
     refreshRightPanel();
-  }
-
-  function addMapCenterAsset() {
-    if (preview) return preview.placeCenter();
-    addSelectedAsset(designerMap.getCenter());
-  }
-
-  function addSelectedAsset(center) {
-    touch?.panel("map");
-    setTool("select");
-    placeAssetAt(center);
-    selectObject("asset", draft.geometries.assets.length - 1);
   }
 
   function normalizePickedLocation(location) {
@@ -1451,16 +1504,21 @@
     draft.geometries.labels.denseZones = draft.geometries.labels.denseZones || [];
   }
 
+  function defaultGeometryLabel(kind) {
+    return {
+      boundary: "Survey boundary",
+      path: "Main path",
+      dense: "Dense zone",
+      exclusion: "Exclusion zone"
+    }[kind];
+  }
+
   function getGeometryLabel(kind, index = 0) {
     ensureGeometryLabels();
-
-    if (kind === "boundary") return draft.geometries.labels.boundary || "Survey boundary";
-
-    const key = kind === "path" ? "paths" : kind === "exclusion" ? "exclusions" : "denseZones";
-
+    const labels = draft.geometries.labels;
     return (
-      draft.geometries.labels[key][index] ||
-      (kind === "path" ? "Main path" : kind === "exclusion" ? "Exclusion zone" : "Dense zone")
+      (kind === "boundary" ? labels.boundary : labels[groupKey[kind]][index]) ||
+      defaultGeometryLabel(kind)
     );
   }
 
@@ -1792,12 +1850,11 @@
     }
 
     if (activeTool === "asset") {
-      if (touch?.active) addSelectedAsset(evt.latlng);
-      else placeAssetAt(evt.latlng);
+      placeAssetAt(evt.latlng);
       return;
     }
 
-    if (["path", "boundary", "exclusion", "dense"].includes(activeTool)) {
+    if (activeTool === "path" || activeTool === "area") {
       // Leaflet emits two clicks before a double-click. Keep just one endpoint.
       if (
         (!touch?.active && evt.originalEvent?.detail > 1) ||
@@ -1812,7 +1869,7 @@
 
   function handleDesignerMapDoubleClick(evt) {
     if (brush || touch?.active) return;
-    if (["path", "boundary", "exclusion", "dense"].includes(activeTool)) {
+    if (activeTool === "path" || activeTool === "area") {
       L.DomEvent.stop(evt);
       finishDrawing();
     }
@@ -1848,51 +1905,43 @@
         interactive: false
       }).addTo(dl.paths);
     } else if (drawingPoints.length >= 3) {
-      const kind = activeTool === "dense" ? "dense" : activeTool;
-      const targetLayer =
-        activeTool === "boundary"
-          ? dl.boundary
-          : activeTool === "exclusion"
-            ? dl.exclusions
-            : dl.denseZones;
-
       L.polygon(pts, {
-        color: colorForKind(kind),
+        color: colorForKind("area"),
         weight: 2,
-        fillColor: colorForKind(kind),
+        fillColor: colorForKind("area"),
         fillOpacity: 0.12,
         interactive: false
-      }).addTo(targetLayer);
+      }).addTo(dl.boundary);
     }
   }
 
   function finishDrawing() {
     if (!drawingPoints.length) return;
 
-    const finishedTool = activeTool;
     const pts = latLngsToDraftPoints(drawingPoints);
-
-    if (finishedTool === "path" && pts.length < 2) return;
-    if (["boundary", "exclusion", "dense"].includes(finishedTool) && pts.length < 3) return;
+    if (activeTool === "area") {
+      if (pts.length >= 3) newArea(pts);
+      return;
+    }
+    if (activeTool !== "path" || pts.length < 2) return;
 
     pushUndoState();
-
-    const key = groupKey[finishedTool];
-    if (finishedTool === "boundary") setBoundaryPoints(pts);
-    else draft.geometries[key].push(pts);
+    const index = draft.geometries.paths.push(pts) - 1;
     drawingPoints = [];
     setTool("select");
     redrawSurveyDraft();
     refreshRightPanel();
-    selectObject(finishedTool, finishedTool === "boundary" ? 0 : draft.geometries[key].length - 1);
+    selectObject("path", index);
   }
 
   function placeAssetAt(latlng) {
+    touch?.panel("map");
+    setTool("select");
     const asset = {
       id: `asset_${Date.now()}`,
-      name: document.getElementById("gwCdAssetName")?.value || "Moth light trap",
-      type: document.getElementById("gwCdAssetType")?.value || "light_trap",
-      instructions: document.getElementById("gwCdAssetInstructions")?.value || "",
+      name: `Station ${draft.geometries.assets.length + 1}`,
+      type: "other",
+      instructions: "",
       lat: latlng.lat,
       lng: latlng.lng
     };
@@ -1901,23 +1950,16 @@
     draft.geometries.assets.push(asset);
     redrawSurveyDraft();
     refreshRightPanel();
+    selectObject("asset", draft.geometries.assets.length - 1);
   }
 
-  function startArea(kind, editIndex) {
-    if (outlineOnly) {
-      if (kind === "boundary" && paint.cells(getDraftPointsForEditable(kind))) {
-        showDesignerToast("Open the standard builder to change this painted boundary.");
-        return;
-      }
-      setTool(kind);
-      return;
-    }
+  function startArea(kind = "area", index) {
+    if (outlineOnly) return setTool("area");
     const key = groupKey[kind];
     const objects = draft.geometries[key];
-    const index = kind === "boundary" ? 0 : (editIndex ?? objects.length);
-    const points = getDraftPointsForEditable(kind, objects, index);
+    const points = key && getDraftPointsForEditable(kind, objects, index);
     const initial = paint.cells(points);
-    setTool(kind);
+    setTool("area");
     designerMap.dragging.enable();
     // Hide only the shape being repainted, so erased squares immediately clear.
     if (initial) designerMapLayers[key].getLayers()[index]?.remove();
@@ -1925,18 +1967,21 @@
       root: designerRoot,
       map: designerMap,
       initial: initial || [],
-      name: { boundary: "Boundary", dense: "Dense zone", exclusion: "Exclusion" }[kind],
+      name: { area: "Area", boundary: "Boundary", dense: "Dense zone", exclusion: "Exclusion" }[
+        kind
+      ],
       color: colorForKind(kind),
       replace: !!points?.length && !initial,
-      allowOutline: editIndex == null,
+      allowOutline: !key,
       finish(result) {
         brush.destroy();
         brush = null;
         if (result === "outline") {
           redrawSurveyDraft();
-          setTool(kind);
+          setTool("area");
           return;
         }
+        if (result && !key) return newArea(result);
         if (result) {
           pushUndoState();
           if (kind === "boundary") setBoundaryPoints(result);
@@ -1945,7 +1990,7 @@
         setTool("select");
         redrawSurveyDraft();
         refreshRightPanel();
-        if (result || editIndex != null) selectObject(kind, index);
+        if (key) selectObject(kind, index);
       }
     });
   }
@@ -1983,10 +2028,8 @@
     if (host) {
       host.classList.remove(
         "gw-cd-tool-select",
-        "gw-cd-tool-boundary",
+        "gw-cd-tool-area",
         "gw-cd-tool-path",
-        "gw-cd-tool-exclusion",
-        "gw-cd-tool-dense",
         "gw-cd-tool-asset"
       );
 
@@ -1996,13 +2039,10 @@
     const note = document.getElementById("gwCdMapNote");
     if (note) {
       const help = {
-        select:
-          "Click objects to select them. Drag assets or vertex handles. Right-click objects to delete.",
-        boundary: "Click to place 3+ boundary corners. Double-click or right-click to finish.",
+        select: "Click to select. Right-click an area, path or station to edit it.",
+        area: "Place 3 or more corners. Double-click or right-click to finish and choose a type.",
         path: "Click to place path vertices. Double-click to finish.",
-        exclusion: "Click 3+ points. Double-click or right-click to finish exclusion polygon.",
-        dense: "Click 3+ points. Double-click or right-click to finish dense sampling zone.",
-        asset: "Click the embedded map to place an asset. Drag placed assets to move them."
+        asset: "Click to place a station. Right-click it to edit its details."
       }[tool];
 
       note.innerHTML = `<b>Active tool:</b> ${esc(tool)}<br>${esc(help)}`;
@@ -2626,7 +2666,7 @@
           if (item.kind === "move") {
             beginPointEdit("move");
             applyPointEdit(item.location);
-          } else addSelectedAsset(item.location);
+          } else placeAssetAt(item.location);
           return;
         }
         if (item.imported) {
@@ -2667,10 +2707,6 @@
           <div class="gw-cd-title">Survey Designer</div>
           <button class="gw-cd-icon-btn" id="gwCdMinimize" type="button" aria-label="Minimize Survey Designer" title="Minimize">&minus;</button>
         </div>
-        <div class="gw-cd-sub">
-          Fullscreen planning mode for survey boundaries, paths, exclusion zones,
-          dense sampling zones, assets, and target taxa.
-        </div>
 
         <div class="gw-cd-field">
           <label>Name</label>
@@ -2696,70 +2732,39 @@
           </div>
         </div>
 
-        <div class="gw-cd-field">
-          <label>Target taxon</label>
-          <select id="gwCdTargetTaxon">
-            <option value="Any">Any life</option>
-            <option value="Insecta">Insects</option>
-            <option value="Lepidoptera">Moths / butterflies</option>
-            <option value="Diptera">Flies</option>
-            <option value="Plantae">Plants</option>
-            <option value="Fungi">Fungi</option>
-            <option value="Aves">Birds</option>
-          </select>
-        </div>
+        <div class="gw-cd-pair">
+          <div class="gw-cd-field">
+            <label>Target taxon</label>
+            <select id="gwCdTargetTaxon">
+              <option value="Any">Any life</option>
+              <option value="Insecta">Insects</option>
+              <option value="Lepidoptera">Moths / butterflies</option>
+              <option value="Diptera">Flies</option>
+              <option value="Plantae">Plants</option>
+              <option value="Fungi">Fungi</option>
+              <option value="Aves">Birds</option>
+            </select>
+          </div>
 
-        <div class="gw-cd-field">
-          <label>Visibility</label>
-          <select id="gwCdPublicMode">
-            <option value="private">Private draft</option>
-            <option value="unlisted">Unlisted</option>
-            <option value="public">Public</option>
-          </select>
+          <div class="gw-cd-field">
+            <label>Visibility</label>
+            <select id="gwCdPublicMode">
+              <option value="private">Private draft</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="public">Public</option>
+            </select>
+          </div>
         </div>
 
         <div class="gw-cd-section">
           <div class="gw-cd-section-title">Spatial tools</div>
           <div class="gw-cd-tools">
             <button class="gw-cd-btn gw-cd-tool-btn active" data-tool="select">Select</button>
-            <button class="gw-cd-btn gw-cd-tool-btn" data-tool="boundary">Boundary</button>
+            <button class="gw-cd-btn gw-cd-tool-btn" data-tool="area" title="Draw a boundary, dense zone or exclusion">Area</button>
             <button class="gw-cd-btn gw-cd-tool-btn" data-tool="path">Path</button>
-            <button class="gw-cd-btn gw-cd-tool-btn" data-tool="exclusion">Exclusion</button>
-            <button class="gw-cd-btn gw-cd-tool-btn" data-tool="dense">Dense Zone</button>
             <button class="gw-cd-btn gw-cd-tool-btn" data-tool="asset">Asset</button>
             <button class="gw-cd-btn danger gw-cd-tool-span" id="gwCdClear">Clear Layers</button>
           </div>
-        </div>
-
-        <div class="gw-cd-section">
-          <div class="gw-cd-section-title">Import</div>
-          <div class="gw-cd-muted">GridWild JSON opens a new private copy. GeoJSON adds a map layer. KML and KMZ are unavailable.</div>
-          <input id="gwCdGeoFile" type="file" accept=".geojson,.json">
-        </div>
-
-        <div class="gw-cd-section">
-          <div class="gw-cd-section-title">Asset / station</div>
-          <div class="gw-cd-field">
-            <label>Asset name</label>
-            <input id="gwCdAssetName" value="Moth light trap">
-          </div>
-          <div class="gw-cd-field">
-            <label>Asset type</label>
-            <select id="gwCdAssetType">
-              <option value="light_trap">Light trap</option>
-              <option value="feeder">Feeder</option>
-              <option value="watchpoint">Watchpoint</option>
-              <option value="stream_access">Stream access</option>
-              <option value="camera_trap">Camera trap</option>
-              <option value="other">Other</option>
-            </select>
-          </div>
-          <div class="gw-cd-field">
-            <label>Access / use instructions</label>
-            <textarea id="gwCdAssetInstructions" placeholder="How does a visitor find and use this?"></textarea>
-          </div>
-          <div class="gw-cd-center-hint">Places this station at the center ring.</div>
-          <button class="gw-cd-btn primary" id="gwCdAddAsset">Add Asset at Map Center</button>
         </div>
 
         <div id="gwCdSaveStatus" role="status" class="gw-cd-sub"></div>
@@ -2768,6 +2773,12 @@
           <button class="gw-cd-btn" id="gwCdClose">Close</button>
           <button class="gw-cd-btn" id="gwCdExport">Export JSON</button>
           <button class="gw-cd-btn primary" id="gwCdSave">Save</button>
+        </div>
+
+        <div class="gw-cd-section">
+          <div class="gw-cd-section-title">Import</div>
+          <div class="gw-cd-muted">GridWild JSON opens a new private copy. GeoJSON adds a map layer. KML and KMZ are unavailable.</div>
+          <input id="gwCdGeoFile" type="file" accept=".geojson,.json">
         </div>
       </aside>
 
@@ -2826,7 +2837,7 @@
     designerRoot.querySelectorAll(".gw-cd-tool-btn").forEach((btn) => {
       btn.onclick = () => {
         const kind = btn.dataset.tool;
-        if (["boundary", "dense", "exclusion"].includes(kind)) startArea(kind);
+        if (kind === "area") startArea();
         else setTool(kind);
       };
     });
@@ -2850,9 +2861,6 @@
     onClick("#gwCdAddDense", () => {
       pushUndoState();
       addDemoDenseZone();
-    });
-    onClick("#gwCdAddAsset", () => {
-      addMapCenterAsset();
     });
     onClick("#gwCdMinimize", minimizeDesigner);
     onClick("#gwCdPreview", previewSurvey);

@@ -3,13 +3,14 @@
 (function () {
   const tools = {
     select: ["Select", "M4 3l15 10-7 1-4 7z"],
-    boundary: ["Boundary", "M4 8l10-5 7 8-5 10-12-3z M4 7v2m10-7v2m7 6v2M4 17v2"],
+    area: ["Area", "M4 8l10-5 7 8-5 10-12-3z M4 7v2m10-7v2m7 6v2M4 17v2"],
+    boundary: ["Boundary"],
     path: [
       "Path",
       "M4 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M16 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M8 18h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"
     ],
-    exclusion: ["Exclude", "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M6 6l12 12"],
-    dense: ["Dense", "M4 4h16v16H4z M4 9h16M4 15h16M9 4v16M15 4v16"],
+    exclusion: ["Exclusion"],
+    dense: ["Dense Zone"],
     asset: [
       "Asset",
       "M12 21s7-7 7-12a7 7 0 0 0-14 0c0 5 7 12 7 12z M10 9a2 2 0 1 0 4 0 2 2 0 1 0-4 0"

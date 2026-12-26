@@ -185,13 +185,6 @@
       }
       notice.textContent = "Choose ground closer to the center of the view.";
     }
-    function placeCenter() {
-      if (!scene?.view) {
-        notice.textContent = "Wait for the terrain or switch to 2D.";
-        return;
-      }
-      place({ x: scene.view.w / 2, y: scene.view.h / 2 }, "asset");
-    }
     function list(entries, overlap = false) {
       // Leave the tray in place so choosing a tool doesn't shift the terrain.
       objects.inert = !!placement;
@@ -431,7 +424,7 @@
       console.warn("Survey preview unavailable", error);
       notice.textContent = "3D preview unavailable. Your draft is still in the editor.";
     });
-    return { close, placeCenter };
+    return { close };
   }
   window.GridWildSurveyPreview = { open };
 })();

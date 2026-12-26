@@ -51,7 +51,6 @@
     display: none;
   }
 }
-.gw-cd-center-hint,
 .gw-cd-bar,
 #gwCdFind,
 .gw-cd-dock,
@@ -185,22 +184,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gw-cd-compact .gw-cd-map::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 10px;
-  height: 10px;
-  border: 2px solid #fff2bf;
-  box-shadow:
-    0 0 0 1.5px #39291c,
-    inset 0 0 0 1px #39291c;
-  border-radius: 50%;
-  z-index: 2;
-  pointer-events: none;
-}
 .gw-cd-compact.gw-cd-placing #gwSurveyDesignerMap .leaflet-overlay-pane .leaflet-interactive,
 #gwSurveyDesignerMap.gw-cd-tool-asset .leaflet-overlay-pane .leaflet-interactive {
   pointer-events: none;
@@ -209,7 +192,9 @@
   background: #2b2119;
   border: 1px solid #f4ce86;
   color: #ffedbc;
-  font: 750 13px/1.3 system-ui, sans-serif;
+  font:
+    750 13px/1.3 system-ui,
+    sans-serif;
   max-width: min(52vw, 235px);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -238,7 +223,7 @@
   padding: 5px 4px;
 }
 .gw-cd-compact .gw-cd-tools {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
 }
 .gw-cd-compact .gw-cd-tool-btn {
@@ -314,12 +299,6 @@
 }
 .gw-cd-compact .gw-cd-field label {
   font-size: 13px;
-}
-.gw-cd-compact .gw-cd-center-hint {
-  display: block;
-  color: var(--brass);
-  font-size: 13px;
-  margin: 0 0 8px;
 }
 .gw-cd-compact #gwCdGeoFile {
   max-width: 100%;
