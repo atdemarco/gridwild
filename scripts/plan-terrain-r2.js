@@ -82,7 +82,8 @@ module.exports = { coverage, count, keyAt };
 async function main() {
   const rows = { 11: coverage(11), 13: coverage(13) };
   if (process.argv.includes("--manifest")) {
-    process.stdout.write(JSON.stringify({ version: 1, rows }));
+    const format = process.argv.includes("--metres") ? { format: "GWH1", unitsPerMetre: 1 } : {};
+    process.stdout.write(JSON.stringify({ version: 1, ...format, rows }));
     return;
   }
   let total = 0;

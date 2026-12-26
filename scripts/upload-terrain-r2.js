@@ -17,12 +17,21 @@ const {
   inventory,
   tiles,
   pilotIndex,
-  validatePNG
+  validatePNG,
+  heights,
+  encodeHeights
 } = require("./terrain-release");
 const md5 = (body) => createHash("md5").update(body).digest("hex");
 const status = (e) => e.$metadata?.httpStatusCode || e.status;
 const etag = (e) => e?.replaceAll('"', "");
-const media = (key) => (key.endsWith(".png") ? "image/png" : "application/json");
+const media = (key) =>
+  key.endsWith(".bin")
+    ? "application/octet-stream"
+    : key.endsWith(".png")
+      ? "image/png"
+      : "application/json";
+const folder = (release) => (release.metres ? "height/" : "terrarium/");
+const targetName = (release, key) => (release.metres ? key.replace(/\.png$/, ".bin") : key);
 
 async function retry(fn, wait = sleep) {
   for (let n = 0; ; n++) {
@@ -137,17 +146,19 @@ async function upload({
     failure;
   async function worker() {
     while (!failure && !stopping() && scheduled < limit) {
-      const { value: key, done } = iter.next();
+      const { value: sourceKey, done } = iter.next();
       if (done) return;
+      const key = targetName(release, sourceKey);
       if (db.get(key)) {
         if (++stats.skipped % 10000 === 0) await sleep(0);
         continue;
       }
       scheduled++;
       try {
-        const { body } = await read(SOURCE + key);
-        validatePNG(body);
-        const info = await store(client, release.prefix + "terrarium/" + key, body);
+        const { body: png } = await read(SOURCE + sourceKey);
+        const body = release.metres ? encodeHeights(heights(png)) : png;
+        if (!release.metres) validatePNG(png);
+        const info = await store(client, release.prefix + folder(release) + key, body);
         db.record(key, info);
         if (info.created) {
           stats.created++;
@@ -166,7 +177,7 @@ async function upload({
 }
 // Listing is independent of upload and can be repeated after interruption.
 async function reconcile(client, release, db) {
-  const Prefix = release.prefix + "terrarium/";
+  const Prefix = release.prefix + folder(release);
   let token,
     verified = 0;
   do {
@@ -190,13 +201,16 @@ async function reconcile(client, release, db) {
 
 async function verifyPilot(release, db, jobs) {
   const index = pilotIndex(release);
-  const files = ["coverage.json", ...Array.from(tiles(release.rows), (k) => "terrarium/" + k)];
+  const files = [
+    "coverage.json",
+    ...Array.from(tiles(release.rows), (k) => folder(release) + targetName(release, k))
+  ];
   const counts = {};
   async function check(file, origin) {
     const { body, headers } = await download(CDN + release.prefix + file, { Origin: origin });
     assert.equal(
       sha(body),
-      file === "coverage.json" ? sha(index) : db.get(file.slice(10)).sha256,
+      file === "coverage.json" ? sha(index) : db.get(file.slice(folder(release).length)).sha256,
       "Public bytes differ for " + file
     );
     assert.equal(headers.get("content-type")?.split(";")[0], media(file));
@@ -233,6 +247,7 @@ function parse(args) {
     options: {
       upload: { type: "boolean" },
       verify: { type: "boolean" },
+      metres: { type: "boolean" },
       "stage-us": { type: "boolean" },
       jobs: { type: "string", default: "4" },
       limit: { type: "string" }
@@ -243,19 +258,23 @@ function parse(args) {
   assert(Number.isInteger(jobs) && jobs > 0 && jobs <= 16, "Use 1–16 concurrent transfers");
   assert(limit === Infinity || (Number.isSafeInteger(limit) && limit > 0), "Invalid limit");
   assert(!v.limit || (v.upload && !v.verify), "Use limit with upload only");
-  return { jobs, limit, nation: !!v["stage-us"], upload: v.upload, verify: v.verify };
+  return {
+    jobs,
+    limit,
+    metres: !!v.metres,
+    nation: !!v["stage-us"],
+    upload: v.upload,
+    verify: v.verify
+  };
 }
 async function main() {
   const options = parse(process.argv.slice(2));
-  const release = inventory(options.nation);
+  const release = inventory(options.nation, options.metres);
   console.log({ bucket: BUCKET, prefix: release.prefix, planned: release.total });
   if (!options.upload && !options.verify) return;
   assert(process.env.GRIDWILD_R2_BUCKET === BUCKET, "Check GridWild R2 target");
   mkdirSync(".netlify/terrain", { recursive: true });
-  const db = journal(
-    ".netlify/terrain/" + (options.nation ? "us-v1" : "pilot-v1") + ".sqlite",
-    release
-  );
+  const db = journal(".netlify/terrain/" + release.prefix.split("/")[1] + ".sqlite", release);
   const client = createClient();
   let stop = false;
   process.once("SIGINT", () => {

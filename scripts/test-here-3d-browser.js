@@ -221,15 +221,21 @@ async function main() {
       params.set("hills", "1");
       params.set("walkSite", "creek");
     }
-    if (atmosphere) params.set("sky", "day");
+    if (atmosphere || process.argv.includes("--compare-elevation")) params.set("sky", "day");
     if (process.argv.includes("--classic-atmosphere")) params.set("atmosphere3d", "off");
     if (process.argv.includes("--classic-terrain")) params.set("terrain3d", "off");
     if (!water && !vegetation && !buildings && !roads && !layers && !features && !fieldMap && !selection && !cards && !analytical && !hudSwitch && !discovery && !presence && !walking && !quests && !interactive && !compass && !process.argv.includes("--distance") && !process.argv.includes("--life")) {
       params.set("walk3d", "off");
       params.set("interact3d", "off");
     }
+    if (process.argv.includes("--relief-tiles") && !process.argv.includes("--metres")) params.set("relief3d","png");
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (process.argv.includes("--compare-elevation")) {
+      await require("./walk-simulator/test-relief-formats")(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes("--relief-tiles")) {
       await require("./walk-simulator/test-relief-tiles")(page);
       assert.deepEqual(errors, []);

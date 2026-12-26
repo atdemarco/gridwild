@@ -6,9 +6,12 @@ const { chromium } = require("playwright-core");
 const { sites, CDN } = require("./terrain-release");
 const { plan } = require("../js/gw-here-relief");
 async function main() {
+  const metres = process.argv.includes("--metres");
+  const prefix = metres ? "terrain/pilot-m1-v1/" : "terrain/pilot-v1/";
+  const pathFor = (k) => (metres ? "height/" + k + ".bin" : "terrarium/" + k + ".png");
   const code = fs
     .readFileSync("js/gw-here-relief.js", "utf8")
-    .replace("/terrain/us-v1/", "/terrain/pilot-v1/");
+    .replace(metres ? "us-m1-v1/" : "us-v1/", prefix.slice(8));
   const browser = await chromium.launch({
     executablePath:
       process.env.CHROME_PATH || "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
@@ -21,7 +24,7 @@ async function main() {
         viewport: { width: 390, height: 844 }
       });
       const page = await context.newPage();
-      const url = "https://gridwild.com/terrain-test";
+      const url = "https://gridwild.com/terrain-test" + (metres ? "" : "?relief3d=png");
       const origin = {
         ix: (((lon * Math.PI) / 180) * 6378137) / 6.096,
         iy: (Math.asinh(Math.tan((lat * Math.PI) / 180)) * 6378137) / 6.096
@@ -29,9 +32,7 @@ async function main() {
       const keys = plan(origin, 6.096),
         requests = [];
       const expected = new Set(
-        ["coverage.json", ...keys.map((k) => "terrarium/" + k + ".png")].map(
-          (k) => CDN + "terrain/pilot-v1/" + k
-        )
+        ["coverage.json", ...keys.map(pathFor)].map((k) => CDN + prefix + k)
       );
       await page.route("**/*", (r) => {
         const path = r.request().url();
@@ -56,7 +57,11 @@ async function main() {
         { timeout: 35000, polling: 100 }
       );
       assert.equal(
-        await page.evaluate(async () => (await (await caches.open("gw-relief-v1")).keys()).length),
+        await page.evaluate(
+          async (m) =>
+            (await (await caches.open(m ? "gw-relief-m1-v1" : "gw-relief-v1")).keys()).length,
+          metres
+        ),
         expected.size
       );
       const result = await page.evaluate((o) => {
@@ -79,8 +84,7 @@ async function main() {
       // Stay within the real daily allowance while crossing a z13 tile boundary.
       const width = (2 * Math.PI * 6378137) / 8192 / 6.096;
       const seam = { ...origin, ix: Math.round(origin.ix / width) * width };
-      for (const k of plan(seam, 6.096))
-        expected.add(CDN + "terrain/pilot-v1/terrarium/" + k + ".png");
+      for (const k of plan(seam, 6.096)) expected.add(CDN + prefix + pathFor(k));
       await page.waitForFunction(
         (o) => !window.GridWildHereRelief.request("hud", o, 6.096).waiting,
         seam,

@@ -1,9 +1,13 @@
-/* global module, createImageBitmap, AbortController, Response, caches */
+/* global module, createImageBitmap, AbortController, Response, caches, DecompressionStream */
 // Optional Mapzen Terrarium source. No credentials, player IDs or GPS query strings.
 // GridWild coordinates are EPSG:3857 metres divided by the grid size.
 (function () {
   const WORLD = 2 * Math.PI * 6378137;
-  const BASE = "https://assets.gridwild.com/terrain/us-v1/";
+  const packed =
+    typeof window !== "undefined" &&
+    typeof DecompressionStream === "function" &&
+    new URLSearchParams(window.location.search).get("relief3d") !== "png";
+  const BASE = "https://assets.gridwild.com/terrain/" + (packed ? "us-m1-v1/" : "us-v1/");
   const INDEX = BASE + "coverage.json";
   function covered(rows, key) {
     const [z, x, y] = key.split("/").map(Number);
@@ -11,7 +15,7 @@
     for (let i = 0; i < spans.length; i += 2) if (x >= spans[i] && x <= spans[i + 1]) return true;
     return false;
   }
-  const CACHE = "gw-relief-v1",
+  const CACHE = packed ? "gw-relief-m1-v1" : "gw-relief-v1",
     KEY = "gw_relief_budget_v1";
   const MAX_BYTES = 256 * 1024,
     MAX_DAILY = 12;
@@ -117,7 +121,56 @@
       values[i] = data[j] * 256 + data[j + 1] + data[j + 2] / 256 - 32768;
     return values;
   }
-  async function decode(blob) {
+  // Each GWH1 tile contains independent 256 x 256 integer heights. The gzip
+  // stream checks its own CRC. Bound expansion before reconstructing samples.
+  async function decodePacked(blob, units = 1) {
+    if (blob.size > MAX_BYTES || blob.size < 26) throw Error("Bad terrain size");
+    const header = new DataView(await blob.slice(0, 8).arrayBuffer());
+    if (
+      header.getUint32(0) !== 0x47574831 ||
+      header.getUint32(4, true) !== units ||
+      ![1, 10].includes(units)
+    )
+      throw Error("Bad terrain format");
+    const reader = blob.slice(8).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    const bytes = new Uint8Array(65536 * 4);
+    let length = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.length > bytes.length) {
+        await reader.cancel();
+        throw Error("Oversized terrain data");
+      }
+      bytes.set(value, length);
+      length += value.length;
+    }
+    const values = new Float32Array(65536);
+    let j = 0;
+    for (let i = 0; i < values.length; i++) {
+      let n = 0,
+        shift = 0,
+        b;
+      do {
+        if (j >= length || shift > 21) throw Error("Invalid terrain residual");
+        b = bytes[j++];
+        n |= (b & 127) << shift;
+        shift += 7;
+      } while (b & 128);
+      const d = (n >>> 1) ^ -(n & 1);
+      const v =
+        d +
+        (i & 255 ? values[i - 1] : 0) +
+        (i >= 256 ? values[i - 256] : 0) -
+        (i & 255 && i >= 256 ? values[i - 257] : 0);
+      if (Math.abs(v) > 32768 * units) throw Error("Elevation out of range");
+      values[i] = v;
+    }
+    if (j !== length) throw Error("Trailing terrain data");
+    if (units !== 1) for (let i = 0; i < values.length; i++) values[i] /= units;
+    return values;
+  }
+  async function decodePNG(blob) {
     if (blob.size > MAX_BYTES || !blob.size) throw Error("Invalid terrain tile");
     const image = await createImageBitmap(blob, { colorSpaceConversion: "none" });
     try {
@@ -146,10 +199,21 @@
     }
   }
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { covered, height, unpack, plan, sampler, reserve, level };
+    module.exports = {
+      covered,
+      height,
+      unpack,
+      plan,
+      sampler,
+      reserve,
+      level,
+      decodePacked,
+      decodePNG
+    };
     return;
   }
 
+  const decode = packed ? decodePacked : decodePNG;
   const memory = new Map(),
     failed = new Map(),
     targets = new Map();
@@ -181,7 +245,12 @@
       const response = hit || (await fetch(INDEX, options(signal)));
       if (!response.ok) throw Error("Release not ready");
       const index = await response.json();
-      if (index.version !== 1 || !index.rows?.[11] || !index.rows?.[13])
+      if (
+        (packed && (index.format !== "GWH1" || index.unitsPerMetre !== 1)) ||
+        index.version !== 1 ||
+        !index.rows?.[11] ||
+        !index.rows?.[13]
+      )
         throw Error("Wrong coverage");
       rows = index.rows;
       if (cache && !hit)
@@ -193,7 +262,7 @@
     }
   }
   async function read(key, signal) {
-    const url = BASE + "terrarium/" + key + ".png";
+    const url = BASE + (packed ? "height/" + key + ".bin" : "terrarium/" + key + ".png");
     cachePromise ||= window.caches ? caches.open(CACHE).catch(() => null) : Promise.resolve(null);
     const cache = await cachePromise;
     const hit = await cache?.match(url).catch(() => null);

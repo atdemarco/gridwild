@@ -4,6 +4,10 @@
 const assert = require("node:assert/strict");
 const { coverage } = require("../plan-terrain-r2");
 module.exports = async function checkTiles(page) {
+  const metres = process.argv.includes("--metres");
+  const version = metres ? "-m1-v1" : "-v1";
+  const cacheName = "gw-relief" + version;
+  const cdn = "https://assets.gridwild.com/terrain/pilot" + version + "/";
   const pilot = process.argv.includes("--dem-pilot");
   const real = pilot || process.argv.includes("--dem-sample");
   const png = Buffer.from(
@@ -17,34 +21,42 @@ module.exports = async function checkTiles(page) {
     }),
     "base64"
   );
-  const manifest = { version: 1, rows: { 11: coverage(11), 13: coverage(13) } };
+  const manifest = {
+    version: 1,
+    ...(metres ? { format: "GWH1", unitsPerMetre: 1 } : {}),
+    rows: { 11: coverage(11), 13: coverage(13) }
+  };
   let requests = 0,
     indices = 0,
     missing = false;
-  await page.route("**/map-data/terrain/us-v1/**", async (r) => {
-    const file = new URL(r.request().url()).pathname.split("/us-v1/")[1];
+  await page.route("**/map-data/terrain/us" + version + "/**", async (r) => {
+    const file = new URL(r.request().url()).pathname.split("/us" + version + "/")[1];
     if (file === "coverage.json") {
       indices++;
       if (pilot && !missing) {
-        const index = await fetch("https://assets.gridwild.com/terrain/pilot-v1/coverage.json");
+        const index = await fetch(cdn + "coverage.json");
         assert.ok(index.ok);
         return r.fulfill({ json: await index.json() });
       }
       return missing ? r.fulfill({ status: 404 }) : r.fulfill({ json: manifest });
     }
-    assert.match(file, /^terrarium\/(11|13)\/\d+\/\d+\.png$/);
+    assert.match(
+      file,
+      metres ? /^height\/(11|13)\/\d+\/\d+\.bin$/ : /^terrarium\/(11|13)\/\d+\/\d+\.png$/
+    );
     requests++;
     let body = png;
     if (real) {
+      assert(!metres || pilot);
       const res = await fetch(
-        (pilot
-          ? "https://assets.gridwild.com/terrain/pilot-v1/"
-          : "https://s3.amazonaws.com/elevation-tiles-prod/") + file
+        (pilot ? cdn : "https://s3.amazonaws.com/elevation-tiles-prod/") + file
       );
       assert.ok(res.ok);
       body = Buffer.from(await res.arrayBuffer());
     }
-    return r.fulfill({ contentType: "image/png", body });
+    if (metres && !real)
+      body = require("../terrain-release").encodeHeights(new Int32Array(65536).fill(84 * 256));
+    return r.fulfill({ contentType: metres ? "application/octet-stream" : "image/png", body });
   });
   async function open() {
     await page.waitForFunction(() => window.GridWildHerePanel);
@@ -65,17 +77,14 @@ module.exports = async function checkTiles(page) {
     );
   await open();
   await untilDetailed();
-  await page.waitForFunction(async () => {
-    const cache = await window.caches.open("gw-relief-v1");
+  await page.waitForFunction(async (name) => {
+    const cache = await window.caches.open(name);
     const urls = (await cache.keys()).map((k) => k.url);
-    return (
-      urls.some((x) => x.includes("/terrarium/11/")) &&
-      urls.some((x) => x.includes("/terrarium/13/"))
-    );
-  });
+    return urls.some((x) => x.includes("/11/")) && urls.some((x) => x.includes("/13/"));
+  }, cacheName);
   await page.waitForTimeout(1200);
   const base = await page.evaluate(() => window.lastRelief.baseM);
-  if (!real) assert.equal(base, 84.5);
+  if (!real) assert.equal(base, metres ? 84 : 84.5);
   assert.ok(Number.isFinite(base) && base > -100 && base < 500);
   await page.evaluate(() => {
     window.GridWildHerePanel.close();
@@ -107,7 +116,7 @@ module.exports = async function checkTiles(page) {
   await untilDetailed();
   assert.equal(requests, previous);
   assert.equal(indices, 1);
-  await page.evaluate(() => window.caches.delete("gw-relief-v1"));
+  await page.evaluate((name) => window.caches.delete(name), cacheName);
   missing = true;
   await page.reload({ waitUntil: "domcontentloaded" });
   await open();

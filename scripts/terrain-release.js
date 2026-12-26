@@ -1,6 +1,6 @@
 // The pilot and national inventories use the same row format as the phone.
 const assert = require("node:assert/strict");
-const { crc32, inflateSync } = require("node:zlib");
+const { crc32, inflateSync, gzipSync } = require("node:zlib");
 const { coverage, count } = require("./plan-terrain-r2");
 const { covered } = require("../js/gw-here-relief");
 const sites = [
@@ -21,9 +21,9 @@ function center(lat, lon, z) {
     Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * n) / 2)
   ];
 }
-function inventory(nation = false) {
+function inventory(nation = false, metres = false) {
   const rows = {};
-  const prefix = nation ? "terrain/us-v1/" : "terrain/pilot-v1/";
+  const prefix = "terrain/" + (nation ? "us" : "pilot") + (metres ? "-m1" : "") + "-v1/";
   for (const z of [11, 13]) {
     const all = coverage(z);
     if (nation) {
@@ -42,7 +42,7 @@ function inventory(nation = false) {
   }
   const total = count(rows[11]) + count(rows[13]);
   assert.equal(total, nation ? 2853126 : 90);
-  return { prefix, total, rows };
+  return { prefix, total, rows, metres };
 }
 function* tiles(rows) {
   for (const [z, table] of Object.entries(rows))
@@ -51,10 +51,11 @@ function* tiles(rows) {
         for (let x = spans[i]; x <= spans[i + 1]; x++) yield z + "/" + x + "/" + y + ".png";
 }
 function pilotIndex(release) {
-  assert.equal(release.prefix, "terrain/pilot-v1/");
+  assert.equal(release.prefix, release.metres ? "terrain/pilot-m1-v1/" : "terrain/pilot-v1/");
   return Buffer.from(
     JSON.stringify({
       version: 1,
+      ...(release.metres ? { format: "GWH1", unitsPerMetre: 1 } : {}),
       rows: release.rows,
       source: "Mapzen Terrain Tiles, AWS Open Data",
       attribution:
@@ -95,6 +96,69 @@ function validatePNG(data) {
   const raw = inflateSync(Buffer.concat(pieces), { maxOutputLength: 256 * 769 });
   assert.equal(raw.length, 256 * 769);
   for (let i = 0; i < raw.length; i += 769) assert(raw[i] <= 4, "Bad row filter");
+  return raw;
+}
+
+// Undo the PNG row filters before interpreting Terrarium RGB as 1/256 metres.
+function paeth(left, up, corner) {
+  const l = Math.abs(up - corner),
+    u = Math.abs(left - corner),
+    c = Math.abs(left + up - 2 * corner);
+  return l <= u && l <= c ? left : u <= c ? up : corner;
+}
+function heights(png) {
+  const raw = validatePNG(png),
+    values = new Int32Array(65536);
+  for (let row = 0; row < 256; row++) {
+    const offset = row * 769,
+      filter = raw[offset];
+    for (let j = 1; j <= 768; j++) {
+      const i = offset + j,
+        left = j > 3 ? raw[i - 3] : 0,
+        up = row ? raw[i - 769] : 0,
+        corner = row && j > 3 ? raw[i - 772] : 0;
+      raw[i] +=
+        filter === 0
+          ? 0
+          : filter === 1
+            ? left
+            : filter === 2
+              ? up
+              : filter === 3
+                ? (left + up) >> 1
+                : paeth(left, up, corner);
+      if (j % 3 === 0) values[row * 256 + j / 3 - 1] = raw.readUIntBE(i - 2, 3) - 8388608;
+    }
+  }
+  return values;
+}
+// GWH1: grid dimensions are fixed. Round absolute elevations before predicting
+// from the left and upper neighbours so errors never accumulate along a row.
+function encodeHeights(values, units = 1) {
+  assert(values.length === 65536 && [1, 10].includes(units));
+  const bytes = Buffer.alloc(65536 * 4),
+    q = new Int32Array(65536);
+  let j = 0;
+  for (let i = 0; i < 65536; i++) {
+    q[i] = Math.round((values[i] * units) / 256);
+    const d =
+      q[i] -
+      (i & 255 ? q[i - 1] : 0) -
+      (i >= 256 ? q[i - 256] : 0) +
+      (i & 255 && i >= 256 ? q[i - 257] : 0);
+    let n = (d << 1) ^ (d >> 31);
+    while (n > 127) {
+      bytes[j++] = (n & 127) | 128;
+      n >>>= 7;
+    }
+    bytes[j++] = n;
+  }
+  const header = Buffer.alloc(8);
+  header.write("GWH1");
+  header.writeUInt32LE(units, 4);
+  const body = Buffer.concat([header, gzipSync(bytes.subarray(0, j), { level: 6 })]);
+  assert(body.length <= 262144, "Packed tile exceeds mobile limit");
+  return body;
 }
 module.exports = {
   sites,
@@ -106,5 +170,7 @@ module.exports = {
   inventory,
   tiles,
   pilotIndex,
-  validatePNG
+  validatePNG,
+  heights,
+  encodeHeights
 };

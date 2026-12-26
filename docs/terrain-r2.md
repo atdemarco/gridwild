@@ -1,8 +1,26 @@
 # U.S. elevation for GridWild 3D
 
-A small static pilot is available under `terrain/pilot-v1/` in `gridwild-assets`. The nationwide release is pending. The planner is read-only, and the separate uploader cannot publish the national coverage index. No Worker or new Netlify function is needed.
+Both the [one-metre pilot](https://assets.gridwild.com/terrain/pilot-m1-v1/coverage.json) and the original PNG pilot are in `gridwild-assets`. The nationwide release is pending. The planner is read-only, and the separate uploader cannot publish the national coverage index. No Worker or new Netlify function is needed.
 
-## Coverage and budget
+## One-metre terrain
+
+Use `--metres` on the planner, uploader, verification and pilot tests for the compressed format. Omitting it selects the original PNG tools. Pilot keys, SQLite journals, indexes and phone caches are separate. The app prefers one-metre terrain. Use `?relief3d=png` for the old PNG path or `?relief3d=off` for the classic terrain. Browsers without DecompressionStream take the PNG path. If the selected release is absent, the existing elevation fallback applies.
+
+| Format | Five-site total | Projected U.S. size | Median decode | 95th percentile decode |
+| --- | ---: | ---: | ---: | ---: |
+| Original PNG | 9.27 MB | 147.3 GB | 6.6 ms | 11.1 ms |
+| 10 cm (comparison only) | 3.38 MB | 37.3 GB | 6.4 ms | 9.6 ms |
+| 1 m | 1.79 MB | 18.8 GB | 5.8 ms | 7.9 ms |
+
+The U.S. projection weights 192 source tiles per zoom by inventory count. Source downloads still use the full PNGs, and each output tile still takes one PUT. Only storage and outgoing tile size shrink. The 90-tile compressed pilot took 7.5 seconds with four transfers, too short for a sustained throughput prediction. All 91 files passed the public verification.
+
+Sampling preserves all 256 x 256 source positions. Each z13 sample interval spans 3.13 fine GridWild squares. The renderer uses shared corners and interpolated elevations for intermediate positions. Storing every fine corner would require about 9.8 times as many values. Elevations round to the nearest metre before prediction. The maximum added sample error was 0.5 m across 474 tiles. This is separate from the source's native accuracy.
+
+Each binary starts with ASCII GWH1 and a little-endian uint32 giving units per metre (1 in this release). The remaining bytes are a gzip stream of signed, zigzag-encoded base-128 residuals in row order. The predictor is left plus above minus upper left, with absent neighbours equal to zero. The file itself is application/octet-stream with no HTTP Content-Encoding. Never reuse an immutable prefix after changing the output bytes.
+
+Run `node scripts/test-here-3d-browser.js --webgl --compare-elevation` to reproduce paired decoding and camera checks. Set GW_TERRAIN_PREVIEW to an output path prefix for screenshots. The benchmark used desktop Chrome at a 390 x 844 phone viewport with 96 warm local-blob decodes per format. In the bare terrain previews, the 95th percentile of projected visible corner shifts was 0.50–0.78 CSS pixels for 1 m and 0.04–0.07 for 10 cm depending on the site. Small shading differences remain visible. Test sustained walking on Android separately.
+
+## Original PNG coverage and budget
 
 Use the [Mapzen Terrarium PNG dataset on AWS](https://registry.opendata.aws/terrain-tiles/) as the build input. The browser needs only GridWild assets for detailed relief. Current Here and HUD fallback elevation comes from Copernicus GLO-90 via the existing Netlify get-elevation function and Open-Meteo. Survey Designer falls back to the existing local elevation cache.
 
@@ -23,7 +41,7 @@ Using [Cloudflare R2 Standard pricing](https://developers.cloudflare.com/r2/pric
 - At 1,000 outings per month in new locations, eight tiles and an index per outing give 9,000 reads before edge hits. A longer outing could use more tiles. The account includes 10 million free Class B operations per month, then $0.36 per million, rounded up. R2 internet egress is free. Normal tile reads bypass Netlify. Budget separately for the machine and network doing the initial transfer, any non-R2 services, and the original fallback.
 - A streaming copy through a laptop would transfer roughly 147 GB down and 147 GB up. At 10 successful objects/s the job takes about 79 hours, at 25/s about 32 hours. These are throughput scenarios. Measure the bottleneck before choosing the machine or concurrency.
 
-## Pilot results
+## Original PNG pilot results
 
 The [public pilot index](https://assets.gridwild.com/terrain/pilot-v1/coverage.json) covers a 3 by 3 block at each zoom per site. The phone-sized Chrome test used separate clean browser profiles for each site and measured the following values across an 80-cell-wide sample. The elevation results describe the dataset, without independent survey verification.
 
@@ -45,23 +63,23 @@ The first process stopped after 12 tiles. The second skipped those 12 and upload
 
 Use the repository's Node 25 environment with built-in SQLite and the existing R2 configuration in .env. Keep the SQLite files under the ignored `.netlify/terrain/` folder. The journal binds the source, bucket, prefix and coverage. Retain it when moving machines, with the process stopped.
 
-- `node scripts/upload-terrain-r2.js` prints the pilot inventory. Add `--stage-us` for the national inventory. Neither command writes to R2 by default.
-- `node scripts/upload-terrain-r2.js --upload --limit 12` copies at most 12 outstanding pilot tiles. `node scripts/upload-terrain-r2.js --upload --verify` resumes the pilot, lists the result, creates its index only after the inventory matches and verifies public responses. Use `--verify` alone to check it without writing.
-- The national copy requires both `--stage-us` and `--upload`. Use `--jobs 4` initially. Start only after approval. Interrupt with Ctrl+C to let active transfers finish. Repeat with the same release to resume. National verification with `--stage-us --verify` compares the paginated listing against every local entry. It does not publish the index.
+- `node scripts/upload-terrain-r2.js --metres` prints the pilot inventory. Add `--stage-us` for the national inventory. Neither command writes to R2 by default.
+- `node scripts/upload-terrain-r2.js --metres --upload --limit 12` copies at most 12 outstanding pilot tiles. `node scripts/upload-terrain-r2.js --metres --upload --verify` resumes the pilot, lists the result, creates its index only after the inventory matches and verifies public responses. Use `--metres --verify` to check it without writing.
+- The compressed national copy uses `--metres --stage-us --upload`. Use `--jobs 4` initially. Start only after approval. Interrupt with Ctrl+C to let active transfers finish. Repeat with the same release to resume. National verification with `--metres --stage-us --verify` compares the paginated listing against every local entry. It does not publish the index.
 - Each write uses a create-only precondition. An interrupted write that reached R2 is accepted on resume only after a matching HEAD check. A conflict or exhausted retry budget ends the run. Inspect the failing key and error before resuming. Never publish an incomplete inventory.
-- Run `npm run test:terrain-upload` offline for uploader tests. With playwright-core configured, `node scripts/test-terrain-pilot-browser.js` checks CORS, decoding and seams across the five sites. `node scripts/test-here-3d-browser.js --webgl --relief-tiles --dem-pilot` tests the integrated interface against the pilot.
+- Run `npm run test:terrain-upload` offline for uploader tests. With playwright-core configured, `node scripts/test-terrain-pilot-browser.js --metres` checks CORS, decoding and seams across the five sites. `node scripts/test-here-3d-browser.js --webgl --relief-tiles --dem-pilot --metres` tests the integrated interface against the pilot.
 
 ## National release checklist
 
 1. Confirm source redistribution terms and [Mapzen source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), including coastal and international border data. Carry the required notices with the release and make them accessible from the app.
 2. Keep image rewriting and lossy conversion disabled for elevation. Confirm the pilot on a real phone at a tile boundary and in airplane mode. Review estimated transfer costs before scaling.
-3. For the approved release, stream each original `terrarium/{z}/{x}/{y}.png` to `terrain/us-v1/terrarium/{z}/{x}/{y}.png` in the existing assets bucket. Use bounded concurrency, validate 256-square lossless RGB PNGs up to 256 KiB and store image/png with long immutable caching. Record key, source, bytes, checksum and verified upload in a local resumable journal. Retry transient errors with bounded backoff. Resume skipped work from the journal and reconcile with paginated object listings. Avoid per-file R2 existence checks. Do not stage a national copy on disk.
-4. Resolve missing objects or explicitly omit them from coverage. Compare inventory, sizes, checksums and spot checks through the CDN. Only after verifying the entire index, publish `terrain/us-v1/coverage.json` as UTF-8 application/json. `node scripts/plan-terrain-r2.js --manifest` prints the complete planned index (63,655 bytes). Rows are keyed by zoom then Y, with inclusive X start/end pairs. Do not publish a partial pilot under the final index URL. A cached release is immutable, so change the version prefix and client cache namespace for future replacements.
+3. For the approved release, convert each original `terrarium/{z}/{x}/{y}.png` to `terrain/us-m1-v1/height/{z}/{x}/{y}.bin` in the existing assets bucket. Use bounded concurrency, validate 256-square lossless RGB PNGs up to 256 KiB and store application/octet-stream with long immutable caching. Record key, source, bytes, checksum and verified upload in a local resumable journal. Retry transient errors with bounded backoff. Resume skipped work from the journal and reconcile with paginated object listings. Avoid per-file R2 existence checks. Do not stage a national copy on disk.
+4. Resolve missing objects or explicitly omit them from coverage. Compare inventory, sizes, checksums and spot checks through the CDN. Only after verifying the entire index, publish `terrain/us-m1-v1/coverage.json` as UTF-8 application/json. `node scripts/plan-terrain-r2.js --metres --manifest` prints the complete planned index. Rows are keyed by zoom then Y, with inclusive X start/end pairs. Do not publish a partial pilot under the final index URL. A cached release is immutable, so change the version prefix and client cache namespace for future replacements.
 5. Deploy the client separately after validation. To bypass detail, turn off **Detailed 3D terrain** in Layer Controls or append `?relief3d=off` to the URL. Revert the terrain commit for a site-wide rollback. Leave the old cache and objects in place during validation. Removing an already cached index alone cannot recall a release.
 
 ## Client limits and checks
 
-Here, the full-screen HUD and Survey Designer share up to four near and four regional tiles per view. One request runs at a time. Cache Storage holds 48 PNGs plus the index, with 16 decoded arrays in memory. The daily budget reserves up to 12 tile downloads of 256 KiB each per browser profile per UTC day. Aborts count. Index, headers, the original service and other map layers are separate. Clearing site storage resets this budget. Offline and data-saver sessions can reuse stored tiles. A missing index backs off for 30 minutes. The app uses the previous terrain when no complete level is available.
+Here, the full-screen HUD and Survey Designer share up to four near and four regional tiles per view. One request runs at a time. Cache Storage holds 48 compressed tiles plus the index, with 16 decoded arrays in memory. The daily budget reserves up to 12 tile downloads of 256 KiB each per browser profile per UTC day. Aborts count. Index, headers, the original service and other map layers are separate. Clearing site storage resets this budget. Offline and data-saver sessions can reuse stored tiles. A missing index backs off for 30 minutes. The app uses the previous terrain when no complete level is available.
 
 - Run `node scripts/test-here-relief.js` for coverage, seam math, decoding and limits.
 - With the existing walking simulator Chrome and playwright-core setup, run `node scripts/test-here-3d-browser.js --webgl --relief-tiles` for a simulated CDN, switch, offline reload and missing index. Add `--dem-sample` to have the test harness read real public tiles.
