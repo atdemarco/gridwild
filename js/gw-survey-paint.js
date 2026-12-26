@@ -87,7 +87,7 @@
     root.classList.add("gw-brushing");
     const outside = Array.from(root.children).filter((el) => el !== host && !el.inert);
     for (const el of outside) el.inert = true;
-    host.append(canvas);
+    map.getContainer().parentElement.append(canvas);
     function layout() {
       const container = root.classList.contains("gw-cd-compact") ? root : host;
       if (bar.parentNode !== container) container.append(bar);
@@ -213,9 +213,8 @@
     }
     function move(evt) {
       if (!stroke || stroke.id !== evt.pointerId) return;
-      const { rect, west, north, step, w, h } = stroke;
-      const x = evt.clientX - rect.left,
-        y = evt.clientY - rect.top;
+      const { west, north, step, w, h } = stroke;
+      const { x, y } = map.mouseEventToContainerPoint(evt);
       if (x < 0 || x >= w || y < 0 || y >= h) {
         stroke.last = null;
         return;
@@ -238,7 +237,6 @@
       stroke = {
         ...params,
         id: e.pointerId,
-        rect: canvas.getBoundingClientRect(),
         before: new Map(selected)
       };
       move(e);

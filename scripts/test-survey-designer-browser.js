@@ -1,4 +1,4 @@
-/* global window,document,localStorage,Event,DOMPoint */
+/* global window,document,localStorage,Event,DOMPoint,performance,navigator */
 // Disposable browser, simulated GPS and local-only requests. No production writes.
 const { chromium } = require("playwright-core");
 const { createServer } = require("./walk-simulator/server");
@@ -41,7 +41,8 @@ async function main() {
     const field = process.argv.includes("--field");
     const progress = process.argv.includes("--progress");
     const world = process.argv.includes("--world");
-    const mobile = progress || field || lifecycle || paint || preview || process.argv.includes("--mobile");
+    const camera = process.argv.includes("--camera");
+    const mobile = camera || progress || field || lifecycle || paint || preview || process.argv.includes("--mobile");
     const page = await browser.newPage({
       viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 850 },
       hasTouch: true,
@@ -97,6 +98,11 @@ async function main() {
       await page.evaluate(() => document.getElementById("gwHudViewSwitch").click());
       await page.waitForSelector("#gwHereImmersiveViewport");
       await page.waitForTimeout(450);
+    }
+    if (camera) {
+      await checkCamera(page, enter);
+      assert.deepEqual(errors, []);
+      return;
     }
     if (process.argv.includes("--segments")) {
       mode = "ok";
@@ -156,6 +162,7 @@ async function main() {
     await enter();
     await page.tap("#btnInfo");
     await page.tap("#gwFieldSurveyBuilderBtn");
+    await page.tap(".gw-plan-preview [data-back]");
     await page.fill("#gwCdName", "Creek test");
     const counts = () => page.locator("#gwCdRight .gw-cd-stat b").allTextContents();
     assert.deepEqual(
@@ -249,6 +256,7 @@ async function main() {
     assert.deepEqual(await counts(), all);
     await page.tap("#gwCdMinimize");
     await page.tap(".gw-cd-puck-main");
+    await page.tap(".gw-plan-preview [data-back]");
     assert.deepEqual(await counts(), all);
     await page.tap("#gwCdSave");
     await page.waitForFunction(
@@ -293,6 +301,7 @@ async function main() {
       .first()
       .tap();
     await page.tap("#gwSurveyInfoEdit");
+    await page.tap(".gw-plan-preview [data-back]");
     assert.deepEqual(await counts(), all);
     const outline = {
       type: "Polygon",
@@ -408,7 +417,6 @@ async function checkField(page, enter, requests, reconnect) {
     return { ms: Math.round(performance.now() - start), geometries };
   });
   await settle();
-  await tap("#gwCdPreview");
   await page.waitForSelector('.gw-plan-viewport svg[role="img"]');
   await sleepAndResume();
   await tap("[data-back]");
@@ -910,6 +918,111 @@ async function checkPaint(page, requests) {
     "Touch painting, erasing, undo, pan, cancel, three area types, save, reopen, 3D and repaint passed"
   );
 }
+async function checkCamera(page, enter) {
+  const tap = (s) => page.tap(s);
+  await enter(true);
+  await page.evaluate(() => {
+    const api = window.GridWildHereSvg;
+    const project = api.projection;
+    api.projection = (world, view) => {
+      const result = project(world, view);
+      if (view.cameraBounds) {
+        window.planner = {
+          center: window.map.options.crs.unproject(window.L.point(
+            result.focus.ix * world.gridSizeM, result.focus.iy * world.gridSizeM)),
+          yaw: view.headingDeg, pitch: view.pitchDeg, zoom: view.zoom,
+          pixels: result.focal * view.screenScale / result.cameraDepth
+        };
+      }
+      return result;
+    };
+    const mount = window.GridWildSurveyView.mount;
+    window.GridWildSurveyView.mount = (map) => {
+      window.planningMap = map;
+      return mount(map);
+    };
+    window.testView({ zoom: 1.4, pitch: 51 });
+  });
+  await page.waitForFunction(() => window.GridWildHerePanel.getSurveyCamera()?.pitchDeg === 51);
+  const match3d = async () => {
+    await page.waitForSelector(".gw-plan-viewport svg[role=img]");
+    await page.waitForFunction(() => !!window.planner);
+    const result = await page.evaluate(() => {
+      const hud = window.GridWildHerePanel.getSurveyCamera();
+      const depth = window.GridWildHereSvg.cameraDepth(hud.cameraBounds, hud.zoom);
+      const plan = window.planner;
+      return {
+        distance: window.L.latLng(hud.center).distanceTo(plan.center),
+        scale: plan.pixels / (hud.focalPx * hud.zoom / depth),
+        yaw: plan.yaw - hud.headingDeg,
+        pitch: plan.pitch - hud.pitchDeg,
+        zoom: plan.zoom - hud.zoom
+      };
+    });
+    assert.ok(result.distance < 0.01 && Math.abs(result.scale - 1) < 0.001, JSON.stringify(result));
+    assert.deepEqual([result.yaw, result.pitch, result.zoom], [0, 0, 0]);
+  };
+  await page.mouse.move(245, 370);
+  await page.mouse.down();
+  await page.mouse.move(130, 402, {steps: 6});
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await tap("#btnInfo");
+  await tap("#gwFieldSurveyBuilderBtn");
+  await match3d();
+  await tap("#gwCdMinimize");
+  await page.evaluate(() => {
+    window.GridWildHerePanel.setImmersed(false);
+    window.disableLocationLock();
+    window.map.setView([38.912, -77.07], 18.25, { animate: false });
+  });
+  await page.waitForTimeout(550);
+  await page.evaluate(() => { window.__gwCompassMapRotationDeg = -65; });
+  await tap(".gw-cd-puck-main");
+  await page.waitForSelector("#gwSurveyDesignerMap");
+  const frame = await page.locator(".gw-cd-map").boundingBox();
+  const x = frame.x + frame.width / 2, y = frame.y + frame.height / 2;
+  const position = () => page.evaluate(() => {
+    const map = window.planningMap;
+    return [map.getZoom(), map.getCenter().distanceTo(window.map.getCenter())];
+  });
+  const [zoom, distance] = await position();
+  assert.ok(zoom === 18.25 && distance < 1);
+  await tap("[data-tool=asset]");
+  await page.touchscreen.tap(x + 65, y + 31);
+  const asset = await page.locator("#gwSurveyDesignerMap .leaflet-overlay-pane path").last().boundingBox();
+  assert.ok(Math.abs(asset.x + asset.width / 2 - x - 65) < 3 &&
+    Math.abs(asset.y + asset.height / 2 - y - 31) < 3, JSON.stringify(asset));
+  await tap("[data-action=cancel]");
+  await page.mouse.move(x, y - 80);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y - 80, {steps: 8});
+  await page.waitForTimeout(160);
+  await page.mouse.up();
+  const moved = await page.locator("#gwSurveyDesignerMap .leaflet-overlay-pane path").last().boundingBox();
+  assert.ok(Math.abs(moved.x - asset.x - 60) < 3 && Math.abs(moved.y - asset.y) < 3, JSON.stringify(moved));
+  await tap("[data-tool=area]");
+  await page.waitForSelector(".gw-brush-grid");
+  await page.touchscreen.tap(x - 75, y - 45);
+  await page.waitForTimeout(180);
+  assert.match(await page.textContent(".gw-brush output"), /1 square\b/);
+  await tap(".gw-brush button:text-is('Done')");
+  await saveArea(page, "boundary");
+  const square = await page.locator("#gwSurveyDesignerMap .leaflet-overlay-pane path[fill-rule=evenodd]").first().boundingBox();
+  assert.ok(square && x - 75 >= square.x && x - 75 <= square.x + square.width &&
+    y - 45 >= square.y && y - 45 <= square.y + square.height, JSON.stringify(square));
+  await tap("#gwCdMinimize");
+  await page.evaluate(() => {
+    window.planner = null;
+    window.document.getElementById("gwHudViewSwitch").click();
+    window.testView({zoom:0.46,pitch:32});
+  });
+  await page.waitForTimeout(500);
+  await tap(".gw-cd-puck-main");
+  await match3d();
+  await page.waitForSelector(".gw-plan-objects [data-object=asset]");
+  console.log("HUD projection, rotated asset placement, painting, panning and restores in both modes passed");
+}
 async function checkPhone(page, enter, requests) {
   const tap = (selector) => page.tap(selector);
   const tool = async (name) => {
@@ -961,6 +1074,7 @@ async function checkPhone(page, enter, requests) {
   await enter();
   await page.evaluate(() => window.testView({ yaw: 42, zoom: 1.4, pitch: 51 }));
   await field();
+  await tap(".gw-plan-preview [data-back]");
   await checkMap();
   const original = await hud();
   await tap("#gwCdFind");
@@ -1016,6 +1130,7 @@ async function checkPhone(page, enter, requests) {
   await tap("#gwCdMinimize");
   await resize(844, 390);
   await tap(".gw-cd-puck-main");
+  await tap(".gw-plan-preview [data-back]");
   await pause();
   await checkMap();
   assert.equal(await corners.count(), 4);
@@ -1148,6 +1263,7 @@ async function checkPhone(page, enter, requests) {
   await resize(844, 390);
   await enter();
   await quest();
+  await tap(".gw-plan-preview [data-back]");
   await checkMap();
   await panel("details");
   const landscape = await page.locator("#gwSurveyDesignerMap").boundingBox();
@@ -1200,7 +1316,7 @@ async function checkPreview(page, svg) {
   const tap = (s) => page.tap(s);
   const host = ".gw-plan-viewport ";
   const open = async () => {
-    await tap("#gwCdPreview");
+    if (await page.isVisible("#gwCdPreview")) await tap("#gwCdPreview");
     await page.waitForSelector(host + 'svg[role="img"]');
     assert.equal(await page.locator(host + "canvas").count(), svg ? 0 : 1);
   };
@@ -1283,6 +1399,10 @@ async function checkPreview(page, svg) {
   await tap('[data-panel="details"]');
   await page.fill("#gwCdName", "Local edits");
   await tap('[data-panel="map"]');
+  if (!svg) {
+    await page.waitForSelector(host + '[data-layer="survey-route"]');
+    await tap("[data-back]");
+  }
   await open();
   assert.equal(await page.textContent(".gw-plan-preview strong"), "Local edits");
   for (const key of ["boundary", "route", "dense", "exclusion", "asset"]) {

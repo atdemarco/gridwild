@@ -146,6 +146,8 @@
       if (!hits.length) return say("Tap a highlighted road or trail.");
       if (hits.length === 1 || hits[1].best > hits[0].best + 5) return toggle(hits[0].line);
       say("Choose a section");
+      const matrix = group.getScreenCTM();
+      const rotation = matrix ? Math.atan2(matrix.b, matrix.a) : 0;
       for (const { line, pairs } of hits.filter((h) => h.best <= hits[0].best + 5)) {
         const button = document.createElement("button");
         button.type = "button";
@@ -154,7 +156,7 @@
         const a = pairs[0][0],
           b = pairs.at(-1)[1];
         const end = distance(a) > distance(b) ? a : b;
-        const angle = Math.atan2(end.y - point.y, end.x - point.x);
+        const angle = Math.atan2(end.y - point.y, end.x - point.x) + rotation;
         const arrow = "→↘↓↙←↖↑↗"[(Math.round((angle * 4) / Math.PI) + 8) % 8];
         button.textContent =
           arrow + " " + (selected.has(line.key) ? "Remove · " : "") + describe(line);
@@ -204,7 +206,7 @@
     const host = root.querySelector(".gw-cd-map");
     const svg = document.createElementNS(ns, "svg");
     svg.classList.add("gw-segment-overlay");
-    host.append(svg);
+    map.getContainer().parentElement.append(svg);
     const picker2d = picker(host, existing, finish);
     const outside = [...root.children].filter((el) => el !== host && !el.inert);
     for (const el of outside) el.inert = true;

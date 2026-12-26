@@ -41,6 +41,7 @@
   };
 
   let designerMap = null;
+  let designerView = null;
   let designerMapLayers = null;
   let drawingPoints = [];
   let vertexHandles = [];
@@ -1263,6 +1264,7 @@
 
   function showSurveyContextMenu(containerPoint, opts = {}) {
     hideSurveyContextMenu();
+    containerPoint = designerView.screenPoint(containerPoint);
 
     contextMenuEl = document.createElement("div");
     contextMenuEl.className = "gw-cd-context-menu";
@@ -1277,7 +1279,7 @@
     L.DomEvent.disableClickPropagation(contextMenuEl);
     L.DomEvent.disableScrollPropagation(contextMenuEl);
 
-    document.getElementById("gwSurveyDesignerMap").appendChild(contextMenuEl);
+    designerRoot.querySelector(".gw-cd-map").appendChild(contextMenuEl);
     const host = contextMenuEl.parentElement;
     contextMenuEl.style.left =
       Math.max(0, Math.min(containerPoint.x, host.clientWidth - contextMenuEl.offsetWidth)) + "px";
@@ -2504,11 +2506,9 @@
       designerPuck.hidden = true;
     }
 
-    setTimeout(() => {
-      if (!designerMap) return;
-      designerMap.invalidateSize();
-      updateTouch();
-    }, 80);
+    touch?.panel("map");
+    matchHudView(window.GridWildSurveyView.capture());
+    updateTouch();
   }
 
   function close() {
@@ -2531,6 +2531,7 @@
     if (designerMap) {
       designerMap.remove();
       designerMap = null;
+      designerView = null;
       designerMapLayers = null;
     }
 
@@ -2538,23 +2539,19 @@
     designerRoot = null;
   }
 
-  function initDesignerMap() {
+  function initDesignerMap(view) {
     const host = document.getElementById("gwSurveyDesignerMap");
     if (!host || designerMap) return;
 
-    const startCenter =
-      window.GridWildHerePanel?.getWalkingFocus?.() ||
-      (window.map ? map.getCenter() : L.latLng(38.911325, -77.076678));
-    const startZoom = window.map ? map.getZoom() : 18;
-
     designerMap = L.map(host, {
+      zoomSnap: window.map.options.zoomSnap,
       zoomControl: true,
       attributionControl: false,
       doubleClickZoom: false
     });
 
-    designerMap.setView(startCenter, startZoom);
-    window.bindGridWildPlanningBasemap(designerMap);
+    designerMap.setView(view.center, view.zoom);
+    designerView = window.GridWildSurveyView.mount(designerMap);
 
     designerMapLayers = {
       boundary: L.featureGroup().addTo(designerMap),
@@ -2665,7 +2662,16 @@
     return bounds.extend(L.latLngBounds(pts));
   }
 
-  function previewSurvey() {
+  function matchHudView(view, bounds = null) {
+    designerView.align(view, bounds);
+    if (!view.immersive || outlineOnly) return;
+    // Don't discard a partially drawn 2D shape on restore.
+    if (pointEdit || drawingPoints.length || brush || segments) return;
+    if (activeTool !== "select") setTool("select");
+    previewSurvey(bounds ? null : view.camera);
+  }
+
+  function previewSurvey(camera = null) {
     if (
       outlineOnly ||
       !window.GridWildSurveyPreview ||
@@ -2680,7 +2686,8 @@
       root: designerRoot,
       bounds,
       layers: designerMapLayers,
-      center: designerMap.getCenter(),
+      camera,
+      center: camera?.center || designerMap.getCenter(),
       get survey() { return draft; },
       label: getGeometryLabel,
       get selected() {
@@ -2824,7 +2831,7 @@
         <button type="button" id="gwCdSegments" class="gw-cd-btn" hidden>Map segments</button>
         <button type="button" id="gwCdJoin" class="gw-cd-btn" hidden>Join saved survey</button>
         <button type="button" id="gwCdPreview" class="gw-cd-btn" aria-label="Edit survey in 3D" title="Edit survey in 3D">3D</button>
-        <div id="gwSurveyDesignerMap"></div>
+        <div class="gw-cd-surface"><div id="gwSurveyDesignerMap"></div></div>
 
         <div class="gw-cd-map-note" id="gwCdMapNote">
             <b>Designer map mode</b><br>
@@ -2850,19 +2857,16 @@
     saveStatus(local ? "Saved on this device only. Retry to sync with GridWild." : "");
     setTool("select");
 
-    initDesignerMap();
+    const view = window.GridWildSurveyView.capture();
+    initDesignerMap(view);
 
     refreshFormFromDraft();
     redrawSurveyDraft();
     refreshRightPanel();
 
-    const bounds = getCurrentDraftBounds();
-    if (bounds?.isValid?.()) {
-      const currentMap = designerMap;
-      setTimeout(() => {
-        if (designerMap === currentMap) currentMap.fitBounds(bounds.pad(0.2), { animate: false });
-      }, 120);
-    }
+    const bounds = existingDraft && getCurrentDraftBounds();
+    matchHudView(view, bounds && bounds.isValid() ? bounds : null);
+    window.bindGridWildPlanningBasemap(designerMap);
 
     updateUndoRedoButtons();
   }
@@ -2909,7 +2913,7 @@
       addDemoDenseZone();
     });
     onClick("#gwCdMinimize", minimizeDesigner);
-    onClick("#gwCdPreview", previewSurvey);
+    onClick("#gwCdPreview", () => previewSurvey());
 
     onClick("#gwCdClear", () => {
       pushUndoState();

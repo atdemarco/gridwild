@@ -2451,6 +2451,23 @@
   // The optional backend owns one context across inset, expanded and immersed views.
   let terrainRenderer = null;
   let terrainScene = null;
+  // Keep only the rendered camera, including camera-only orbit frames. The
+  // survey editor takes a snapshot on open and never follows live GPS changes.
+  let immersiveCamera = null;
+  function getSurveyCamera() {
+    if (!hereMap3dImmersed || !immersiveCamera) return null;
+    const { view, cameraCell, renderBounds } = immersiveCamera;
+    const focus = view.walk?.focus || cameraCell;
+    return {
+      center: gridPointToLatLng(focus.ix, focus.iy),
+      headingDeg: view.headingDeg,
+      pitchDeg: view.pitchDeg,
+      zoom: view.zoom,
+      targetRatio: view.targetRatio ?? 0.62,
+      focalPx: (view.w * view.screenScale) / (2 * Math.tan(degToRad(view.fovDeg / 2))),
+      cameraBounds: { ...renderBounds }
+    };
+  }
   let insetScale = 0;
   let terrainDisabled = false;
 
@@ -2586,7 +2603,11 @@
       scene.view.walk = walk;
       walkSession.view = scene.view;
     }
-    if (immersive && scene) window.GridWildOverviewMap?.showHereView?.(scene);
+    if (immersive && scene) {
+      const { cameraCell, renderBounds } = scene.world;
+      immersiveCamera = { view: scene.view, cameraCell, renderBounds };
+      window.GridWildOverviewMap?.showHereView?.(scene);
+    }
     if (immersive && scene && !selection) scene.view.obstructions = window.GridWildHereObstructions;
     if (immersive && navigation) {
       if (selection || !scene) navigation.stop();
@@ -3701,6 +3722,7 @@
       interactions?.stop();
       stopWalkCamera();
       terrainScene = null;
+      immersiveCamera = null;
       hereMap3dDrag = null;
       hereMap3dPointers.clear();
     }
@@ -5230,6 +5252,7 @@
       raiseLocationPatch: patch => discovery?.active() && interactions.raiseLocationPatch(patch),
       readGuideArea,
       surveyScene,
+      getSurveyCamera,
       refresh,
       scheduleRefresh,
       open: () => setHerePanelOpen(true),

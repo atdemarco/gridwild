@@ -69,7 +69,7 @@
   }
 
   function open(options) {
-    const { root, bounds, center, onClose } = options;
+    const { root, bounds, center, onClose, camera } = options;
     const dialog = document.createElement("dialog");
     dialog.className = "gw-plan-preview";
     dialog.setAttribute("aria-label", "3D survey designer");
@@ -123,7 +123,7 @@
       revision = 0,
       dirty = false,
       centering = false;
-    let yaw = 0,
+    let yaw = camera?.headingDeg ?? 0,
       tilt = 0,
       magnification = 1,
       extent = 0,
@@ -312,8 +312,8 @@
       const scale = Math.min(width, height) / 300;
       const w = width / scale,
         h = height / scale;
-      const basePitch = clamp(60 + Math.max(0, extent - 6) * 1.1, 60, 81);
-      const pitchDeg = clamp(basePitch + tilt, 32, 83);
+      const basePitch = camera?.pitchDeg ?? clamp(60 + Math.max(0, extent - 6) * 1.1, 60, 81);
+      const pitchDeg = clamp(basePitch + tilt, camera ? 16 : 32, 83);
       const view = {
         w,
         h,
@@ -326,9 +326,17 @@
         fovDeg: (2 * Math.atan(w / 500) * 180) / Math.PI,
         optimizeCamera: true
       };
-      if (!fit || fit.w !== w || fit.h !== h)
-        fit = { w, h, zoom: initialZoom({ ...view, pitchDeg: basePitch }) };
-      view.zoom = fit.zoom * magnification;
+      if (camera) {
+        // Crop to the available editor space without rescaling the landscape.
+        view.cameraBounds = camera.cameraBounds;
+        view.targetRatio = camera.targetRatio;
+        view.fovDeg = (2 * Math.atan(width / (2 * camera.focalPx)) * 180) / Math.PI;
+        view.zoom = camera.zoom * magnification;
+      } else {
+        if (!fit || fit.w !== w || fit.h !== h)
+          fit = { w, h, zoom: initialZoom({ ...view, pitchDeg: basePitch }) };
+        view.zoom = fit.zoom * magnification;
+      }
       scene.view = view;
       if (renderer) {
         try {
@@ -350,8 +358,10 @@
       if (!frame && !closed) frame = window.requestAnimationFrame(draw);
     }
     find("[data-fit]").onclick = () => {
-      yaw = tilt = 0;
+      yaw = camera?.headingDeg ?? 0;
+      tilt = 0;
       magnification = 1;
+      if (camera && focus !== center) locate(center);
       schedule();
     };
     function zoom(factor) {
@@ -398,7 +408,11 @@
       if (drag.tap && Math.hypot(dx, dy) < 7) return;
       drag.tap = false;
       yaw = drag.yaw + dx * 0.45;
-      tilt = clamp(drag.tilt + dy * 0.32, -42, 35);
+      tilt = clamp(
+        drag.tilt + dy * 0.32,
+        camera ? 16 - camera.pitchDeg : -42,
+        camera ? 83 - camera.pitchDeg : 35
+      );
       schedule();
     };
     viewport.onpointerup = viewport.onpointercancel = (e) => {

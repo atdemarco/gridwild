@@ -1,3 +1,4 @@
+/* global GRIDWILD_INITIAL_MAP_LINK_VIEW, loadUIState */
 // Sidebar UI wiring
 (function () {
   // Iconic taxa options (iNat uses these names in obs.taxon.iconic_taxon_name)
@@ -221,6 +222,7 @@
       "toggleSmartQuestRoute"
     ].forEach((id) => {
       $(id)?.addEventListener("change", () => {
+        if (id === "toggleLockLocation") preserveLinkedViewLockPreference = false;
         syncStateFromUI();
 
         if (id === "toggleLockLocation") {
@@ -432,15 +434,8 @@ function getSelectedBaseMap() {
   return window.__gwState?.baseMap === "terrain" ? "terrain" : "street";
 }
 
-// below for state-based
-function loadUIState() {
-  try {
-    const raw = localStorage.getItem("gw_ui_state");
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
+// Opening a shared location temporarily turns follow off for this view only.
+let preserveLinkedViewLockPreference = !!GRIDWILD_INITIAL_MAP_LINK_VIEW;
 
 function saveUIState() {
   const byId = (id) => document.getElementById(id);
@@ -480,7 +475,9 @@ function saveUIState() {
     showNicheSparkles: window.__gwState?.showNicheSparkles === true,
     fogSmoothingEnabled: byId("toggleFogSmoothing")?.checked ?? true,
     godsEyeEnabled: byId("toggleGodsEye")?.checked ?? false,
-    lockToLocation: byId("toggleLockLocation")?.checked ?? true,
+    lockToLocation: preserveLinkedViewLockPreference
+      ? loadUIState().lockToLocation ?? true
+      : byId("toggleLockLocation")?.checked ?? true,
     verboseConsoleEnabled: byId("toggleVerboseConsole")?.checked ?? false,
     heatMetric: getSelectedHeatMetric(),
     baseMap: getSelectedBaseMap(),
@@ -554,7 +551,8 @@ function applySavedUIState() {
   window.GridWildMapMode?.setMode?.(window.__gwState.dayNightMode, { persist: false });
   window.__gwState.showNicheSparkles = s.showNicheSparkles === true;
   if (byId("toggleGodsEye")) byId("toggleGodsEye").checked = s.godsEyeEnabled ?? false;
-  if (byId("toggleLockLocation")) byId("toggleLockLocation").checked = s.lockToLocation ?? true;
+  if (byId("toggleLockLocation"))
+    byId("toggleLockLocation").checked = window.__gwState.lockToLocation;
   if (byId("toggleVerboseConsole"))
     byId("toggleVerboseConsole").checked = s.verboseConsoleEnabled ?? false;
   if (byId("toggleFogSmoothing"))

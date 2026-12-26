@@ -1,3 +1,4 @@
+/* global GRIDWILD_INITIAL_MAP_LINK_VIEW */
 // Static heatmap store (when I introduced static assets)
 window.__staticGridCounts = new Map();
 const FOG_RADIUS_CELLS = 10;
@@ -10855,6 +10856,13 @@ function buzzOnQuestTargetEntry() {
   vibrateGridWild([70, 35, 95]);
 }
 
+// A saved "follow off" still gets one jump from the fallback view. A map
+// link or moving the map before GPS arrives takes precedence over that jump.
+let startupLocationPending = !GRIDWILD_INITIAL_MAP_LINK_VIEW;
+map.once("movestart", () => {
+  startupLocationPending = false;
+});
+
 window.handleUserPositionUpdate = async function (lat, lng, force = false) {
   const cellKey = latLngToDisplayCellKey(lat, lng);
 
@@ -10901,7 +10909,11 @@ window.handleUserPositionUpdate = async function (lat, lng, force = false) {
     window.GridWildFogCanvas.scheduleRender();
   }
 
-  if (autoCenterAllowed && now >= (state.lockViewAnimationUntil || 0)) {
+  const jumpOnStartup = startupLocationPending && !state.lockToLocation && now >= suspendUntil;
+  startupLocationPending = false;
+  if (jumpOnStartup) {
+    map.setView([lat, lng], map.getZoom(), { animate: false });
+  } else if (autoCenterAllowed && now >= (state.lockViewAnimationUntil || 0)) {
     const targetZoom = state.lockZoom ?? 19;
     const currentZoom = map.getZoom();
     const userLatLng = [lat, lng];

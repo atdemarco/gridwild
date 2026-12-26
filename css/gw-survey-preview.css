@@ -1,3 +1,11 @@
+.gw-cd-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.gw-cd-surface.is-rotated {
+  inset: 50% auto auto 50%;
+}
 #gwCdPreview:not([hidden]) {
   position: absolute;
   top: 8px;

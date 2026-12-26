@@ -367,7 +367,8 @@
     const fovRad = (fovDeg * Math.PI) / 180;
     const targetScreenY = h * (view.targetRatio ?? (largeFeatureFrame ? 0.62 : 0.66));
     const focal = ((w * 0.5) / Math.tan(fovRad / 2)) * zoom;
-    const cameraDepth = cameraDistance(renderBounds, zoom);
+    // A survey can use the HUD camera with a smaller local planning mesh.
+    const cameraDepth = cameraDistance(view.cameraBounds || renderBounds, zoom);
 
     const sinHeading = Math.sin(headingRad);
     const cosHeading = Math.cos(headingRad);

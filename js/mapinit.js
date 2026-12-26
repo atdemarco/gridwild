@@ -1207,6 +1207,15 @@ function readGridWildInitialMapLinkView() {
 
 const GRIDWILD_INITIAL_MAP_LINK_VIEW = readGridWildInitialMapLinkView();
 
+// GPS can arrive before the sidebar restores its checkboxes.
+function loadUIState() {
+  try {
+    return JSON.parse(localStorage.getItem("gw_ui_state")) || {};
+  } catch {
+    return {};
+  }
+}
+
 function persistGridWildMapView() {
   try {
     const center = map.getCenter();
@@ -1228,7 +1237,7 @@ function persistGridWildMapView() {
 
 function readSavedGridWildBaseMapChoice() {
   try {
-    const uiState = JSON.parse(localStorage.getItem("gw_ui_state") || "{}");
+    const uiState = loadUIState();
     if (uiState.baseMap) return normalizeGridWildBaseMapChoice(uiState.baseMap);
   } catch {}
 
@@ -1241,7 +1250,7 @@ function readSavedGridWildBaseMapChoice() {
 
 function readSavedGridWildDayNightMode() {
   try {
-    const uiState = JSON.parse(localStorage.getItem("gw_ui_state") || "{}");
+    const uiState = loadUIState();
     if (uiState.dayNightMode) return normalizeGridWildDayNightMode(uiState.dayNightMode);
   } catch {}
 
@@ -1254,7 +1263,7 @@ function readSavedGridWildDayNightMode() {
 
 // Global GridWild state // yikes -- 3/8/26
 window.__gwState = {
-  lockToLocation: !GRIDWILD_INITIAL_MAP_LINK_VIEW,
+  lockToLocation: !GRIDWILD_INITIAL_MAP_LINK_VIEW && loadUIState().lockToLocation !== false,
   baseMap: readSavedGridWildBaseMapChoice(),
   showPoints: false, // off by default...
   showHeat: true,
