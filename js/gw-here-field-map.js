@@ -1,4 +1,4 @@
-// Full-screen 3D only. The inset stays north-up with the explorer at its center.
+// Full-screen 3D only. The inset stays north-up around the explorer or a jump destination.
 /* global module, L */
 (function () {
   const rad = Math.PI / 180;
@@ -71,9 +71,12 @@
           lastShape = shape;
         }
       }
-      arrow.style.display = Number.isFinite(heading) ? "" : "none";
-      if (Number.isFinite(heading))
-        arrow.setAttribute("transform", `translate(${w / 2} ${h / 2}) rotate(${heading})`);
+      const explorer = Number.isFinite(heading) && pan.explorer();
+      const offset = explorer && map.project(explorer).subtract(center);
+      const visible = offset && Math.abs(offset.x) <= w / 2 && Math.abs(offset.y) <= h / 2;
+      arrow.style.display = visible ? "" : "none";
+      if (visible)
+        arrow.setAttribute("transform", `translate(${w / 2 + offset.x} ${h / 2 + offset.y}) rotate(${heading})`);
     }
 
     function update(scene) {

@@ -69,6 +69,54 @@ module.exports = async function checkFieldMap(page, webgl) {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("gwHereHeading", { detail: 45 })));
   await page.waitForFunction(() => window.fieldFrame.view.walk.heading === 45);
   await arrow.waitFor();
+  // The location picker should move the inset without changing the GPS fix.
+  const jump = async (lat, lng) => {
+    await page.evaluate(([lat, lng]) => window.jumpToGridWildGps(lat, lng), [lat, lng]);
+    await page.waitForFunction(([lat, lng]) => {
+      const point = window.GridWildHerePanel.getWalkingFocus();
+      return point && !window.fieldFrame.view.walk.following &&
+        Math.abs(point.lat - lat) < 0.00002 && Math.abs(point.lng - lng) < 0.00002;
+    }, [lat, lng], {timeout: 8000});
+    await page.waitForTimeout(350);
+    const p = await position();
+    assert.ok(await fan.isVisible() && Math.hypot(p.dx, p.dy) < 2,
+      "3D inset did not follow jump: " + JSON.stringify(p));
+    assert.ok(Math.hypot(p.gpsX, p.gpsY) > 100, "GPS dot incorrectly moved to destination");
+    assert.equal(await arrow.isVisible(), false);
+  };
+  const mousePan = async (button) => {
+    const pose = () => page.evaluate(() => {
+      const { headingDeg, pitchDeg, zoom, walk } = window.fieldFrame.view;
+      return { headingDeg, pitchDeg, zoom, focus: walk?.focus };
+    });
+    const before = await pose();
+    await page.mouse.move(155, 390);
+    if (button === "left") await page.keyboard.down("Shift");
+    await page.mouse.down({ button });
+    if (button === "left") await page.keyboard.up("Shift");
+    await page.mouse.move(236, 431, { steps: 6 });
+    await page.mouse.up({ button });
+    await page.waitForFunction(start => {
+      const walk = window.fieldFrame.view.walk;
+      return walk && !walk.following && (!start ||
+        Math.hypot(walk.focus.ix - start.ix, walk.focus.iy - start.iy) > 0.5);
+    }, before.focus, {timeout: 5000});
+    const after = await pose();
+    for (const key of ["headingDeg", "pitchDeg", "zoom"])
+      assert.ok(Math.abs(after[key] - before[key]) < 0.01, JSON.stringify({ before, after }));
+  };
+  await mousePan("left");
+  await follow();
+  await page.mouse.click(155, 390, { button: "right" });
+  assert.equal((await position()).locked, true);
+  await mousePan("right");
+  await follow();
+  await jump(38.9092, -77.0523);
+  await jump(38.90164, -77.0605);
+  await page.evaluate(() => window.GridWildOverviewMap.syncFromMainMap());
+  await fan.waitFor();
+  await follow();
+  await arrow.waitFor();
   const heading = await arrow.getAttribute("transform");
   assert.match(heading, /rotate\(45\)/);
   await drag(112, 0, page.locator("#gwHereImmersiveViewport"));
@@ -148,5 +196,5 @@ module.exports = async function checkFieldMap(page, webgl) {
   await drag(15, -8);
   assert.equal(await page.evaluate(() => window.__gwState.lockToLocation), false);
   await client.detach();
-  console.log({ webgl, fieldMap: "heading, orbit, zoom, drag, expansion, edge, paint, selection, GPS and 2D return passed" });
+  console.log({ webgl, fieldMap: "desktop pan, jumps, heading, orbit, zoom, drag, expansion, edge, paint, selection, GPS and 2D return passed" });
 };

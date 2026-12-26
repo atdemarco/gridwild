@@ -57,8 +57,10 @@ Run `node scripts/test-here-3d-browser.js --selection` with and without
 
 ## Field Map in full-screen 3D (11B.4)
 
-Both sizes of the north-up Field Map stay centered on the GPS dot. A mint
-arrow shows the explorer's heading when available. The gold cone starts at
+Both sizes of the north-up Field Map normally stay centered on the GPS dot.
+Jumping to a location or opening a 3D Vista anchors the inset at the destination
+until GPS follow resumes. A mint arrow shows the explorer's heading at the actual
+GPS dot when it is in view. The gold cone starts at
 the geographic point the camera is looking at and rotates as you orbit.
 Its spread and length respond to field of view, zoom, tilt and terrain
 range. The cone is an orientation aid. Its edges do not predict exactly
@@ -660,7 +662,8 @@ applies to the unselected full-screen view. The inset and selections retain
 their inspection camera. Drag with one finger to orbit and tilt, or pinch to
 zoom. After about three seconds of walking, the camera eases back behind the
 explorer over 850 ms. A two-finger drag pans the map and releases location
-lock. Tap the existing GPS control to follow again.
+lock. With a mouse, use Shift + left-drag or right-drag to pan, left-drag to
+orbit and tilt, and the scroll wheel to zoom. Tap GPS to follow again.
 
 `gw-here-walk.js` filters positions in fractional grid coordinates, accounting
 for latitude when converting movement to meters. It rejects fixes with reported

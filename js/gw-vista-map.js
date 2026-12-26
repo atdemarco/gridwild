@@ -353,6 +353,7 @@
     map.setView(target, v.zoom, { animate: false });
     applySettings(v, personal);
     here.restoreVistaCamera(v);
+    if (v.mode === "3d") window.GridWildOverviewMap?.focusDestination?.(target);
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const el = v.mode === "3d" ? byId("gwHereImmersiveViewport") : map.getContainer();
       el?.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 340, easing: "ease-out" });

@@ -1239,7 +1239,7 @@
     viewport.addEventListener("pointermove", moveHere3dDrag);
     viewport.addEventListener("pointerup", endHere3dDrag);
     viewport.addEventListener("pointercancel", endHere3dDrag);
-    if (interactions) viewport.addEventListener("contextmenu", (event) => event.preventDefault());
+    if (interactions || walkModule) viewport.addEventListener("contextmenu", (event) => event.preventDefault());
     viewport.addEventListener("wheel", handleHere3dWheel, { passive: false });
     return viewport;
   }
@@ -4354,7 +4354,7 @@
   function panHereWalk(drag, dx, dy, settle = false) {
     const leafletMap = hereLeafletMap();
     const crs = leafletMap?.options?.crs;
-    const origin = drag.view.walk.focus;
+    const origin = drag.view.walk?.focus || drag.selectionOrigin;
     if (!crs?.unproject || !origin) return;
     const now = performance.now();
     if (!settle && drag.panAt && now - drag.panAt < 70) return;
@@ -4366,6 +4366,24 @@
     setHere3dView({});
   }
 
+  function beginHereWalkPan(drag) {
+    drag.intent = "pan";
+    drag.depth = window.GridWildHereSvg.cameraDepth(immersiveCamera.renderBounds, drag.view.zoom);
+    walkSession?.motion.look(drag.startYaw);
+    hereLeafletMap()?.stop?.();
+    window.disableLocationLock?.();
+  }
+
+  function moveHereMousePan(drag, evt, settle = false) {
+    const dx = evt.clientX - drag.startX, dy = evt.clientY - drag.startY;
+    if (!drag.intent) {
+      if (!immersiveCamera || Math.hypot(dx, dy) < 4) return;
+      window.GridWildHerePanel.beginFieldMapPan(drag.startYaw);
+      beginHereWalkPan(drag);
+    }
+    panHereWalk(drag, dx, dy, settle);
+  }
+
   function moveHereWalkPair(drag, settle = false) {
     if (drag !== hereMap3dDrag || !walkSession) return;
     drag.pairFrame = null;
@@ -4375,12 +4393,7 @@
     const dy = metrics.midY - drag.startMidY;
     if (!drag.intent) {
       drag.intent = walkModule.gesture(dx, dy, metrics.distance - drag.startDistance);
-      if (drag.intent === "pan") {
-        drag.depth = window.GridWildHereSvg.cameraDepth(terrainScene.world.renderBounds, drag.view.zoom);
-        walkSession.motion.look(drag.startYaw);
-        hereLeafletMap()?.stop?.();
-        window.disableLocationLock?.();
-      }
+      if (drag.intent === "pan") beginHereWalkPan(drag);
     }
     if (drag.intent === "zoom")
       setHere3dView({ zoom: drag.startZoom * metrics.distance / drag.startDistance });
@@ -4389,9 +4402,12 @@
 
   function startHere3dDrag(evt) {
     if (!here3dActive()) return;
-    if (evt.pointerType === "mouse" && evt.button !== 0) return;
     const mapEl = here3dViewportForEvent(evt);
     if (!mapEl) return;
+    const mousePan = evt.pointerType === "mouse" && hereMap3dImmersed && walkModule &&
+      mapEl.id === "gwHereImmersiveViewport" && (evt.button === 2 || (evt.shiftKey && evt.button === 0));
+    if (evt.pointerType === "mouse" && evt.button !== 0 && !mousePan) return;
+    if (mousePan && (paintSession || !immersiveCamera || hereMap3dPointers.size)) return;
     if (evt.target.closest?.("button, input, label")) return;
 
     evt.preventDefault();
@@ -4402,13 +4418,21 @@
     });
     mapEl.setPointerCapture?.(evt.pointerId);
     beginHere3dGesture(mapEl);
-    if (hereMap3dImmersed) interactions?.down(evt, hereMap3dPointers.size);
+    if (mousePan) {
+      // Keep the gesture chosen at pointer-down even if Shift is released early.
+      interactions?.cancel();
+      hereMap3dDrag.mode = "mouse-pan";
+      hereMap3dDrag.view = immersiveCamera.view;
+      hereMap3dDrag.startYaw = immersiveCamera.view.headingDeg;
+      hereMap3dDrag.selectionOrigin = immersiveCamera.cameraCell;
+    } else if (hereMap3dImmersed) interactions?.down(evt, hereMap3dPointers.size);
     markHere3dMotion();
   }
 
   function moveHere3dDrag(evt) {
     if (!hereMap3dDrag || !hereMap3dPointers.has(evt.pointerId)) return;
     evt.preventDefault();
+    if (hereMap3dDrag.mode === "mouse-pan") return moveHereMousePan(hereMap3dDrag, evt);
     if (hereMap3dImmersed && interactions?.move(evt)) return;
     hereMap3dPointers.set(evt.pointerId, {
       pointerId: evt.pointerId,
@@ -4450,7 +4474,9 @@
 
   function endHere3dDrag(evt) {
     if (!hereMap3dPointers.has(evt.pointerId)) return;
-    if (hereMap3dImmersed) interactions?.up(evt);
+    if (hereMap3dDrag?.mode === "mouse-pan") {
+      if (evt.type !== "pointercancel") moveHereMousePan(hereMap3dDrag, evt, true);
+    } else if (hereMap3dImmersed) interactions?.up(evt);
     const mapEl = hereMap3dDrag?.mapEl || here3dViewportForEvent(evt);
     try {
       mapEl?.releasePointerCapture?.(evt.pointerId);

@@ -7,6 +7,9 @@
 
   function tourTargets() {
     const three = window.GridWildHerePanel?.isImmersed?.();
+    const gestures = window.matchMedia?.("(pointer: fine)")?.matches
+      ? "Drag to look around. Shift-drag or drag with the right mouse button to pan. Scroll to zoom."
+      : "Drag to look around, pinch to zoom or drag with two fingers to pan.";
     return [
       {
         selector: "#gwHudCompactLegend",
@@ -37,8 +40,8 @@
         selector: "#gwHudViewSwitch",
         title: three ? "Return to 2D" : "Explore in 3D",
         body: three
-          ? "Tap 2D for the overhead map. In 3D, drag to look around, pinch to zoom or drag with two fingers to move away."
-          : "Tap 3D for a ground view. Drag to look around, pinch to zoom or drag with two fingers to move away. Tap 2D to return."
+          ? gestures + " Choose 2D to return to the overhead map."
+          : "Choose 3D for a ground view. " + gestures + " Choose 2D to return."
       },
       {
         selector: "#gwVistas",

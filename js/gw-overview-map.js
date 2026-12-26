@@ -12,6 +12,9 @@
   let baseLayerTimer = null;
   let viewportRect = null;
   let hereView = null;
+  // Explicit jumps move the 3D browsing area without moving the GPS marker.
+  // Ordinary pans still move the cone relative to this fixed area.
+  let hereDestination = null;
   let patchLayer = null;
   let userDot = null;
   let userAccuracy = null;
@@ -373,12 +376,24 @@
 
   // Reuse the inset, basemap cache and drag lifecycle. Orbit and pitch changes
   // update the SVG alone and never ask Leaflet to redraw the basemap.
+  function focusDestination(latlng) {
+    // Restoring a Vista can precede the first immersive frame.
+    if (!hereView && !window.GridWildHerePanel?.isImmersed?.()) return;
+    hereDestination = L.latLng(latlng);
+    scheduleSync();
+  }
+
   function showHereView(scene) {
     if (!overviewMap || !window.GridWildHereFieldMap) return;
     if (!hereView) {
+      if (!hereDestination && !window.__gwState?.lockToLocation && (!userDot ||
+          !overviewMap.getBounds().contains(userDot.getLatLng()))) {
+        hereDestination = map.getCenter();
+      }
       overviewMap.dragging.disable();
       viewportRect.hidden = true;
       hereView = window.GridWildHereFieldMap.create(overviewMap, {
+        explorer: () => userDot?.getLatLng(),
         begin(yaw) {
           window.GridWildHerePanel?.beginFieldMapPan(yaw);
           beginOverviewDrag();
@@ -395,6 +410,7 @@
     if (!hereView) return;
     hereView.stop();
     hereView = null;
+    hereDestination = null;
     viewportRect.hidden = false;
     overviewMap.dragging.enable();
     syncFromMainMap();
@@ -443,7 +459,8 @@
   function syncFromMainMap() {
     if (!overviewMap || draggingOverview) return;
 
-    const center = hereView ? (userDot?.getLatLng() || overviewMap.getCenter()) : map.getCenter();
+    if (window.__gwState?.lockToLocation) hereDestination = null;
+    const center = hereView ? (hereDestination || userDot?.getLatLng() || map.getCenter()) : map.getCenter();
     const zoom = getOverviewZoom();
     if (!hereView || overviewMap.getZoom() !== Math.round(zoom) || !overviewMap.getCenter().equals(center))
       overviewMap.setView(center, zoom, { animate: false });
@@ -603,6 +620,7 @@
 
   window.GridWildOverviewMap = {
     init,
+    focusDestination,
     showHereView,
     hideHereView,
     syncFromMainMap,

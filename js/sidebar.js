@@ -368,14 +368,14 @@ window.jumpToGridWildGps =
       return false;
     }
 
-    map.setView([parsed.lat, parsed.lng], Math.max(map.getZoom(), 18), {
-      animate: true
-    });
-
     if (window.__gwState) {
       window.__gwState.lockToLocation = false;
       window.__gwState.suspendAutoCenterUntil = Number.POSITIVE_INFINITY;
     }
+
+    const destination = [parsed.lat, parsed.lng];
+    window.GridWildOverviewMap?.focusDestination?.(destination);
+    map.setView(destination, Math.max(map.getZoom(), 18), { animate: true });
 
     const lockToggle = document.getElementById("toggleLockLocation");
     const lockClone = document.getElementById("toggleLockLocation_clone");
