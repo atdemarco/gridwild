@@ -457,7 +457,10 @@
     if (isSurveyViewEnabled()) {
       const surveys = window.GridWildSurveyDesigner?.loadSurveys?.() || [];
       surveys.forEach((c) => {
-        if (isVisible(c.id)) renderSurvey(c);
+        if (isVisible(c.id)) {
+          window.GridWildSurveyProgress?.draw2d(c.id, l, PANE);
+          renderSurvey(c);
+        }
       });
     }
     window.dispatchEvent(new Event("gwSurveyGeometryChanged"));

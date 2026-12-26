@@ -230,6 +230,8 @@
       lat: obs.lat,
       lng: obs.lng,
       accuracy: obs.acc,
+      hasPhoto: obs.hp ?? (photoSquare ? true : undefined),
+      surveyOrder: obs.ord,
       observed_on: obs.d || null,
       time_observed_at: obs.t || null,
       observed_time_zone: null,
@@ -255,6 +257,10 @@
       lat: Number(unpacked.lat),
       lng: Number(unpacked.lng),
       acc: Number(unpacked.accuracy) || null,
+      // Preserve evidence after the thumbnail is evicted. Missing legacy
+      // metadata stays unknown until iNaturalist confirms it.
+      hp: unpacked.hasPhoto ?? (getSmallObservationPhotoUrl(obs) ? true : undefined),
+      ...(unpacked.surveyOrder ? {ord: unpacked.surveyOrder} : {}),
       d:
         String(
           unpacked.observed_on || unpacked.time_observed_at || unpacked.created_at || ""
@@ -377,6 +383,10 @@
       lat: coords.lat,
       lng: coords.lng,
       accuracy: Number(obs.positional_accuracy),
+      hasPhoto: Array.isArray(obs.photos) ? obs.photos.length > 0 : undefined,
+      surveyOrder: window.GridWildSurveyRules?.orders.find(order =>
+        window.GridWildSurveyRules.taxonMatches({taxon: order}, taxon)
+      ) || (taxon.ancestor_ids?.length ? "other" : undefined),
       observed_on: obs.observed_on || obs.time_observed_at || null,
       time_observed_at: obs.time_observed_at || null,
       observed_time_zone: obs.observed_time_zone || null,
@@ -908,6 +918,14 @@
 
     const username = window.GridWildINatAuth.requireUsername(options.username);
 
+    // A survey check pages through the same area search. Only open records
+    // may enter the shared recent cache. Owner-only coordinates stay in memory.
+    const survey = options.survey;
+    const checked = new Map();
+    const guard = () => {
+      if (survey && !survey.current()) throw Error("Survey check cancelled.");
+    };
+    guard();
     const existing = getRecentObservations();
     const existingIds = new Set(existing.map((obs) => String(obs?.id || "")).filter(Boolean));
     const additions = [];
@@ -926,12 +944,21 @@
     baseUrl.searchParams.set("swlng", String(box.swlng));
     baseUrl.searchParams.set("nelat", String(box.nelat));
     baseUrl.searchParams.set("nelng", String(box.nelng));
-    baseUrl.searchParams.set("geoprivacy", "open");
-    baseUrl.searchParams.set("taxon_geoprivacy", "open");
+    if (survey) {
+      baseUrl.searchParams.set("user_id", String(survey.user.id));
+      baseUrl.searchParams.delete("user_login");
+      if (survey.rules.startDate) {
+        baseUrl.searchParams.set("d1",survey.rules.startDate);
+        baseUrl.searchParams.set("d2",survey.rules.endDate);
+      }
+    } else {
+      baseUrl.searchParams.set("geoprivacy", "open");
+      baseUrl.searchParams.set("taxon_geoprivacy", "open");
+    }
 
     emitProgress({
       status: "starting_bounds",
-      context: "selection",
+      context: survey ? "survey" : "selection",
       username,
       page: 0,
       fetched,
@@ -948,7 +975,7 @@
 
       emitProgress({
         status: "fetching_bounds",
-        context: "selection",
+        context: survey ? "survey" : "selection",
         username,
         page,
         fetched,
@@ -959,7 +986,10 @@
         pct: totalResults ? Math.min(98, (fetched / totalResults) * 100) : null
       });
 
-      const resp = await fetch(url.toString());
+      guard();
+      const resp = survey
+        ? await window.GridWildINatAuth.apiFetch(url.toString(),{signal:survey.signal})
+        : await fetch(url.toString());
       if (!resp.ok) {
         throw new Error(`iNaturalist request failed: HTTP ${resp.status}`);
       }
@@ -967,6 +997,8 @@
       const data = await resp.json();
       const results = Array.isArray(data?.results) ? data.results : [];
 
+      guard();
+      if (survey && !Array.isArray(data.results)) throw Error("Could not read iNaturalist history.");
       if (totalResults == null && Number.isFinite(Number(data?.total_results))) {
         totalResults = Number(data.total_results);
       }
@@ -976,7 +1008,14 @@
       for (const obs of results) {
         const id = String(obs?.id || "");
 
-        if (!id || existingIds.has(id)) {
+        if (survey) {
+          const own = window.GridWildQuestObservations.normalize(obs,{inatId: Number(survey.user.id)});
+          if (!own || checked.has(id)) continue;
+          // Never treat a randomized public location as the actual square.
+          if (!isOpenObservation(obs) && !obs.private_geojson?.coordinates) own.lat = own.lng = null;
+          checked.set(id,own);
+        }
+        if (!id || (!survey && existingIds.has(id))) {
           duplicates++;
           continue;
         }
@@ -1005,7 +1044,7 @@
 
       emitProgress({
         status: "page_done_bounds",
-        context: "selection",
+        context: survey ? "survey" : "selection",
         username,
         page,
         fetched,
@@ -1016,12 +1055,14 @@
         pct: totalResults ? Math.min(98, (fetched / totalResults) * 100) : null
       });
 
+      survey?.progress(fetched, totalResults);
       if (results.length < PER_PAGE) break;
       if (totalResults != null && fetched >= totalResults) break;
 
       await sleep(PAGE_DELAY_MS);
     }
 
+    guard();
     window.GridWildINatAuth.requireUsername(username);
     const previous = currentCache();
     recentObsCache = {
@@ -1033,15 +1074,19 @@
       observations: []
     };
 
-    await persistObservations(mergeUniqueObservations(existing, additions), {
+    const merged = survey
+      ? mergeUniqueObservations(additions,previous.observations.map(unpackObservationPayload).filter(o=>o && !checked.has(String(o.id))))
+      : mergeUniqueObservations(existing, additions);
+    await persistObservations(merged, {
       username,
       replace: true
     });
-    applyRecentObservationsToFog();
+    guard();
+    if (!survey) applyRecentObservationsToFog();
 
     emitProgress({
       status: "done",
-      context: "selection",
+      context: survey ? "survey" : "selection",
       username,
       fetched,
       accepted: additions.length,
@@ -1055,6 +1100,7 @@
 
     return {
       cache: recentObsCache,
+      ...(survey ? {checked,partial: totalResults!=null && fetched < totalResults} : {}),
       added: additions.length,
       retained: getRecentObservations().length,
       fetched,

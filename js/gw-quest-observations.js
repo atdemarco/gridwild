@@ -90,6 +90,8 @@
       lat: coordinate(coordinates?.[1]),
       lng: coordinate(coordinates?.[0]),
       accuracy: coordinate(raw.positional_accuracy),
+      obscuredLocation: !raw.private_geojson?.coordinates && (raw.obscured === true ||
+        [raw.geoprivacy,raw.taxon_geoprivacy].some(v=>v && v!=="open")),
       observed_on: raw.time_observed_at || raw.observed_on_string || raw.observed_on || null,
       uri: raw.uri || `https://www.inaturalist.org/observations/${raw.id}`,
       hasPhoto: Array.isArray(raw.photos) && raw.photos.length > 0,
@@ -202,5 +204,5 @@
     emit();
     refresh();
   });
-  window.GridWildQuestObservations = { getObservations, refresh, getState: () => ({ ...state }) };
+  window.GridWildQuestObservations = { getObservations, refresh, getState: () => ({ ...state }), normalize };
 })();

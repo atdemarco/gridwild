@@ -74,7 +74,7 @@
       last = world.cells.at(-1);
     const grid =
       first && mesh({ minIx: first.ix, minIy: first.iy, maxIx: last.ix, maxIy: last.iy }, 1, 0);
-    if (grid || gridRows) return grid;
+    if (grid || gridRows || !world.groundBounds) return grid;
     const b = world.groundBounds;
     const step = Math.max(2, Math.ceil((Math.max(b.maxIx - b.minIx, b.maxIy - b.minIy) + 1) / 28));
     return mesh(
@@ -139,7 +139,8 @@
         continue;
       }
       if (kind === "survey" && value.point) {
-        if (group.querySelector("circle").isPointInFill(p)) accept();
+        if (group.querySelector("circle").isPointInFill(p) ||
+            [...group.querySelectorAll("polygon")].some(poly => poly.isPointInFill(p))) accept();
         continue;
       }
       const surface = group.querySelector("[data-surface]");

@@ -124,7 +124,7 @@ async function respond(req, res) {
   if (pathname === "/" || pathname === "/index.html") {
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; object-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+      "default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
     );
     res.setHeader("Permissions-Policy", "geolocation=(), camera=(), microphone=()");
     return res

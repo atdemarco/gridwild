@@ -1,5 +1,5 @@
-// Isolated view of the builder's Leaflet layers. Only explicit ground picks
-// go back to the shared editor. Never register draft objects on the live HUD.
+// Editable projection of the builder's Leaflet layers. Never register draft
+// objects on the live HUD.
 (function () {
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
   const groups = {
@@ -69,28 +69,25 @@
   }
 
   function open(options) {
-    const { root, bounds, center, onClose, compact, selectedAsset } = options;
+    const { root, bounds, center, onClose } = options;
     const dialog = document.createElement("dialog");
     dialog.className = "gw-plan-preview";
-    dialog.setAttribute("aria-label", "Local survey preview");
+    dialog.setAttribute("aria-label", "3D survey designer");
     dialog.innerHTML = `
       <header><button type="button" data-back>‹ 2D</button>
-        <div><small>3D · Local preview</small><strong></strong></div>
+        <div><small>3D · Survey designer</small><strong></strong></div>
         <button type="button" data-fit>Reset</button>
       </header>
       <div class="gw-plan-stage">
         <div class="gw-plan-viewport"></div>
         <div class="gw-plan-notice" role="status"></div>
-        <div class="gw-plan-place">
-          <button type="button" data-place="asset" disabled>+ Asset</button>
-          <button type="button" data-place="move" disabled>Move</button>
-        </div>
         <div class="gw-plan-controls">
+          <button type="button" aria-label="Recenter on a ground point" title="Recenter on a ground point" data-center aria-pressed="false">◎</button>
           <button type="button" aria-label="Zoom in" data-zoom="1.25">+</button>
           <button type="button" aria-label="Zoom out" data-zoom="0.8">−</button>
         </div>
       </div>
-      <footer><div class="gw-plan-hint"></div><div class="gw-plan-objects"></div></footer>`;
+      <footer><div class="gw-plan-library" hidden></div><div class="gw-plan-place"></div><div class="gw-plan-hint"></div><div class="gw-plan-objects"></div></footer>`;
     const find = (s) => dialog.querySelector(s);
     find("strong").textContent = options.survey.name || "New survey";
     const stage = find(".gw-plan-stage"),
@@ -106,15 +103,9 @@
     </style><div></div>`;
     const host = shadow.querySelector("div");
     const back = find("[data-back]");
-    if (compact) {
-      // Keep the survey form and object list accessible beside the live terrain.
-      root.classList.add("gw-cd-previewing");
-      root.querySelector(".gw-cd-map").appendChild(dialog);
-      dialog.show();
-    } else {
-      document.body.appendChild(dialog);
-      dialog.showModal();
-    }
+    root.classList.add("gw-cd-previewing");
+    root.querySelector(".gw-cd-map").appendChild(dialog);
+    dialog.show();
 
     const pointers = new Map();
     let scene,
@@ -126,7 +117,12 @@
       drag,
       rows,
       large = false;
-    let placement = null;
+    let tools,
+      focus,
+      here,
+      revision = 0,
+      dirty = false,
+      centering = false;
     let yaw = 0,
       tilt = 0,
       magnification = 1,
@@ -138,70 +134,58 @@
       if (closed) return;
       closed = true;
       observer?.disconnect();
+      tools?.destroy();
       window.cancelAnimationFrame(frame);
       renderer?.dispose();
       dialog.close();
       dialog.remove();
       root.classList.remove("gw-cd-previewing");
     };
-    function close(item) {
+    function close() {
       if (closed) return;
       cleanup();
-      if (root.isConnected) onClose(item);
+      if (root.isConnected) onClose(focus);
     }
     back.onclick = () => close();
     dialog.oncancel = (e) => {
       e.preventDefault();
-      close();
+      if (tools?.active) tools.cancel();
+      else close();
     };
     dialog.onkeydown = (e) => e.stopPropagation();
 
-    const placeButtons = Array.from(dialog.querySelectorAll("[data-place]"));
-    find('[data-place="move"]').hidden = selectedAsset == null;
-    function choose(mode) {
-      placement = mode;
-      for (const b of placeButtons) {
-        const active = b.dataset.place === mode;
-        b.hidden = mode ? !active : b.dataset.place === "move" && selectedAsset == null;
-        b.textContent = active ? "Cancel" : b.dataset.place === "move" ? "Move" : "+ Asset";
-      }
+    function refresh() {
+      dirty = true;
+      centering = false;
+      find("[data-center]").setAttribute("aria-pressed", "false");
+      schedule();
+    }
+    find("[data-center]").onclick = () => {
+      centering = !centering;
+      find("[data-center]").setAttribute("aria-pressed", String(centering));
+      status();
+    };
+    function sync() {
+      dirty = false;
+      rows = draftFeatures(options);
+      find("strong").textContent = options.survey.name || "New survey";
+      const item = tools.editing;
+      const shown = item
+        ? rows.filter((r) => r.editor.kind !== item.kind || r.editor.index !== item.index)
+        : rows;
+      scene.world.features = source.prepare(shown);
+      tools.update();
       list(rows);
       status();
     }
-    for (const b of placeButtons)
-      b.onclick = () => choose(placement ? null : b.dataset.place);
-    function place(p, mode) {
-      const { world, view } = scene;
-      const project = window.GridWildHereSvg.projection(world, view).project;
-      const point = window.GridWildHereInteractions.groundAt(world, project, p);
-      if (point && point.depth > 0) {
-        const location = window.map.options.crs.unproject(
-          L.point(point.ix * world.gridSizeM, point.iy * world.gridSizeM)
-        );
-        if (source.area.contains(location)) {
-          close({ kind: mode, location });
-          return;
-        }
-      }
-      notice.textContent = "Choose ground closer to the center of the view.";
-    }
     function list(entries, overlap = false) {
-      // Leave the tray in place so choosing a tool doesn't shift the terrain.
-      objects.inert = !!placement;
-      if (placement) {
-        hint.textContent = placement === "move"
-          ? "Tap the ground to move the selected station"
-          : "Tap the ground to add a station";
-        return;
-      }
+      if (tools.active) return;
       objects.replaceChildren();
-      hint.textContent = overlap
-        ? "Choose the object to inspect in the editor"
-        : "Drag to orbit · Pinch to zoom · Tap an object to return to it";
+      if (overlap) hint.textContent = "Choose the object to edit";
       if (overlap) {
         const reset = document.createElement("button");
         reset.textContent = "All";
-        reset.onclick = () => list(rows);
+        reset.onclick = refresh;
         objects.appendChild(reset);
       }
       const seen = new Set();
@@ -219,17 +203,47 @@
         text.textContent = item.label;
         button.title = names[item.kind] + " " + (item.index + 1) + " · " + item.label;
         button.append(swatch, text);
-        button.onclick = () => close(item);
+        button.onclick = () => tools.choose(item);
         objects.append(button);
       }
       objects.scrollLeft = 0;
+    }
+    function point(e) {
+      const svg = host.querySelector('svg[role="img"]');
+      const matrix = svg?.getScreenCTM();
+      return matrix && new window.DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
     }
     function pick(x, y) {
       const svg = host.querySelector('svg[role="img"]');
       const matrix = svg?.getScreenCTM();
       if (!scene || !matrix) return;
       const p = new window.DOMPoint(x, y).matrixTransform(matrix.inverse());
-      if (placement) return place(p, placement);
+      if (centering || tools.active) {
+        const { world, view } = scene;
+        const { project } = window.GridWildHereSvg.projection(world, view);
+        // The planner has no heat cells. Pick the same elevation mesh as the brush.
+        const b = world.renderBounds;
+        const q = window.GridWildHereInteractions.groundAt(
+          {
+            cells: [
+              { ix: b.minIx, iy: b.minIy },
+              { ix: b.maxIx, iy: b.maxIy }
+            ],
+            elevation: world.elevation
+          },
+          project,
+          p
+        );
+        const loc =
+          q &&
+          q.depth > 0 &&
+          window.map.options.crs.unproject(L.point(q.ix * world.gridSizeM, q.iy * world.gridSizeM));
+        if (centering) {
+          if (loc) locate(loc);
+          return;
+        }
+        return tools.tap(p, loc);
+      }
       const hits = window.GridWildHereInteractions.featuresAt(
         svg,
         scene.world,
@@ -239,15 +253,21 @@
         .filter((hit) => hit.kind === "survey")
         .map((hit) => hit.value);
       if (!hits.length) {
-        list(rows);
+        options.deselect();
+        refresh();
         return;
       }
-      if (new Set(hits.map((row) => row.editor)).size === 1) close(hits[0].editor);
+      if (new Set(hits.map((row) => row.editor)).size === 1) tools.choose(hits[0].editor);
       else list(hits, true);
     }
     function status() {
+      if (!scene) return;
+      if (centering) {
+        notice.textContent = "Tap the ground to recenter";
+        return;
+      }
       const messages = [];
-      if (large) messages.push("Partial area · Pan the editor to preview another section");
+      if (large) messages.push("Local view · Tap ◎ to recenter");
       if (scene.world.features.limited)
         messages.push("Some objects or details are outside preview limits");
       if (loading) messages.push("Loading landscape…");
@@ -284,6 +304,7 @@
     function draw() {
       frame = 0;
       if (!scene || closed) return;
+      if (dirty) sync();
       const width = host.clientWidth,
         height = host.clientHeight;
       if (!width || !height) return;
@@ -311,13 +332,18 @@
       if (renderer) {
         try {
           renderer.draw(host, scene);
-          return;
         } catch {
           renderer.dispose();
           renderer = null;
         }
       }
-      host.innerHTML = window.GridWildHereSvg.render(scene.world, view);
+      if (!renderer) host.innerHTML = window.GridWildHereSvg.render(scene.world, view);
+      tools.render(
+        host.querySelector('svg[role="img"]'),
+        scene.world,
+        window.GridWildHereSvg.projection(scene.world, view).project,
+        scale
+      );
     }
     function schedule() {
       if (!frame && !closed) frame = window.requestAnimationFrame(draw);
@@ -351,12 +377,14 @@
     };
     viewport.onpointerdown = (e) => {
       tap = false;
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !tools) return;
       viewport.setPointerCapture(e.pointerId);
+      if (!centering && tools.down(e, point(e))) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       drag = { x: e.clientX, y: e.clientY, yaw, tilt, tap: pointers.size === 1 };
     };
     viewport.onpointermove = (e) => {
+      if (!centering && tools?.painting) return tools.move(e, point(e));
       if (!pointers.has(e.pointerId) || !drag) return;
       const old = distance();
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -368,11 +396,12 @@
         dy = e.clientY - drag.y;
       if (drag.tap && Math.hypot(dx, dy) < 7) return;
       drag.tap = false;
-      yaw = drag.yaw - dx * 0.38;
-      tilt = clamp(drag.tilt + dy * 0.2, -42, 35);
+      yaw = drag.yaw + dx * 0.45;
+      tilt = clamp(drag.tilt + dy * 0.32, -42, 35);
       schedule();
     };
     viewport.onpointerup = viewport.onpointercancel = (e) => {
+      tools?.end(e);
       if (!pointers.delete(e.pointerId)) return;
       tap = e.type === "pointerup" && drag?.tap && !pointers.size;
       const remaining = pointers.values().next().value;
@@ -380,21 +409,20 @@
     };
     async function start() {
       notice.textContent = "Preparing preview…";
-      const here = await window.ensureGridWildHerePanelLoaded();
+      here = await window.ensureGridWildHerePanelLoaded();
       if (closed) return;
       if (!here?.surveyScene || !window.GridWildHereFeatures || !window.GridWildHereInteractions)
         throw Error("3D tools unavailable");
       rows = draftFeatures(options);
-      list(rows);
+      tools = window.GridWildSurvey3DTools.mount(options, dialog, refresh);
       const meters = window.GridWildGrid.gridSizeM;
       const project = window.map.options.crs.project.bind(window.map.options.crs);
       extent =
         project(bounds.getNorthEast()).distanceTo(project(bounds.getSouthWest())) / (2 * meters);
       large = extent > 31;
       if (large) extent = 23;
-      const focus = large && bounds.contains(center) ? center : bounds.getCenter();
-      source = here.surveyScene(focus, Math.max(21, Math.ceil(extent + 5)), rows);
-      scene = { world: source.build(null) };
+      focus = center;
+      locate(focus);
       try {
         renderer = window.GridWildHereWebGL?.create(() => {
           renderer?.dispose();
@@ -406,25 +434,34 @@
       }
       status();
       draw();
-      for (const b of placeButtons) b.disabled = false;
+
       observer = new window.ResizeObserver(schedule);
       observer.observe(stage);
-      const features = await window.GridWildOsmFeaturesLayer?.readPlanningFeatures?.(
-        source.area
-      ).catch(() => null);
-      if (closed) return;
-      loading = false;
-      noMap = !features;
-      if (features) scene.world = source.build(features);
-      status();
-      schedule();
+    }
+    function locate(next) {
+      if (!here || closed) return;
+      focus = next;
+      const rev = ++revision;
+      source = here.surveyScene(focus, Math.max(21, Math.ceil(extent + 5)), rows);
+      scene = { world: source.build(null) };
+      loading = true;
+      refresh();
+      Promise.resolve(window.GridWildOsmFeaturesLayer?.readPlanningFeatures?.(source.area))
+        .catch(() => null)
+        .then((features) => {
+          if (closed || rev !== revision) return;
+          loading = false;
+          noMap = !features;
+          if (features) scene.world = source.build(features);
+          refresh();
+        });
     }
     start().catch((error) => {
       if (closed) return;
       console.warn("Survey preview unavailable", error);
       notice.textContent = "3D preview unavailable. Your draft is still in the editor.";
     });
-    return { close };
+    return { close, refresh, locate };
   }
   window.GridWildSurveyPreview = { open };
 })();

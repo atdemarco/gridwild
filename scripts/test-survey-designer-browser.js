@@ -39,7 +39,9 @@ async function main() {
     const paint = process.argv.includes("--paint");
     const lifecycle = process.argv.includes("--lifecycle");
     const field = process.argv.includes("--field");
-    const mobile = field || lifecycle || paint || preview || process.argv.includes("--mobile");
+    const progress = process.argv.includes("--progress");
+    const world = process.argv.includes("--world");
+    const mobile = progress || field || lifecycle || paint || preview || process.argv.includes("--mobile");
     const page = await browser.newPage({
       viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 850 },
       hasTouch: true,
@@ -95,6 +97,19 @@ async function main() {
       await page.evaluate(() => document.getElementById("gwHudViewSwitch").click());
       await page.waitForSelector("#gwHereImmersiveViewport");
       await page.waitForTimeout(450);
+    }
+    if (world) {
+      mode = "ok";
+      await enter(false,process.argv.includes("--svg")?"/?here3d=svg":"");
+      await require("./survey-world-browser")(page,requests,mobile);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (progress) {
+      await enter(false);
+      await require("./survey-progress-browser")(page);
+      assert.deepEqual(errors, []);
+      return;
     }
     if (field) {
       mode = "disconnected";
@@ -1295,10 +1310,10 @@ async function checkPreview(page, svg) {
   assert.equal(await page.locator(".gw-plan-objects [data-object=asset]").count(), 2);
   assert.equal(await page.locator(".gw-plan-objects").getByText("Imported outline").count(), 0);
   await page.locator(".gw-plan-objects").getByText("Station B").tap();
-  await tap('[data-action="edit"]');
+  await tap('[data-place="edit"]');
   assert.equal(await page.inputValue("#gwAssetEditName"), "Station B");
   await tap("#gwAssetEditCancel");
-  await open();
+  assert.ok(await page.isVisible(".gw-plan-viewport"));
   await tap("[data-back]");
   await tap('[data-action="edit"]');
   assert.equal(await page.inputValue("#gwAssetEditName"), "Station B");
@@ -1327,9 +1342,9 @@ async function checkPreview(page, svg) {
     await page.waitForTimeout(210);
     const box = await page.locator(".gw-plan-viewport").boundingBox();
     await page.touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height * 0.55);
-    await page.waitForSelector(".gw-cd-station-label");
+    await page.waitForSelector('[data-place="move"]');
     await page.waitForTimeout(240);
-    assert.ok(await page.isVisible('[data-action="move"]'));
+    assert.ok(await page.isVisible('[data-place="move"]'));
   };
   await open();
   await tap("[data-panel=details]");
@@ -1337,16 +1352,17 @@ async function checkPreview(page, svg) {
   assert.ok((await page.locator(".gw-plan-viewport").boundingBox()).height > 180);
   await place("asset", 25);
   assert.equal(await count(), "1");
-  assert.equal(await page.textContent(".gw-cd-station-label"), "Station 1");
-  await open();
+  assert.equal(await page.textContent(".gw-cd-station-label"), "Marker post 1");
+  assert.ok(await page.locator(host+"[data-layer=survey-asset] polygon").count()>0);
   await place("move", 48);
   assert.equal(await count(), "1");
-  await open();
+  await tap("[data-place=deselect]");
   await tap("[data-place=asset]");
-  await tap("[data-place=asset]");
+  await tap("[data-place=cancel]");
   assert.equal(await count(), "1");
   await place("asset", -55);
   assert.equal(await count(), "2");
+  await tap("[data-back]");
   await tap('[data-action="cancel"]');
   await tap("#gwCdUndo");
   assert.equal(await count(), "1");

@@ -849,7 +849,10 @@
   function renderFieldSurveyList() {
     const current = currentSurvey();
     const rows = joinedSurveys().filter((survey) => String(survey.id) !== String(current?.id));
-    const inset = renderFieldAreaInset("survey");
+    const inset = renderFieldAreaInset("survey") + (current ? `
+      <button type="button" class="gw-mini-btn" data-gw-field-open-survey="${esc(current.id)}">
+        Survey details <span data-survey-summary="${esc(current.id)}"></span>
+      </button>` : "");
     if (!rows.length) {
       return inset;
     }
@@ -865,6 +868,7 @@
               <span class="gw-field-row-main">
                 <span class="gw-field-row-title">${esc(survey.name || "Untitled survey")}</span>
                 <span class="gw-muted gw-field-row-sub">${esc(survey.description || surveySubtitle(survey))}</span>
+                <span data-survey-summary="${esc(survey.id)}"></span>
               </span>
               <span class="gw-field-row-actions">
                 <span class="gw-quest-pill">Joined</span>
@@ -1268,6 +1272,7 @@
   }
 
   function bind(root = document) {
+    window.GridWildSurveyProgress?.refresh();
     const target = root || document;
     if (target.dataset?.fieldSheetBound === "true") return;
     if (target.dataset) target.dataset.fieldSheetBound = "true";

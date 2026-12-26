@@ -103,16 +103,95 @@ dialog.gw-plan-preview {
   z-index: 6;
 }
 .gw-plan-place {
-  position: absolute;
-  left: 10px;
-  bottom: 14px;
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin: 0 4px 6px;
 }
-.gw-plan-place button {
+.gw-plan-place button,
+.gw-plan-library button {
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.gw-plan-place button[aria-pressed="true"],
+.gw-plan-library button[aria-pressed="true"],
+.gw-plan-place button:is([data-place="done"], [data-place="deselect"]) {
   color: #322316;
   background: #ffdf90;
   box-shadow: 0 2px 5px #261a1466;
+}
+.gw-plan-place [data-place="delete"] {
+  color: #ffb09c;
+}
+.gw-plan-preview [hidden],
+.gw-cd-previewing .gw-cd-left .gw-cd-tools,
+.gw-cd-previewing .gw-cd-left .gw-cd-section-title:has(+ .gw-cd-tools) {
+  display: none;
+}
+.gw-plan-library {
+  display: flex;
+  gap: 6px;
+  padding: 0 8px 6px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+.gw-plan-library button {
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+  border-radius: 14px;
+}
+.gw-plan-preview button:disabled {
+  opacity: 0.45;
+}
+.gw-plan-preview footer {
+  max-height: 38dvh;
+  overflow-y: auto;
+}
+.gw-plan-hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gw-plan-objects:empty {
+  display: none;
+}
+@media (max-width: 450px) {
+  .gw-plan-place button {
+    padding: 5px 8px;
+    font-size: 12px;
+    min-height: 38px;
+  }
+  .gw-plan-brush {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    margin-inline: 10px;
+  }
+  .gw-plan-brush [data-place="orbit"] {
+    grid-column: 4;
+  }
+  .gw-plan-library {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .gw-plan-library button {
+    padding: 2px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 510px) {
+  .gw-plan-preview footer {
+    max-height: 34dvh;
+  }
+  .gw-plan-place button {
+    min-height: 33px;
+  }
+  .gw-plan-library button {
+    display: flex;
+    gap: 3px;
+    padding: 2px 7px;
+  }
 }
 .gw-plan-place button:disabled {
   opacity: 0.5;
@@ -176,6 +255,10 @@ dialog.gw-plan-preview {
   line-height: 1;
   padding: 0;
   background: #231d16ee;
+}
+.gw-plan-controls [aria-pressed="true"] {
+  color: #302213;
+  background: #ffdf90;
 }
 .gw-plan-preview footer {
   min-width: 0;

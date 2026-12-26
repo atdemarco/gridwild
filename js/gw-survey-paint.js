@@ -295,7 +295,7 @@
       }
     };
   }
-  const api = { cells, loops, polygon, start };
+  const api = { cells, loops, polygon, start, limit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildSurveyPaint = api;
 })();

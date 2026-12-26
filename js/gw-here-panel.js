@@ -2388,8 +2388,8 @@
     loadHereElevationCache();
     const elevation = buildHereElevationModel(renderBounds, 0, cameraCell, null, terrain, true);
     const featureTier = HERE_3D_FEATURE_TIERS.close;
-    const features = window.GridWildHereFeatures.prepare(
-      { featureRenderBounds: renderBounds }, toGrid, area, rows
+    const prepare = items => window.GridWildHereFeatures.prepare(
+      { featureRenderBounds: renderBounds }, toGrid, area, items
     );
     const sky = hereCelestialState(new Date(), center);
     function build(osm) {
@@ -2408,11 +2408,11 @@
         layers: { buildings:true, roads:true, trails:true, parks:true, water:true },
         patches: [], questTarget: null, niches: []
       });
-      world.features = features;
+      world.features = prepare(rows);
       world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, center.lat, refineRoads);
       return world;
     }
-    return { area, build };
+    return { area, build, prepare };
   }
 
   function hereOverviewTilt(zoom) {

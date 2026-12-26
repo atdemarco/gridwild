@@ -749,6 +749,7 @@
   function selectEditableLayer(layer, kind, draftArray, index) {
     selectedLayer?.layer.unbindTooltip();
     selectedLayer = { layer, kind, draftArray, index };
+    preview?.refresh();
     pointEdit = null;
     updateTouch();
 
@@ -960,7 +961,6 @@
           setTool("select");
         break;
       case "layout":
-        preview?.close();
         brush?.layout();
         if (!touch.active && pointEdit) selectObject(item.kind, item.index);
         if (brush || touch.active || activeTool === "select") designerMap.dragging.enable();
@@ -985,9 +985,9 @@
         else setTool("select");
         break;
       case "locate":
-        preview?.close();
         setTool("select");
         selectObject(kind, index, true);
+        preview?.locate(designerMap.getCenter());
         break;
       case "edit":
         if (item.kind === "asset") showAssetEditModal(item.draftArray[item.index], item.index);
@@ -1617,7 +1617,6 @@
       saveStatus("Finish the shape or switch to Select before saving.");
       return;
     }
-    preview?.close();
     syncDraftFromForm();
     try {
       window.GridWildSurveyRules.validate(draft);
@@ -1925,6 +1924,10 @@
     }
     if (activeTool !== "path" || pts.length < 2) return;
 
+    addPath(pts);
+  }
+
+  function addPath(pts) {
     pushUndoState();
     const index = draft.geometries.paths.push(pts) - 1;
     drawingPoints = [];
@@ -1934,7 +1937,7 @@
     selectObject("path", index);
   }
 
-  function placeAssetAt(latlng) {
+  function placeAssetAt(latlng, model) {
     touch?.panel("map");
     setTool("select");
     const asset = {
@@ -1947,6 +1950,7 @@
     };
 
     pushUndoState();
+    if (model) Object.assign(asset, { type: model.type, icon: model.icon, name: model.name + " " + (draft.geometries.assets.length + 1) });
     draft.geometries.assets.push(asset);
     redrawSurveyDraft();
     refreshRightPanel();
@@ -2243,6 +2247,7 @@
   }
 
   function refreshRightPanel() {
+    preview?.refresh();
     const el = document.getElementById("gwCdReport");
     if (!el) return;
 
@@ -2650,31 +2655,39 @@
     if (!bounds.isValid()) bounds.extend(designerMap.getCenter());
     preview = window.GridWildSurveyPreview.open({
       root: designerRoot,
-      compact: touch?.active,
-      selectedAsset: selectedLayer?.kind === "asset" ? selectedLayer.index : null,
       bounds,
       layers: designerMapLayers,
       center: designerMap.getCenter(),
-      survey: draft,
+      get survey() { return draft; },
       label: getGeometryLabel,
-      onClose(item) {
+      get selected() {
+        if (!selectedLayer) return null;
+        const {kind,index,draftArray}=selectedLayer;
+        return {kind,index,points:kind==="asset"?null:getDraftPointsForEditable(kind,draftArray,index)};
+      },
+      undo:undoDesignerAction, redo:redoDesignerAction,
+      select:selectObject,
+      deselect:()=>setTool("select"),
+      edit:()=>touchAction("edit"),
+      remove:()=>deleteObject(selectedLayer.kind,selectedLayer.index),
+      asset:placeAssetAt,
+      move(location) {
+        beginPointEdit("move");
+        applyPointEdit(location);
+      },
+      commit(kind,points,item) {
+        if (!item) return kind==="path" ? addPath(points) : newArea(points);
+        pushUndoState();
+        if(item.kind==="boundary") setBoundaryPoints(points);
+        else draft.geometries[groupKey[item.kind]][item.index]=points;
+        redrawSurveyDraft();
+        refreshRightPanel();
+      },
+      onClose(focus) {
         preview = null;
-        if (!item) return;
         touch?.panel("map");
-        if (item.location) {
-          designerMap.panTo(item.location, { animate: false });
-          if (item.kind === "move") {
-            beginPointEdit("move");
-            applyPointEdit(item.location);
-          } else placeAssetAt(item.location);
-          return;
-        }
-        if (item.imported) {
-          designerMap.fitBounds(item.bounds.pad(0.25), { animate: false, maxZoom: 20 });
-          showDesignerToast("Imported outline · read-only");
-        } else {
-          selectObject(item.kind, item.index, true);
-        }
+        designerMap.invalidateSize({animate:false});
+        if (focus) designerMap.panTo(focus,{animate:false});
       }
     });
   }
@@ -2785,7 +2798,7 @@
         <main class="gw-cd-map">
         <button type="button" id="gwCdRepaint" hidden>Edit squares</button>
         <button type="button" id="gwCdJoin" class="gw-cd-btn" hidden>Join saved survey</button>
-        <button type="button" id="gwCdPreview" class="gw-cd-btn" aria-label="Preview survey in 3D" title="Preview survey in 3D">3D</button>
+        <button type="button" id="gwCdPreview" class="gw-cd-btn" aria-label="Edit survey in 3D" title="Edit survey in 3D">3D</button>
         <div id="gwSurveyDesignerMap"></div>
 
         <div class="gw-cd-map-note" id="gwCdMapNote">

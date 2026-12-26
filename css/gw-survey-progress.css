@@ -1,0 +1,121 @@
+.gw-survey-sampled {
+  pointer-events: none;
+}
+[data-survey-summary] {
+  display: block;
+  color: #95e2c7;
+  font-size: 12px;
+  line-height: 1.4;
+  margin-top: 4px;
+  white-space: normal;
+}
+[data-survey-progress] {
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid #d1b27355;
+  border-radius: 16px;
+  background: #1c1712bb;
+  color: #f6eaca;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.gw-coverage-heading,
+.gw-coverage-legend,
+.gw-coverage-groups details div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gw-coverage-heading {
+  font-size: 16px;
+  color: #ffe193;
+}
+.gw-coverage-heading b {
+  color: #76e7bf;
+  font-size: 19px;
+}
+[data-survey-progress] progress {
+  width: 100%;
+  accent-color: #76e7bf;
+  display: block;
+  height: 12px;
+  margin: 4px 0;
+}
+[data-survey-progress] canvas {
+  display: block;
+  width: 100%;
+  max-height: min(22vh, 200px);
+  object-fit: contain;
+  background: #15120f;
+  border-radius: 10px;
+  margin: 9px auto 5px;
+}
+.gw-coverage-legend {
+  font-size: 12px;
+  margin-bottom: 9px;
+}
+.gw-coverage-legend span:nth-child(-n + 2)::before {
+  display: inline-block;
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 5px;
+  background: #81735e;
+}
+.gw-coverage-legend span:first-child::before {
+  background: #76e7bf;
+}
+.gw-survey-info summary {
+  cursor: pointer;
+  color: #f6d797;
+  font-weight: bold;
+  padding: 9px 0;
+}
+.gw-coverage-groups details {
+  border-top: 1px solid #cfad7233;
+}
+.gw-coverage-groups details div {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.gw-coverage-groups strong {
+  font-size: 12px;
+  flex-shrink: 0;
+  max-width: 62%;
+  text-align: right;
+  color: #95e2c7;
+}
+[data-survey-progress] p {
+  color: #d4c8b4;
+  margin: 6px 0;
+  font-size: 12px;
+}
+[data-survey-progress] p:empty {
+  display: none;
+}
+[data-survey-progress] [role="status"] {
+  color: #f9dc8f;
+}
+.gw-coverage-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 9px;
+}
+.gw-coverage-controls .gw-quest-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px;
+  white-space: normal;
+  font-size: 13px;
+}
+.gw-coverage-controls button:disabled {
+  opacity: 0.6;
+}
+.gw-coverage-controls button[aria-pressed="true"] {
+  background: #164537;
+  color: #abf4d9;
+  border-color: #76e7bf;
+}

@@ -74,7 +74,7 @@
         if (assets >= 24) continue;
         const point = toGrid(row.point);
         if (!point || !box.contains([point.ix, point.iy])) continue;
-        surveys.push({ ...entry, point, icon: String(asset.icon || "📍").slice(0, 12),
+        surveys.push({ ...entry, point, type:asset.type, icon: String(asset.icon || "📍").slice(0, 12),
           stroke: color(asset.color, "#f0d18a") });
         assets++;
         continue;
@@ -116,12 +116,13 @@
         weight: Math.min(5, Math.max(1, Number(style.weight) || 2)) });
       shapes++;
     }
-    return { paths, surveys, render, preview: !!draftRows,
+    const coverage = draftRows ? [] : window.GridWildSurveyProgress?.inView(bounds) || [];
+    return { paths, surveys, coverage, render, preview: !!draftRows,
       limited: limited || !!draftRows && surveys.length < draftRows.length };
   }
 
   function render({ project, terrainZAt, hit, esc, w, h, reserve }) {
-    const at = p => project(p.ix, p.iy, terrainZAt(p.ix, p.iy, 0.44));
+    const at = p => project(p.ix, p.iy, terrainZAt(p.ix, p.iy, this.preview ? 0 : 0.44));
     const xy = p => p.x.toFixed(1) + " " + p.y.toFixed(1);
     const visible = p => p.x >= -14 && p.y >= -14 && p.x <= w + 14 && p.y <= h + 14;
     const line = parts => parts.map(({ a, b }) => {
@@ -131,12 +132,25 @@
       return "M" + xy(start) + "L" + xy(end);
     }).join("");
     let ground = "", pins = "";
+    if (this.coverage?.length) {
+      const corner = (ix, iy) => xy(at({ ix, iy }));
+      const d = this.coverage.map(([x, y]) =>
+        "M" + corner(x, y) + "L" + corner(x + 1, y) + "L" + corner(x + 1, y + 1) + "L" + corner(x, y + 1) + "Z"
+      ).join("");
+      ground += `<path data-layer="survey-coverage" pointer-events="none" d="${d}" fill="#23e7ac" fill-opacity=".44" stroke="#105a4b" stroke-width="1"/>`;
+    }
     this.surveys.forEach((row, index) => {
       const group = `<g data-layer="survey-${row.kind}"${hit("survey", index)} aria-label="${esc(row.title)}">`;
       if (row.point) {
-        const p = at(row.point);
+        const { ix, iy } = row.point;
+        const z = terrainZAt(ix, iy);
+        const p = project(ix, iy, z);
         if (!visible(p)) return;
         reserve?.(p.x, p.y, 12, 12);
+        if (window.GridWildSurveyModels && !row.editor?.imported && (this.preview || p.scale >= 4)) {
+          pins += group + window.GridWildSurveyModels.station(row, p, project, z) + "</g>";
+          return;
+        }
         pins += group + `<circle cx="${p.x}" cy="${p.y}" r="10" fill="#282019" stroke="${row.stroke}" stroke-width="2"/>
           <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" font-size="11" fill="#fff2da">${esc(row.icon)}</text></g>`;
         return;

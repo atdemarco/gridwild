@@ -160,5 +160,5 @@
   }
   const api = { validate, validateGeometry, snapshot, dateMatches, taxonMatches, orders };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else window.GridWildSurveyRules = api;
+  else globalThis.GridWildSurveyRules = api;
 })();

@@ -2657,6 +2657,7 @@
         <span class="gw-quest-pill" style="margin-left:6px;">${esc(visibilityLabel)}</span>
       </div>
 
+      ${saved?`<div data-survey-progress="${esc(surveyId)}"></div><details><summary>Survey anatomy</summary>`:""}
       <div class="gw-quest-status-grid">
         ${anatomy
           .map(
@@ -2670,7 +2671,7 @@
           .join("")}
       </div>
 
-      ${saved?`<div class="gw-quest-modal-subtitle">${esc(surveySummary(c))}</div>
+      ${saved?`</details><div class="gw-quest-modal-subtitle">${esc(surveySummary(c))}</div>
         <div class="gw-quest-actions">
           <button class="gw-quest-btn secondary" id="gwSurveyInfoJoin">${window.GridWildSurveyLayer.isJoined(surveyId)?"Leave":"Join"}</button>
           <button class="gw-quest-btn primary" id="gwSurveyGenerate">Generate quest</button>
@@ -2705,6 +2706,7 @@
     };
 
     root.classList.add("gw-survey-info");
+    window.GridWildSurveyProgress?.refresh();
     root.querySelector("#gwSurveyInfoClose").onclick = () => root.remove();
     root.querySelector("#gwSurveyGenerate")?.addEventListener("click",e=>generateSurveyQuest(c,e.currentTarget));
     root.querySelector("#gwSurveyInfoJoin")?.addEventListener("click",async e=>{
@@ -2793,6 +2795,7 @@
                 <span class="gw-muted" style="display:block;font-size:11px;overflow:hidden;text-overflow:ellipsis;">
                   ${esc(c.description || "No description yet.")}
                 </span>
+                <span data-survey-summary="${esc(c.id)}"></span>
               </span>
 
               <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
@@ -2838,6 +2841,7 @@
     };
 
     root.classList.add("gw-survey-explorer");
+    window.GridWildSurveyProgress?.refresh();
     root.querySelector("#gwSurveyExplorerClose").onclick = () => root.remove();
     root.querySelectorAll("[data-survey-resume]").forEach((btn) => {
       btn.onclick = () => {
