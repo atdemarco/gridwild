@@ -18,6 +18,7 @@
       vertex = -1,
       orbit = false;
     let frame, overlay, projection, rows, origin, screen, stroke, model, mesh;
+    let segments, mapData;
     const undo = [],
       redo = [];
     const painting = () => mode === "paint" || mode === "erase";
@@ -39,6 +40,8 @@
       (el) => !el.matches(".gw-cd-map") && !el.inert
     );
     function begin(next, existing = null) {
+      segments?.destroy();
+      segments = null;
       item = existing;
       mode = next;
       orbit = false;
@@ -50,6 +53,17 @@
       model = window.GridWildSurveyModels.library[0];
       for (const el of outside) el.inert = !!mode;
       find("[data-back]").disabled = !!mode;
+      if (mode === "segments") {
+        segments = window.GridWildSurveySegments.picker(
+          find("footer"),
+          editor.survey.geometries.paths,
+          (parts) => {
+            begin(parts.length ? "" : "path");
+            if (parts.length) editor.addSegments(parts);
+          }
+        );
+        segments.setFeatures(...mapData);
+      }
       refresh();
     }
     function choose(entry) {
@@ -97,6 +111,7 @@
         }
         return;
       }
+      if (mode === "path" && !item && !points.length) button("segments", "Map segments");
       if (painting()) {
         button("paint", "Paint", !orbit && mode === "paint");
         button("erase", "Erase", !orbit && mode === "erase");
@@ -170,6 +185,7 @@
             selected
           );
         case "move":
+        case "segments":
         case "path":
         case "outline":
           return begin(k);
@@ -226,6 +242,7 @@
     }
     const pair = (p) => p.x.toFixed(2) + "," + p.y.toFixed(2);
     function render(svg, world, project, scale) {
+      if (segments) return segments.render3d(svg, world, project, scale);
       if (!drawing()) return;
       const bounds = world.renderBounds;
       mesh = {
@@ -378,6 +395,13 @@
       schedule();
     }
     return {
+      get segments() {
+        return segments;
+      },
+      mapData(...args) {
+        mapData = args;
+        segments?.setFeatures(...args);
+      },
       update,
       render,
       choose,
@@ -400,6 +424,7 @@
         begin("");
       },
       destroy() {
+        segments?.destroy();
         cancelAnimationFrame(frame);
         for (const el of outside) el.inert = false;
       }

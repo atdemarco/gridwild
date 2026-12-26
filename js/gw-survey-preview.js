@@ -218,6 +218,7 @@
       const matrix = svg?.getScreenCTM();
       if (!scene || !matrix) return;
       const p = new window.DOMPoint(x, y).matrixTransform(matrix.inverse());
+      if (!centering && tools.segments) return tools.segments.pick(p);
       if (centering || tools.active) {
         const { world, view } = scene;
         const { project } = window.GridWildHereSvg.projection(world, view);
@@ -445,6 +446,7 @@
       source = here.surveyScene(focus, Math.max(21, Math.ceil(extent + 5)), rows);
       scene = { world: source.build(null) };
       loading = true;
+      tools.mapData(null, source.area, "Loading mapped sections…");
       refresh();
       Promise.resolve(window.GridWildOsmFeaturesLayer?.readPlanningFeatures?.(source.area))
         .catch(() => null)
@@ -452,6 +454,11 @@
           if (closed || rev !== revision) return;
           loading = false;
           noMap = !features;
+          tools.mapData(
+            features,
+            source.area,
+            features ? "" : "Map detail unavailable. Try drawing by hand."
+          );
           if (features) scene.world = source.build(features);
           refresh();
         });

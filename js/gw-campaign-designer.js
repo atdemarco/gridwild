@@ -19,6 +19,7 @@
   let touch = null;
   let preview = null;
   let brush = null;
+  let segments = null;
   const paint = window.GridWildSurveyPaint;
   // Keep the shared geometry reader and pending saves available in outline mode.
   // This switch is per page so a field test can't change another device's settings.
@@ -884,6 +885,8 @@
     if (designerRoot && editing) updateSaveButton();
     const previewButton = designerRoot?.querySelector("#gwCdPreview");
     if (previewButton) previewButton.hidden = outlineOnly || !!pointEdit || activeTool !== "select";
+    const mapped = designerRoot?.querySelector("#gwCdSegments");
+    if (mapped) mapped.hidden = outlineOnly || !!segments || activeTool !== "path" || !!drawingPoints.length;
     const { kind, index, draftArray } = selectedLayer || {};
     const points =
       kind && kind !== "asset" ? getDraftPointsForEditable(kind, draftArray, index) : [];
@@ -963,7 +966,7 @@
       case "layout":
         brush?.layout();
         if (!touch.active && pointEdit) selectObject(item.kind, item.index);
-        if (brush || touch.active || activeTool === "select") designerMap.dragging.enable();
+        if (brush || segments || touch.active || activeTool === "select") designerMap.dragging.enable();
         else designerMap.dragging.disable();
         vertexHandles.forEach((h) => h.setRadius(touch.active ? 12 : 7));
         updateTouch();
@@ -1841,6 +1844,7 @@
 
   function handleDesignerMapClick(evt) {
     if (!designerMap || brush) return;
+    if (segments) return segments.pick(evt.containerPoint);
 
     if (pointEdit) return applyPointEdit(evt.latlng);
     if (activeTool === "select") {
@@ -1928,8 +1932,23 @@
   }
 
   function addPath(pts) {
+    addSurveyPaths([{ points: pts }]);
+  }
+
+  function addSurveyPaths(parts) {
+    if (!parts.length) return;
     pushUndoState();
-    const index = draft.geometries.paths.push(pts) - 1;
+    const index = draft.geometries.paths.length;
+    const used = new Set(draft.geometries.labels.paths);
+    for (const { points, name } of parts) {
+      const i = draft.geometries.paths.push(points) - 1;
+      if (name) {
+        let label = name;
+        for (let n = 2; used.has(label); n++) label = name + " · " + n;
+        used.add(label);
+        setGeometryLabel("path", i, label);
+      }
+    }
     drawingPoints = [];
     setTool("select");
     redrawSurveyDraft();
@@ -2000,6 +2019,8 @@
   }
 
   function setTool(tool) {
+    segments?.destroy();
+    segments = null;
     activeTool = tool;
     pointEdit = null;
     selectedLayer?.layer.unbindTooltip();
@@ -2491,6 +2512,8 @@
   }
 
   function close() {
+    segments?.destroy();
+    segments = null;
     brush?.destroy();
     brush = null;
     preview?.close();
@@ -2671,6 +2694,7 @@
       edit:()=>touchAction("edit"),
       remove:()=>deleteObject(selectedLayer.kind,selectedLayer.index),
       asset:placeAssetAt,
+      addSegments: addSurveyPaths,
       move(location) {
         beginPointEdit("move");
         applyPointEdit(location);
@@ -2797,6 +2821,7 @@
 
         <main class="gw-cd-map">
         <button type="button" id="gwCdRepaint" hidden>Edit squares</button>
+        <button type="button" id="gwCdSegments" class="gw-cd-btn" hidden>Map segments</button>
         <button type="button" id="gwCdJoin" class="gw-cd-btn" hidden>Join saved survey</button>
         <button type="button" id="gwCdPreview" class="gw-cd-btn" aria-label="Edit survey in 3D" title="Edit survey in 3D">3D</button>
         <div id="gwSurveyDesignerMap"></div>
@@ -2855,6 +2880,14 @@
       };
     });
     onClick("#gwCdRepaint", () => touchAction("repaint"));
+    onClick("#gwCdSegments", () => {
+      if (segments || activeTool !== "path" || drawingPoints.length) return;
+      segments = window.GridWildSurveySegments.open2d(designerRoot, designerMap, draft.geometries.paths, parts => {
+        if (parts.length) addSurveyPaths(parts);
+        else setTool("path");
+      });
+      updateTouch();
+    });
 
     onClick("#gwCdUndo", undoDesignerAction);
     onClick("#gwCdRedo", redoDesignerAction);

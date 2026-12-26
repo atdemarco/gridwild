@@ -29,6 +29,7 @@
     "test:survey": "node --test scripts/test-survey-drafts.js scripts/test-survey-quests.js scripts/test-survey-progress.js",
     "test:survey:progress": "node scripts/test-survey-designer-browser.js --progress",
     "test:survey:world": "node scripts/test-survey-designer-browser.js --world --mobile && node scripts/test-survey-designer-browser.js --world --svg",
+    "test:survey:segments": "node scripts/test-survey-designer-browser.js --segments --mobile && node scripts/test-survey-designer-browser.js --segments --svg",
     "test:survey:lifecycle": "node scripts/test-survey-designer-browser.js --lifecycle",
     "test:survey:field": "node scripts/test-survey-designer-browser.js --field",
     "test:survey:preview": "node scripts/test-survey-designer-browser.js --preview",

@@ -1,0 +1,92 @@
+.gw-cd-map #gwCdSegments:not([hidden]),
+.gw-cd-map > .gw-map-segments {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+}
+.gw-cd-map #gwCdSegments:not([hidden]) {
+  width: max-content;
+  background: #292017;
+  color: #ffe09b;
+  border: 1px solid #d2a755;
+  box-shadow: 0 3px 9px #190f0b63;
+  min-height: 42px;
+  padding: 8px 16px;
+}
+.gw-picking-segments #gwCdMapNote,
+.gw-picking-segments .gw-cd-dock,
+.gw-cd-previewing .gw-cd-map > #gwCdSegments {
+  display: none;
+}
+.gw-cd-compact.gw-picking-segments .gw-cd-map {
+  grid-area: 2/1/-1/-1;
+}
+.gw-segment-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+.gw-map-segments {
+  color: #fff0cb;
+  text-align: center;
+  font:
+    600 13px/1.35 system-ui,
+    sans-serif;
+  min-width: 0;
+}
+.gw-cd-map > .gw-map-segments {
+  width: min(calc(100% - 16px), 410px);
+  box-sizing: border-box;
+  padding: 9px;
+  background: #291f17f7;
+  border: 1px solid #d3ad6b99;
+  border-radius: 18px;
+  box-shadow: 0 4px 12px #190e0540;
+}
+.gw-map-segments output {
+  display: block;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gw-map-segments .gw-segment-controls,
+.gw-segment-choices:not(:empty) {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  justify-content: center;
+}
+.gw-map-segments .gw-segment-choices:not(:empty) {
+  overflow-x: auto;
+  justify-content: flex-start;
+  padding: 0 8px;
+}
+.gw-map-segments button {
+  padding: 7px 13px;
+  min-height: 40px;
+  background: #453726;
+  border: 1px solid #cda86173;
+  font:
+    700 13px system-ui,
+    sans-serif;
+  color: #f6dcab;
+  cursor: pointer;
+  border-radius: 25px;
+  white-space: nowrap;
+}
+.gw-map-segments [data-segment="add"] {
+  background: #ffdf90;
+  color: #352412;
+}
+.gw-map-segments button:disabled {
+  opacity: 0.52;
+}
+.gw-plan-preview footer:has(.gw-map-segments) > :not(.gw-map-segments) {
+  display: none;
+}

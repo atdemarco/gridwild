@@ -98,6 +98,13 @@ async function main() {
       await page.waitForSelector("#gwHereImmersiveViewport");
       await page.waitForTimeout(450);
     }
+    if (process.argv.includes("--segments")) {
+      mode = "ok";
+      await enter(false, process.argv.includes("--svg") ? "/?here3d=svg" : "");
+      await require("./survey-segments-browser")(page, requests, mobile);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (world) {
       mode = "ok";
       await enter(false,process.argv.includes("--svg")?"/?here3d=svg":"");
