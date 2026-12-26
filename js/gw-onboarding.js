@@ -5,74 +5,107 @@
 (function () {
   const STORAGE_KEY = "gw_onboarded_v1";
 
-  const tourTargets = [
-    {
-      selector: "#recenterFab",
-      title: "Recenter GPS",
-      body: "Tap this to jump back to your current position. The small badge shows GPS health while you explore.",
-      arrow: "top-right"
-    },
-    {
-      selector: "#gwLocationPickerBtn",
-      title: "GridWild Tool Wheel",
-      body: "Swipe up or down to spin the wheel. Tap a nearby icon to center it, then tap again to use it. The location pin takes you to coordinates or a saved place.",
-      arrow: "top-left"
-    },
-    {
-      selector: "#legendPill",
-      title: "Map controls",
-      body: "Center the sliders and tap to open Settings. Here you can change layers, heat, fog and life groups.",
-      arrow: "top-left"
-    },
-    {
-      selector: "#gwHudCompactLegend",
-      title: "Change lens",
-      body: "This compact colormap shows the active ecological lens. Tap it to open the Lens picker and change how the overlay is colored.",
-      arrow: "top-left"
-    },
-    {
-      selector: "#gwHudGeometryToggle",
-      title: "Filter life groups",
-      body: "Choose the cube on the wheel to open Layers. Tap a life group to filter the overlay.",
-      arrow: "top-left"
-    },
-    {
-      selector: "#map",
-      title: "Your living grid",
-      body: "Each square is a patch of nearby nature. Move through the grid, reveal fog, and use observations to make places permanent.",
-      arrow: "center"
-    },
-    {
-      selector: "#btnInfo",
-      title: "Field context",
-      body: "Field manages niches, patches, joined surveys, and the Center Square readout.",
-      arrow: "bottom-left"
-    },
-    {
-      selector: "#btnCamera",
-      title: "Capture a find",
-      body: "Use the camera button to start a draft observation, edit the photo, and send it toward iNaturalist.",
-      arrow: "bottom-center"
-    },
-    {
-      selector: "#btnCommunity",
-      title: "Explore together",
-      body: "Party opens shared exploration tools: live parties, routes, evidence, recaps, and group survey workflows.",
-      arrow: "bottom-right"
-    },
-    {
-      selector: "#btnQuest",
-      title: "Take quests",
-      body: "Quest opens daily prompts, current quests, archives, and survey-linked challenges that give direction to a walk.",
-      arrow: "bottom-right"
-    },
-    {
-      selector: "#btnMe",
-      title: "Your explorer",
-      body: "Me holds your account, character, achievements, inventory, playlists, and progress across GridWild.",
-      arrow: "bottom-left"
-    }
-  ];
+  function tourTargets() {
+    const three = window.GridWildHerePanel?.isImmersed?.();
+    return [
+      {
+        selector: "#gwHudCompactLegend",
+        title: "Change the lens",
+        body: "Tap the color bar to change what each grid square shows. Try Seasonal Pulse to see when people record the most sightings."
+      },
+      {
+        selector: ".gw-inbox-wallet",
+        title: "Inbox and WildPoints",
+        body: "Tap the envelope to read messages and invitations. Tap the leaves beside it to spend WildPoints in the store."
+      },
+      {
+        selector: "#recenterFab",
+        title: "Find yourself",
+        body: "Tap the crosshair to follow your location. Tap again to switch between close and wide views. The badge shows GPS accuracy."
+      },
+      {
+        selector: ".gw-tool-wheel",
+        title: "Spin the Tool Wheel",
+        body: "Swipe up or down, or scroll with a mouse. Tap an icon to bring it to the center, then tap the centered icon to use it."
+      },
+      {
+        selector: "#legendPill",
+        title: "Settings and help",
+        body: "Tap the sliders for Layer controls. The question marks explain each option. Replay this tour under Help."
+      },
+      {
+        selector: "#gwHudViewSwitch",
+        title: three ? "Return to 2D" : "Explore in 3D",
+        body: three
+          ? "Tap 2D for the overhead map. In 3D, drag to look around, pinch to zoom or drag with two fingers to move away."
+          : "Tap 3D for a ground view. Drag to look around, pinch to zoom or drag with two fingers to move away. Tap 2D to return."
+      },
+      {
+        selector: "#gwLocationPickerBtn",
+        title: "Jump to a place",
+        body: "Use the pin to enter coordinates, save a favorite location or return to a place you’ve saved."
+      },
+      {
+        selector: "#gwHudGeometryToggle",
+        title: "Filter the map",
+        body: "Tap the cube to open Layers. Choose a life group, such as plants or insects, to narrow the map to that group."
+      },
+      {
+        selector: "#gwFieldGuideBookBtn",
+        title: "Fieldmark Book",
+        body: "Open the book to look up a feature you noticed, like a leaf edge or wing shape, and compare examples."
+      },
+      {
+        selector: "#gwHudInvestigateBtn",
+        title: "Investigate Here",
+        body: "Open Here to see what people have recorded in this area. Discover nearby suggests genera missing from your saved sightings."
+      },
+      {
+        selector: "#gwHudSelectTool",
+        title: "Select squares",
+        body: three
+          ? "Use Paint and Erase to choose squares, then tap Done to inspect them in Here. Tap the hand to clear your selection."
+          : "Drag across the map to select a rectangle of squares. Open Here to explore it, or tap the hand to clear your selection."
+      },
+      {
+        selector: "#gwOverviewShell",
+        title: "Field Map",
+        body: three
+          ? "The cone shows where you’re looking. Drag it to explore another spot or tap the inset for a larger map."
+          : "The blue rectangle shows your current view. Drag the inset to move the main map or tap it to expand."
+      },
+      {
+        selector: "#gwConnectionButton",
+        title: "Check your connection",
+        body: "Tap the status light to check offline readiness, save a map area or see whether an update is waiting."
+      },
+      {
+        selector: "#btnMe",
+        title: "Me",
+        body: "Edit your explorer, link iNaturalist and track your field discoveries and lessons in My Knowledge."
+      },
+      {
+        selector: "#btnInfo",
+        title: "Field",
+        body: "Explore patches, niches and surveys. Choose Survey Builder to start designing a survey in your current map view."
+      },
+      {
+        selector: "#btnCamera",
+        title: "Record a find",
+        body: "Take a photo, check the location and add notes. Save a draft for later or submit it to iNaturalist."
+      },
+      {
+        selector: "#btnCommunity",
+        title: "Party",
+        body: "Start a private walk for yourself or invite friends to explore together. Return here for the walk recap."
+      },
+      {
+        selector: "#btnQuest",
+        title: "Quest",
+        body: "Generate a quest, check your active target or choose Explore Surveys to join a survey."
+      }
+    ];
+  }
 
   const splashCards = [
     {
@@ -237,78 +270,86 @@
         border: 1px solid rgba(255,255,255,0.18);
       }
 
-      .gw-tour-layer {
+      dialog.gw-tour-layer {
         position: fixed;
         inset: 0;
-        z-index: 99998;
-        pointer-events: none;
+        margin: 0;
+        border: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        background: transparent;
+        overflow: hidden;
+        overscroll-behavior: contain;
         font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       }
-
-      .gw-tour-shade {
-        position: absolute;
-        inset: 0;
-        background: rgba(5, 10, 7, 0.58);
-      }
-
+      .gw-tour-layer::backdrop { background: transparent; }
       .gw-tour-spotlight {
         position: absolute;
-        border: 3px solid #ffe082;
-        border-radius: 999px;
-        box-shadow:
-          0 0 0 9999px rgba(5, 10, 7, 0.58),
-          0 0 22px rgba(255, 224, 130, 0.9);
-        transition: all 260ms ease;
-      }
-
-      .gw-tour-card {
-        position: absolute;
-        left: 16px;
-        right: 16px;
-        bottom: 96px;
-        pointer-events: auto;
-        border-radius: 22px;
-        padding: 18px;
-        color: #fff7df;
-        background: linear-gradient(180deg, rgba(43, 61, 38, 0.98), rgba(21, 31, 23, 0.98));
-        border: 2px solid rgba(240, 207, 132, 0.72);
-        box-shadow: 0 18px 60px rgba(0,0,0,0.45);
-      }
-
-      .gw-tour-title {
-        font-size: 22px;
-        font-weight: 900;
-        color: #ffe7a3;
-        margin: 0 0 7px;
-      }
-
-      .gw-tour-body {
-        font-size: 16px;
-        line-height: 1.36;
-        margin: 0 0 14px;
-      }
-
-      .gw-tour-arrow {
-        position: absolute;
-        z-index: 100000;
-        color: #ffe082;
-        font-size: 42px;
-        font-weight: 900;
-        text-shadow: 0 4px 12px rgba(0,0,0,0.55);
-        animation: gwBounce 0.9s infinite;
+        box-sizing: border-box;
+        border: 2px solid #ffe29b;
+        border-radius: 20px;
+        box-shadow: 0 0 0 200vmax #100c09b8, 0 0 16px #ffcd6873;
         pointer-events: none;
       }
-
-      @keyframes gwBounce {
-        0%, 100% { transform: translateY(0); }
-        50% { transform: translateY(-10px); }
+      .gw-tour-card {
+        position: absolute;
+        box-sizing: border-box;
+        border-radius: 18px;
+        color: #fff7df;
+        background: linear-gradient(150deg, #3d2e1f, #201914 75%);
+        border: 1px solid #d5ae70;
+        box-shadow: 0 12px 35px #120b0766;
       }
-
+      .gw-tour-card::before {
+        content: "";
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        border: solid #d5ae70;
+        border-width: 1px 0 0 1px;
+        background: #372a1d;
+        left: var(--tip-x);
+        top: var(--tip-y);
+        transform: translate(-50%, -50%) rotate(var(--turn));
+      }
+      .gw-tour-content {
+        padding: 15px;
+        box-sizing: border-box;
+        overflow: auto;
+        max-height: var(--room);
+      }
       .gw-tour-progress {
-        font-size: 13px;
-        opacity: 0.82;
-        margin-bottom: 10px;
+        color: #e5c58e;
+        font-size: 11px;
+        font-weight: 750;
+        letter-spacing: .09em;
+        text-transform: uppercase;
       }
+      .gw-tour-title {
+        font-size: 20px;
+        font-weight: 850;
+        color: #ffe7a3;
+        margin: 4px 0 6px;
+      }
+      .gw-tour-body {
+        font-size: 15px;
+        line-height: 1.4;
+        margin: 0 0 14px;
+      }
+      .gw-tour-card .gw-onboard-actions { gap: 6px; }
+      .gw-tour-card .gw-onboard-btn {
+        padding: 8px 11px;
+        min-height: 42px;
+        font-size: 14px;
+        box-shadow: none;
+      }
+      .gw-tour-card .gw-onboard-btn.primary { color: #2a1c10; }
+      .gw-tour-card .gw-onboard-btn:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+      .gw-tour-card .gw-onboard-btn[hidden] { display: none; }
+      body:has(.gw-tour-layer) .gw-tool-wheel.is-idle > button { opacity: var(--tool-opacity); }
     `;
     document.head.appendChild(style);
   }
@@ -352,7 +393,7 @@
         render();
       } else {
         root.remove();
-        launchTour();
+        launchTour({ onboarding: true });
       }
     }
 
@@ -560,135 +601,156 @@
     render();
   }
 
-  function getTargetRect(selector) {
-    const el = document.querySelector(selector);
-    if (!el) return null;
-
-    if (el.closest(".gw-tool-wheel")) {
-      el.dispatchEvent(new CustomEvent("gwTourHighlight", { bubbles: true }));
-    }
-    const r = el.getBoundingClientRect();
-
-    if (r.width < 2 || r.height < 2) return null;
-
-    return {
-      x: r.left,
-      y: r.top,
-      w: r.width,
-      h: r.height
-    };
-  }
-
-  function launchTour() {
+  function launchTour({ onboarding = false } = {}) {
+    if (document.querySelector(".gw-tour-layer")) return;
     injectStyles();
+    window.GridWildSheets?.closeAll();
+    window.GridWildHudGeometryFoldout?.apply(false);
+    document.querySelector("#gwOverviewShell.is-expanded .gw-overview-minimize")?.click();
 
-    let idx = 0;
-
-    const layer = makeEl("div", "gw-tour-layer");
+    const previousTool = document.querySelector(".gw-tool-wheel .is-centered");
+    const layer = makeEl("dialog", "gw-tour-layer");
+    layer.setAttribute("aria-label", "Control tour");
     layer.innerHTML = `
-      <div class="gw-tour-shade"></div>
-      <div class="gw-tour-spotlight"></div>
-      <div class="gw-tour-arrow">↓</div>
+      <div class="gw-tour-spotlight" aria-hidden="true"></div>
       <div class="gw-tour-card">
-        <div class="gw-tour-progress"></div>
-        <div class="gw-tour-title"></div>
-        <div class="gw-tour-body"></div>
-        <div class="gw-onboard-actions">
-          <button class="gw-onboard-btn secondary" id="gwTourSkip">Skip</button>
-          <button class="gw-onboard-btn primary" id="gwTourNext">Next</button>
+        <div class="gw-tour-content">
+          <div aria-live="polite" aria-atomic="true">
+            <div class="gw-tour-progress"></div>
+            <h2 class="gw-tour-title"></h2>
+            <p class="gw-tour-body"></p>
+          </div>
+          <div class="gw-onboard-actions">
+            <button class="gw-onboard-btn secondary" id="gwTourSkip">Skip</button>
+            <button class="gw-onboard-btn secondary" id="gwTourBack">Back</button>
+            <button class="gw-onboard-btn primary" autofocus id="gwTourNext">Next</button>
+          </div>
         </div>
-      </div>
-    `;
-
+      </div>`;
     document.body.appendChild(layer);
+    const find = (selector) => layer.querySelector(selector);
+    const spotlight = find(".gw-tour-spotlight");
+    const card = find(".gw-tour-card");
+    const next = find("#gwTourNext");
+    const back = find("#gwTourBack");
+    const steps = tourTargets();
+    let current = null;
+    const observer = new ResizeObserver(position);
+    const wheel = document.querySelector(".gw-tool-wheel");
+    const tools = new MutationObserver(() => render(0));
+    if (wheel) tools.observe(wheel, { childList: true });
 
-    const spotlight = layer.querySelector(".gw-tour-spotlight");
-    const arrow = layer.querySelector(".gw-tour-arrow");
-    const title = layer.querySelector(".gw-tour-title");
-    const body = layer.querySelector(".gw-tour-body");
-    const progress = layer.querySelector(".gw-tour-progress");
-    const next = layer.querySelector("#gwTourNext");
-    const skip = layer.querySelector("#gwTourSkip");
-
-    function render() {
-      const step = tourTargets[idx];
-      const rect = getTargetRect(step.selector) || fallbackRect(step.arrow);
-
-      const pad = step.selector === "#map" ? 24 : 12;
-      const size = Math.max(rect.w, rect.h) + pad * 2;
-
-      spotlight.style.left = `${rect.x + rect.w / 2 - size / 2}px`;
-      spotlight.style.top = `${rect.y + rect.h / 2 - size / 2}px`;
-      spotlight.style.width = `${size}px`;
-      spotlight.style.height = `${size}px`;
-
-      positionArrow(rect, step.arrow);
-
-      progress.textContent = `Step ${idx + 1} of ${tourTargets.length}`;
-      title.textContent = step.title;
-      body.textContent = step.body;
-      next.textContent = idx === tourTargets.length - 1 ? "Finish" : "Next";
+    function centerTool(el) {
+      if (el?.matches(".gw-tool-wheel > button"))
+        el.dispatchEvent(new CustomEvent("gwTourHighlight", { bubbles: true }));
     }
 
-    function fallbackRect(where) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-
-      if (where === "top-right") return { x: w - 78, y: 16, w: 56, h: 56 };
-      if (where === "top-left") return { x: 16, y: 16, w: 88, h: 38 };
-      if (where === "bottom-left") return { x: 18, y: h - 88, w: 64, h: 64 };
-      if (where === "bottom-center") return { x: w / 2 - 32, y: h - 88, w: 64, h: 64 };
-      if (where === "bottom-right") return { x: w - 82, y: h - 88, w: 64, h: 64 };
-
-      return { x: w / 2 - 50, y: h / 2 - 50, w: 100, h: 100 };
+    function render(delta) {
+      // The Here tools load after the map. Only list available controls, including
+      // wheel icons that are temporarily hidden on the back of the drum.
+      const available = steps.filter(({ selector }) => {
+        const el = document.querySelector(selector);
+        return (
+          el?.getClientRects().length &&
+          (el.matches(".gw-tool-wheel > button") ||
+            window.getComputedStyle(el).visibility === "visible")
+        );
+      });
+      const index = Math.max(0, available.indexOf(current)) + delta;
+      current = available[index];
+      if (!current) return finish();
+      const el = document.querySelector(current.selector);
+      centerTool(el);
+      spotlight.dataset.target = current.selector;
+      find(".gw-tour-progress").textContent = `Control tour · ${index + 1} of ${available.length}`;
+      find(".gw-tour-title").textContent = current.title;
+      find(".gw-tour-body").textContent = current.body;
+      find(".gw-tour-content").scrollTop = 0;
+      next.textContent = index === available.length - 1 ? "Finish" : "Next";
+      back.hidden = index === 0;
+      observer.disconnect();
+      observer.observe(el);
+      observer.observe(layer);
+      position();
     }
 
-    function positionArrow(rect, where) {
-      const cx = rect.x + rect.w / 2;
-      const cy = rect.y + rect.h / 2;
+    function position() {
+      if (!layer.open || !current) return;
+      const el = document.querySelector(current.selector);
+      if (!el?.getClientRects().length) return render(0);
+      const rect = el.getBoundingClientRect();
+      const w = layer.clientWidth,
+        h = layer.clientHeight;
+      const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
+      const x = rect.left + rect.width / 2,
+        y = rect.top + rect.height / 2;
+      const left = Math.max(2, rect.left - 5),
+        right = Math.min(w - 2, rect.right + 5);
+      const top = Math.max(2, rect.top - 5),
+        bottom = Math.min(h - 2, rect.bottom + 5);
+      Object.assign(spotlight.style, {
+        left: left + "px",
+        top: top + "px",
+        width: right - left + "px",
+        height: bottom - top + "px",
+        borderRadius: el.closest(".gw-tool-wheel") || el.id === "btnCamera" ? "99px" : "18px"
+      });
 
-      arrow.textContent = "↓";
-
-      if (where === "top-right") {
-        arrow.style.left = `${cx - 14}px`;
-        arrow.style.top = `${rect.y + rect.h + 18}px`;
-        arrow.textContent = "↑";
-      } else if (where === "top-left") {
-        arrow.style.left = `${cx - 14}px`;
-        arrow.style.top = `${rect.y + rect.h + 18}px`;
-        arrow.textContent = "↑";
-      } else if (where === "bottom-center" || where === "bottom-right" || where === "bottom-left") {
-        arrow.style.left = `${cx - 14}px`;
-        arrow.style.top = `${rect.y - 52}px`;
-        arrow.textContent = "↓";
-      } else {
-        arrow.style.left = `${cx - 18}px`;
-        arrow.style.top = `${cy - 90}px`;
-        arrow.textContent = "↓";
-      }
+      const gap = 18,
+        edge = 10;
+      const horizontal = Math.max(left, w - right) - gap - edge;
+      const vertical = Math.max(top, h - bottom) - gap - edge;
+      const beside = horizontal >= 200 && (el.closest(".gw-tool-wheel") || vertical < 240);
+      card.style.width = Math.min(336, beside ? horizontal : w - edge * 2) + "px";
+      card.style.setProperty("--room", (beside ? h - edge * 2 : vertical) - 2 + "px");
+      const cw = card.offsetWidth,
+        ch = card.offsetHeight;
+      const onRight = w - right >= left,
+        below = h - bottom >= top;
+      const cx = beside
+        ? onRight
+          ? right + gap
+          : left - gap - cw
+        : clamp(x - cw / 2, edge, w - edge - cw);
+      const cy = beside
+        ? clamp(y - ch / 2, edge, h - edge - ch)
+        : below
+          ? bottom + gap
+          : top - gap - ch;
+      card.style.left = cx + "px";
+      card.style.top = cy + "px";
+      card.style.setProperty(
+        "--tip-x",
+        beside ? (onRight ? "0%" : "100%") : clamp(x - cx, 20, cw - 20) + "px"
+      );
+      card.style.setProperty(
+        "--tip-y",
+        beside ? clamp(y - cy, 20, ch - 20) + "px" : below ? "0%" : "100%"
+      );
+      card.style.setProperty("--turn", (beside ? (onRight ? -45 : 135) : below ? 45 : 225) + "deg");
     }
 
     function finish() {
-      localStorage.setItem(STORAGE_KEY, "1");
-      window.removeEventListener("resize", render);
+      observer.disconnect();
+      tools.disconnect();
+      centerTool(previousTool);
+      layer.close();
       layer.remove();
-      showBeginnerQuest();
+      if (onboarding) {
+        localStorage.setItem(STORAGE_KEY, "1");
+        showBeginnerQuest();
+      } else previousTool?.focus({ preventScroll: true });
     }
 
-    next.onclick = () => {
-      if (idx < tourTargets.length - 1) {
-        idx++;
-        render();
-      } else {
-        finish();
-      }
+    next.onclick = () => render(1);
+    back.onclick = () => render(-1);
+    find("#gwTourSkip").onclick = finish;
+    layer.oncancel = (e) => {
+      e.preventDefault();
+      finish();
     };
-
-    skip.onclick = finish;
-
-    window.addEventListener("resize", render, { passive: true });
-
-    render();
+    layer.showModal();
+    render(0);
   }
 
   function showBeginnerQuest() {

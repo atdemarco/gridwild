@@ -5,6 +5,21 @@ module.exports = async function checkHudSwitch(page, webgl) {
   const button = page.locator(".gw-tool-wheel #gwHudViewSwitch");
   const viewport = "#gwHereImmersiveViewport";
   const pref = () => page.evaluate(() => localStorage.getItem("gw_here_map_3d_enabled"));
+  async function checkHerePill(immersed) {
+    const pill = page.locator('.gw-info-puck[data-kind="here"]');
+    const minimize = page.getByRole("button", { name: "Minimize Here" });
+    await minimize.tap();
+    await pill.waitFor();
+    await checkMap(immersed);
+    await pill.locator(".gw-info-puck-main").tap();
+    await minimize.waitFor();
+    assert.equal(await pill.isVisible(), false);
+    assert.equal(await page.evaluate(() => window.GridWildHerePanel.isImmersed()), immersed);
+    await minimize.tap();
+    await pill.locator(".gw-info-puck-close").tap();
+    assert.equal(await page.evaluate(() => window.GridWildInfoPuck.currentKind()), null);
+    await checkMap(immersed);
+  }
   async function checkMap(immersed) {
     if (immersed) {
       await page.waitForSelector(viewport + " [data-character][data-step]");
@@ -47,7 +62,7 @@ module.exports = async function checkHudSwitch(page, webgl) {
   await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMap.is-immersed-inset", { state: "attached" });
   assert.equal(await page.locator("#gwHereMap svg, #gwHereMap canvas").count(), 0);
   assert.equal(await page.locator("#gwHereMap3dToggle").count(), 0);
-  await page.evaluate(() => window.GridWildHerePanel.close());
+  await checkHerePill(true);
   await checkMap(true);
   await button.tap();
   await checkMap(false);
@@ -57,7 +72,7 @@ module.exports = async function checkHudSwitch(page, webgl) {
   await page.evaluate(() => window.GridWildHerePanel.open());
   await page.waitForSelector("#gwHereMap.is-3d svg");
   assert.equal(await page.locator("#gwHereMap3dToggle").count(), 0);
-  await page.evaluate(() => window.GridWildHerePanel.close());
+  await checkHerePill(false);
   await checkMap(false);
   await page.evaluate(() => window.GridWildHerePanel.open());
   await page.waitForSelector("#gwHereMap.is-3d svg");

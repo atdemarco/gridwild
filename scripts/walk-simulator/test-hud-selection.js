@@ -79,6 +79,13 @@ module.exports = async function checkSelection(page, webgl) {
   const expected = line.filter((_, i) => i !== 2).map(p => p.key).sort();
   assert.deepEqual(await selection(), expected);
   assert.equal(await page.locator("#gwHereMeta").textContent(), "4 cells");
+  await page.getByRole("button", { name: "Minimize Here" }).tap();
+  await page.waitForSelector('.gw-info-puck[data-kind="here"]');
+  assert.deepEqual(await selection(), expected);
+  await wheel("gwHudInvestigateBtn");
+  await page.waitForSelector("#gwHerePanel:not([hidden]) #gwHereMeta");
+  assert.equal(await page.locator(".gw-info-puck").isVisible(), false);
+  assert.equal(await page.locator("#gwHereMeta").textContent(), "4 cells");
   await wheel("gwHudInvestigateBtn");
   assert.deepEqual(await selection(), expected);
   await gps();

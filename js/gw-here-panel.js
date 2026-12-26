@@ -324,13 +324,15 @@
 
       .gw-here-head {
         display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 8px;
+        align-items: center;
+        gap: 6px;
+        margin: -4px -3px 4px 0;
       }
 
       .gw-here-title {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: 11px;
         line-height: 1;
         font-weight: 950;
@@ -344,6 +346,23 @@
         line-height: 1;
         color: rgba(239,230,211,0.62);
         white-space: nowrap;
+      }
+
+      .gw-here-minimize {
+        flex: none;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: 1px solid rgba(240,209,138,0.36);
+        border-radius: 50%;
+        background: rgba(240,209,138,0.09);
+        color: #f0d18a;
+        font: 700 19px/1 system-ui, sans-serif;
+        cursor: pointer;
+      }
+
+      .gw-here-minimize:is(:hover, :focus-visible) {
+        background: rgba(240,209,138,0.2);
       }
 
       .gw-here-map {
@@ -1162,6 +1181,7 @@
       <div class="gw-here-head">
         <div class="gw-here-title" id="gwHereTitle">Here</div>
         <div class="gw-here-meta" id="gwHereMeta">15 x 15</div>
+        <button class="gw-here-minimize" type="button" aria-label="Minimize Here" title="Minimize Here">&minus;</button>
       </div>
       <div class="gw-here-map" id="gwHereMap"></div>
       <div class="gw-here-pie" id="gwHerePie">
@@ -1200,6 +1220,7 @@
         <div class="gw-here-pyrite-summary" id="gwHerePyriteSummary">Pyrite: 0 obs</div>
       </div>
     `;
+    panel.querySelector(".gw-here-minimize").addEventListener("click", minimizeHerePanel);
     document.body.appendChild(panel);
     return panel;
   }
@@ -3601,6 +3622,18 @@
     return document.getElementById("gwHudInvestigateBtn");
   }
 
+  // Minimize only the report. The immersive shortcut below also changes the HUD.
+  function minimizeHerePanel() {
+    if (!herePanelOpen || !window.GridWildInfoPuck?.minimize) return;
+    setHerePanelOpen(false);
+    window.GridWildInfoPuck.minimize({
+      kind: "here",
+      mark: "H",
+      title: "Here",
+      restore: () => setHerePanelOpen(true)
+    });
+  }
+
   function restoreHerePanelFrom3dPuck() {
     here3dPuckActive = false;
     setHereMap3dImmersed(false);
@@ -3764,6 +3797,7 @@
   }
 
   function setHerePanelOpen(open, options = {}) {
+    if (window.GridWildInfoPuck?.currentKind?.() === "here") window.GridWildInfoPuck.dismiss();
     if (open !== true && hereMap3dImmersed && !standalone3d) {
       setHereMap3dImmersed(false, { refresh: false });
     }
