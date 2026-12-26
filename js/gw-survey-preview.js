@@ -133,6 +133,9 @@
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      window.removeEventListener("gwReliefReady", updateGround);
+      window.removeEventListener("gwReliefChange", updateGround);
+      window.GridWildHereRelief?.stop("survey");
       observer?.disconnect();
       tools?.destroy();
       window.cancelAnimationFrame(frame);
@@ -302,6 +305,13 @@
       }
       return zoom;
     }
+    let groundDirty = false;
+    const toolPointers = new Set();
+    function updateGround() {
+      if (closed || !scene || document.hidden) return;
+      groundDirty = true;
+      if (!pointers.size && !toolPointers.size) schedule();
+    }
     function draw() {
       frame = 0;
       if (!scene || closed) return;
@@ -337,6 +347,14 @@
           fit = { w, h, zoom: initialZoom({ ...view, pitchDeg: basePitch }) };
         view.zoom = fit.zoom * magnification;
       }
+      // Elevation arrivals must not re-run the map query or reset a draft.
+      if (groundDirty && !pointers.size && !toolPointers.size) {
+        groundDirty = false;
+        scene.world.elevation = source.elevationForSurvey();
+        scene.view = null;
+      }
+      if (scene.world.elevation.detailed && scene.view?.headingDeg !== yaw)
+        scene.world.elevation.ridgeBands = source.ridges(yaw);
       scene.view = view;
       if (renderer) {
         try {
@@ -390,7 +408,10 @@
       tap = false;
       if (e.button !== 0 || !tools) return;
       viewport.setPointerCapture(e.pointerId);
-      if (!centering && tools.down(e, point(e))) return;
+      if (!centering && tools.down(e, point(e))) {
+        toolPointers.add(e.pointerId);
+        return;
+      }
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       drag = { x: e.clientX, y: e.clientY, yaw, tilt, tap: pointers.size === 1 };
     };
@@ -417,7 +438,10 @@
     };
     viewport.onpointerup = viewport.onpointercancel = (e) => {
       tools?.end(e);
-      if (!pointers.delete(e.pointerId)) return;
+      toolPointers.delete(e.pointerId);
+      const wasOrbiting = pointers.delete(e.pointerId);
+      if (groundDirty && !pointers.size && !toolPointers.size) schedule();
+      if (!wasOrbiting) return;
       tap = e.type === "pointerup" && drag?.tap && !pointers.size;
       const remaining = pointers.values().next().value;
       drag = remaining ? { ...remaining, yaw, tilt, tap: false } : null;
@@ -428,6 +452,8 @@
       if (closed) return;
       if (!here?.surveyScene || !window.GridWildHereFeatures || !window.GridWildHereInteractions)
         throw Error("3D tools unavailable");
+      window.addEventListener("gwReliefReady", updateGround);
+      window.addEventListener("gwReliefChange", updateGround);
       rows = draftFeatures(options);
       tools = window.GridWildSurvey3DTools.mount(options, dialog, refresh);
       const meters = window.GridWildGrid.gridSizeM;
@@ -473,7 +499,7 @@
             source.area,
             features ? "" : "Map detail unavailable. Try drawing by hand."
           );
-          if (features) scene.world = source.build(features);
+          if (features) scene.world = source.build(features, scene.world.elevation);
           refresh();
         });
     }

@@ -115,6 +115,8 @@ async function ensureGridWildHerePanelLoaded() {
       ? null : loadGridWildScript("js/gw-here-water.js").catch(() => null),
     new URLSearchParams(window.location.search).get("terrain3d") === "off"
       ? null : loadGridWildScript("js/gw-here-terrain.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("relief3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-relief.js").catch(() => null),
     new URLSearchParams(window.location.search).get("atmosphere3d") === "off"
       ? null : loadGridWildScript("js/gw-here-atmosphere.js").catch(() => null),
     loadGridWildScript("js/gw-here-walk.js").catch(() => null),

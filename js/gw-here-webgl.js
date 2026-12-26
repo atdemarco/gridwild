@@ -190,7 +190,7 @@
       gl.enableVertexAttribArray(i);
       gl.vertexAttribDivisor(i, 1);
     }
-    let retainedCells = null,
+    let retainedElevation, retainedCells = null,
       surface = null,
       lastSky = null,
       ground = 0,
@@ -253,12 +253,13 @@
         cameraDepth
       );
       gl.uniform1f(pixels, scale);
-      if (retainedCells !== world.cells) {
+      if (retainedCells !== world.cells || retainedElevation !== world.elevation.zAt) {
         const mesh = geometry(world);
         ground = mesh.ground;
         gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
         if (gl.getError() !== gl.NO_ERROR) throw new Error("Here terrain upload failed");
         retainedCells = world.cells;
+        retainedElevation = world.elevation.zAt;
         canvas.dataset.cells = String(retainedCells.length);
       }
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

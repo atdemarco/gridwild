@@ -2034,7 +2034,7 @@
         ${discovery}
         ${userAvatar}
         <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
-        ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">${elevationModel.simulated ? "Simulated hills" : "Copernicus DEM"}</text>` : ""}
+        ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">${elevationModel.simulated ? "Simulated hills" : elevationModel.detailed ? "Mapzen · USGS et al." : "Copernicus DEM"}</text>` : ""}
         <path d="M0 0 H${w} V${h} H0 Z" fill="none" stroke="rgba(240,209,138,0.15)" stroke-width="1"></path>
       </svg>
     `;

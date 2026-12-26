@@ -48,7 +48,7 @@
     "</option>";
   const photo = (mode) => '<span class="vs-photo"><span>' + mode.toUpperCase() + "</span></span>";
   const credit =
-    '<small class="vs-credit">© OpenStreetMap contributors · Protomaps · Copernicus DEM</small>';
+    '<small class="vs-credit">© OpenStreetMap contributors · Protomaps · Copernicus DEM · <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen terrain sources</a></small>';
   const locationFix = () => {
     const pt = window.__gwLastUserLocation;
     return Number.isFinite(pt?.lat) && Number.isFinite(pt?.lng)

@@ -230,6 +230,11 @@ async function main() {
     }
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (process.argv.includes("--relief-tiles")) {
+      await require("./walk-simulator/test-relief-tiles")(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (obstructions) {
       await require("./walk-simulator/test-here-obstructions")(page, webgl, params.has("obstructions3d"));
       assert.deepEqual(errors, []);

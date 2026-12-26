@@ -2101,12 +2101,13 @@
   }
 
   // Camera-only draws need grid coordinates, not a new elevation request list.
-  function hereRidgeBands(headingRad, origin, samples) {
+  function hereRidgeBands(headingRad, origin, samples, detailed = false) {
     const cos = Math.cos(headingRad);
     const sin = Math.sin(headingRad);
     const largeFrame = hereMap3dImmersed;
     const ringDistances = largeFrame ? [90, 220, 520, 1100] : [110, 300, 700];
-    const sampleCounts = largeFrame ? [9, 11, 13, 15] : [7, 9, 11];
+    const sampleCounts = detailed ? (largeFrame ? [21, 25, 29, 33] : [15, 17, 21])
+      : largeFrame ? [9, 11, 13, 15] : [7, 9, 11];
     const fovRad = (HERE_3D_CAMERA.fovDeg * Math.PI) / 180;
     const ridgeBands = [];
 
@@ -2120,7 +2121,7 @@
         const right = t * lateralMax;
         const dx = right * cos + forward * sin;
         const dy = -right * sin + forward * cos;
-        const sample = samples
+        const sample = detailed ? { ix: origin.ix + dx, iy: origin.iy + dy } : samples
           ? addHereElevationSample(samples, origin.ix + dx, origin.iy + dy)
           : hereElevationSampleFor(origin.ix + dx, origin.iy + dy);
         bandSamples.push(sample);
@@ -2142,14 +2143,23 @@
         ix: (bounds.minIx + bounds.maxIx) / 2,
         iy: (bounds.minIy + bounds.maxIy) / 2
       };
-    const { samples, ridgeBands } = collectHereElevationSamples(bounds, headingRad, origin);
     const preview = ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
       window.GridWildPreviewHeights;
-    if (!preview && !cachedOnly) queueHereElevationSamples(samples);
+    const relief = terrain && window.gridWildDetailedTerrain?.() && window.GridWildHereRelief;
+    const request = relief && !preview && !document.hidden && (cachedOnly || here3dActive())
+      ? relief.request(cachedOnly ? "survey" : "hud", origin, gridApi().gridSizeM) : null;
+    const detailed = !!(relief && (preview || request?.source));
+    const { samples, ridgeBands } = detailed
+      ? { ridgeBands: hereRidgeBands(headingRad, origin, null, true) }
+      : collectHereElevationSamples(bounds, headingRad, origin);
+    if (!preview && !cachedOnly && !detailed && !request?.waiting) queueHereElevationSamples(samples);
 
-    const metersAt = window.GridWildHereWorld.elevationSampler(
-      HERE_ELEVATION_SAMPLE_CELLS, preview ? preview(origin) : getHereElevationMeters
-    );
+    const read = preview ? preview(origin) : request?.source || getHereElevationMeters;
+    const local = window.GridWildHereWorld.elevationSampler(detailed ? 4 : HERE_ELEVATION_SAMPLE_CELLS, read);
+    // Sample distant profiles directly so orbiting cannot grow the local lattice indefinitely.
+    const metersAt = detailed ? (x, y, fallback) =>
+      Math.max(Math.abs(x - origin.ix), Math.abs(y - origin.iy)) > 200
+        ? read(x, y) ?? fallback ?? null : local(x, y, fallback) : local;
     const originM = metersAt(origin.ix + 0.5, origin.iy + 0.5);
     const localElevations = [
       [origin.ix + 0.5, origin.iy + 0.5],
@@ -2171,6 +2181,8 @@
 
     function zAt(ix, iy) {
       if (!Number.isFinite(baseM)) return 0;
+      if (detailed) return relief.height(metersAt(ix, iy, baseM) - baseM,
+        ix - origin.ix, iy - origin.iy);
       if (terrain) return terrain.height(metersAt(ix, iy, baseM) - baseM);
       const elevationM = metersAt(ix, iy);
       if (!Number.isFinite(elevationM)) return 0;
@@ -2186,6 +2198,7 @@
       metersAt,
       zAt,
       ridgeBands,
+      detailed,
       simulated: !!preview,
       hasElevation: Number.isFinite(baseM)
     };
@@ -2397,7 +2410,7 @@
   }
 
   // A planning scene deliberately has no live player, HUD selection, quests,
-  // or heat requests. Only public map tiles and cached relief are needed.
+  // or heat requests. Shares public terrain tiles with the walking view.
   function surveyScene(center, span, rows) {
     const api = gridApi();
     const gridSizeM = api.gridSizeM;
@@ -2408,13 +2421,15 @@
     const area = api.boundsToLatLngBounds(renderBounds);
     const terrain = window.GridWildHereTerrain;
     loadHereElevationCache();
-    const elevation = buildHereElevationModel(renderBounds, 0, cameraCell, null, terrain, true);
+    function elevationForSurvey() {
+      return buildHereElevationModel(renderBounds, 0, cameraCell, null, terrain, true);
+    }
     const featureTier = HERE_3D_FEATURE_TIERS.close;
     const prepare = items => window.GridWildHereFeatures.prepare(
       { featureRenderBounds: renderBounds }, toGrid, area, items
     );
     const sky = hereCelestialState(new Date(), center);
-    function build(osm) {
+    function build(osm, elevation = elevationForSurvey()) {
       const world = window.GridWildHereWorld.build({
         renderBounds, featureRenderBounds: renderBounds, groundBounds: expandCellBounds(renderBounds, 20),
         gridSizeM, cameraCell, centerCell: null, player: null, terrain, elevation, sky,
@@ -2434,7 +2449,8 @@
       world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, center.lat, refineRoads);
       return world;
     }
-    return { area, build, prepare };
+    return { area, build, prepare, elevationForSurvey,
+      ridges: yaw => hereRidgeBands(degToRad(yaw), cameraCell, null, true) };
   }
 
   function hereOverviewTilt(zoom) {
@@ -2622,8 +2638,8 @@
       let elevation = world.elevation;
       if (elevation.hasElevation && (!optimizeCamera || view.headingDeg !== terrainScene.view.headingDeg)) {
         const radians = view.headingDeg * Math.PI / 180;
-        const ridgeBands = optimizeCamera
-          ? hereRidgeBands(radians, world.cameraCell)
+        const ridgeBands = optimizeCamera || elevation.detailed
+          ? hereRidgeBands(radians, world.cameraCell, null, elevation.detailed)
           : collectHereElevationSamples(world.renderBounds, radians, world.cameraCell).ridgeBands;
         elevation = { ...elevation, ridgeBands };
       }
@@ -3695,6 +3711,7 @@
 
   function syncHereActivity() {
     if (herePaused()) {
+      window.GridWildHereRelief?.stop("hud");
       ++refreshToken;
       clearInterval(hereSkyRefreshTimer);
       hereSkyRefreshTimer = null;
@@ -5420,6 +5437,12 @@
       cancelHereHeat();
       scheduleRefresh(10);
     });
+    const refreshRelief = () => {
+      if (!document.hidden && here3dActive() && !paintSession && !hereMap3dDrag)
+        scheduleHereMapOnlyRefresh(20);
+    };
+    window.addEventListener("gwReliefReady", refreshRelief);
+    window.addEventListener("gwReliefChange", refreshRelief);
     window.addEventListener("gridwild:renderdistance", () => {
       cancelHereHeat();
       if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();

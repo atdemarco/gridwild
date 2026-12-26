@@ -131,8 +131,10 @@
     function ridge(band, points, lo, hi, last) {
       if (y < 14 || hi - lo < 3) return "";
       const far = band.ringIndex / last;
-      const rise = Math.min(dome * 0.24, h * 0.1);
-      const scale = Math.max(1, band.distanceCells * world.gridSizeM);
+      const detailed = world.elevation.detailed;
+      const rise = detailed ? Math.min(dome * 0.31, h * 0.14) : Math.min(dome * 0.24, h * 0.1);
+      const scale = Math.max(1, band.distanceCells * world.gridSizeM *
+        (detailed ? Math.cos((world.latitude || 0) * Math.PI / 180) : 1));
       const level = y - rise * (0.14 + far * 0.89);
       const nodes = [];
       const step = w / (band.samples.length - 1);

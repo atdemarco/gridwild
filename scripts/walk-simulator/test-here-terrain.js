@@ -3,12 +3,14 @@ const assert = require("node:assert/strict");
 
 module.exports = async function checkTerrain(page, webgl, classic) {
   const root = page.locator("#gwHereImmersiveViewport");
-  await page.evaluate(() => {
+  const relief = process.argv.includes("--relief");
+  await page.evaluate(compare => {
+    window.compareRelief = compare;
     const model = window.GridWildHereWorld;
     const build = model.build;
     model.build = input => (window.testWorld = build(input));
     document.getElementById("gwHudViewSwitch").click();
-  });
+  }, relief);
   await root.locator('[data-layer="osm-water"]').first().waitFor({ state: "attached" });
   await page.waitForTimeout(1200);
   assert.equal(await root.locator("canvas").count(), webgl ? 1 : 0);
@@ -18,13 +20,14 @@ module.exports = async function checkTerrain(page, webgl, classic) {
     for (const enabled of classic ? [false] : [false, true]) {
       const state = await page.evaluate(([active, yaw, z]) => {
         window.newTerrain ||= window.GridWildHereTerrain;
-        window.GridWildHereTerrain = active ? window.newTerrain : null;
+        if (window.compareRelief) window.gridWildDetailedTerrain = () => !!active;
+        else window.GridWildHereTerrain = active ? window.newTerrain : null;
         window.drawCurrent(yaw, 48, z, false);
         const w = window.testWorld;
         const el = document.getElementById("gwHereImmersiveViewport");
         const {ix, iy} = w.cameraCell;
         const zs = [-12,-6,0,6,12].map(dx => w.elevation.zAt(ix + dx, iy));
-        return { zs, active: !!w.terrain, simulated: w.elevation.simulated,
+        return { zs, active: window.compareRelief ? w.elevation.detailed : !!w.terrain, simulated: w.elevation.simulated,
           valid: !/NaN|Infinity/.test(el.innerHTML),
           paths: el.querySelectorAll('[data-layer="osm-ground-detail"] path').length,
           cells: w.cells.length, water: !!el.querySelector('[data-water="atlas"]') };
@@ -40,13 +43,14 @@ module.exports = async function checkTerrain(page, webgl, classic) {
     }
   }
   if (classic) return;
-  assert.ok(heights[1] > heights[0] * 2);
+  assert.ok(heights[1] > heights[0] * (relief ? 1.05 : 2));
   const result = await page.evaluate(() => {
     const times = [[], []], diffs = [];
     const median = a => +a.sort((x,y) => x-y)[Math.floor(a.length/2)].toFixed(2);
     for (let i = -2; i < 11; i++) {
       for (const active of i % 2 ? [1,0] : [0,1]) {
-        window.GridWildHereTerrain = active ? window.newTerrain : null;
+        if (window.compareRelief) window.gridWildDetailedTerrain = () => !!active;
+        else window.GridWildHereTerrain = active ? window.newTerrain : null;
         const ms = window.drawCurrent(i * 12, 48, 1, false);
         if (i >= 0) times[active].push(ms);
       }

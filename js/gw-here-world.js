@@ -740,6 +740,7 @@
       featureRenderBounds,
       groundBounds: input.groundBounds || featureRenderBounds,
       gridSizeM,
+      latitude: input.latitude,
       cameraCell,
       centerCell: input.centerCell,
       player: input.player,

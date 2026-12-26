@@ -5,6 +5,12 @@
   let explorerRequest = 0;
   const distanceLabels = ["Standard", "Far", "Horizon"];
   const distanceKey = "gw_here_render_distance";
+  const reliefKey = "gw_here_detailed_terrain";
+  const reliefAvailable = !["terrain3d", "relief3d"].some(key =>
+    new URLSearchParams(window.location.search).get(key) === "off");
+  let reliefEnabled = true;
+  try { reliefEnabled = localStorage.getItem(reliefKey) !== "0"; } catch {}
+  window.gridWildDetailedTerrain = () => reliefAvailable && reliefEnabled;
   const discovery = { markers: true, hints: true };
   const discoveryAvailable = new URLSearchParams(window.location.search).get("discovery3d") !== "off";
   for (const key of Object.keys(discovery)) {
@@ -1625,6 +1631,14 @@
       </form>`;
     dialog.querySelector("h2").textContent = button.dataset.layerName;
     dialog.querySelector("p").textContent = button.dataset.layerHelp;
+    if (button.dataset.layerName === "Detailed 3D terrain") {
+      const link = document.createElement("a");
+      link.href = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md";
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Mapzen terrain sources and credits";
+      dialog.querySelector("p").append(" ", link);
+    }
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
     document.body.appendChild(dialog);
     openHelpDialog(dialog);
@@ -1708,6 +1722,7 @@
           </div>
         </div>
 
+        ${reliefAvailable ? layerToggle("toggleDetailedTerrain", "Detailed 3D terrain", "Shows finer hills, valleys and ridgelines in Here, full-screen 3D and the Survey Designer. Downloads up to 3 MiB of elevation tiles per day and caches them on this device. Turn off to use the original terrain.", reliefEnabled) : ""}
         <div class="gw-layer-option gw-render-distance">
           <label for="gwRenderDistance">3D render distance
             <output id="gwRenderDistanceLabel" for="gwRenderDistance"></output>
@@ -2224,6 +2239,15 @@
         discovery[key] = control.checked;
         try { localStorage.setItem("gw_here_" + key, control.checked ? "1" : "0"); } catch {}
         window.dispatchEvent(new CustomEvent("gwHereDiscoveryChanged"));
+      });
+    }
+    const relief = $("toggleDetailedTerrain_clone");
+    if (relief && !relief.dataset.bound) {
+      relief.dataset.bound = "true";
+      relief.addEventListener("change", () => {
+        reliefEnabled = relief.checked;
+        try { localStorage.setItem(reliefKey, reliefEnabled ? "1" : "0"); } catch {}
+        window.dispatchEvent(new CustomEvent("gwReliefChange"));
       });
     }
     const slider = $("gwRenderDistance");
