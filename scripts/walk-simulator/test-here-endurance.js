@@ -41,8 +41,8 @@ module.exports = async function checkEndurance(page, webgl, classic) {
   const take = () => page.evaluate(() => window.frames.splice(0));
   await page.waitForTimeout(800);
   const idle = await take();
-  for (let i = 0; i < 8; i++) {
-    await page.evaluate(offset => window.pulse(offset), i % 2 ? 0.1 : -0.1);
+  for (const offset of [-0.1, 0.1, -1.5, 1.5, -2, 2, -2, 0]) {
+    await page.evaluate(m => window.pulse(m, 6), offset);
     await page.waitForTimeout(180);
   }
   const jitter = await take();
@@ -51,12 +51,18 @@ module.exports = async function checkEndurance(page, webgl, classic) {
     window.pulse(0, 12);
   });
   await page.waitForSelector('#gwHereImmersiveViewport [data-layer="gps-accuracy"]', {state:"attached"});
+  await take();
+  await page.evaluate(() => window.pulse(0, 12.2));
+  await page.waitForTimeout(250);
+  const ringNoise = await take();
+  await page.evaluate(() => window.pulse(0, 12.6));
+  await page.waitForFunction(() => window.frames.length > 0);
   await page.evaluate(() => { window.__gwState.showGpsCircle = false; });
   await take();
   await page.evaluate(() => window.pulse(4));
   await page.waitForFunction(() => window.frames.some(f => f.moving) && !window.frames.at(-1).active);
   const walk = await take();
-  const hidden = [], wake = [];
+  const hidden = [], wake = [], wakeBuilds = [];
   for (let cycle = 0; cycle < 3; cycle++) {
     await page.evaluate(() => {
       window.frames.length = 0;
@@ -77,18 +83,27 @@ module.exports = async function checkEndurance(page, webgl, classic) {
       return window.frames.splice(0).filter(f => f.hidden);
     }));
     await page.waitForFunction(() => window.frames.some(f => f.following && !f.hidden));
-    await page.waitForTimeout(300);
+    // Include the delayed bootstrap, survey, niche and draft notifications.
+    // A short check here used to end before the extra rebuilds happened.
+    await page.waitForTimeout(1100);
     const resumed = await take();
+    wakeBuilds.push(resumed.filter(f => f.rebuilt).length);
     assert.deepEqual(resumed.at(-1).point, await page.evaluate(() => window.startPoint));
     wake.push(...resumed);
     assert.equal(await page.locator("#gwHereImmersiveViewport canvas").count(), webgl ? 1 : 0);
   }
   const repeats = jitter.filter(f => !f.rebuilt).length;
   console.log({webgl, classic, idle: idle.length, stationaryCameraDraws: repeats,
-    walk: walk.length, hiddenDraws: hidden.length, resumedDraws: wake.length});
+    walk: walk.length, hiddenDraws: hidden.length, resumedDraws: wake.length, wakeBuilds});
   if (!classic) {
     assert.equal(repeats, 0);
+    assert.equal(ringNoise.filter(f => !f.rebuilt).length, 0);
     assert.equal(hidden.length, 0);
+    assert.ok(wakeBuilds.every(n => n >= 1 && n <= 3), "unexpected wake builds: " + wakeBuilds);
+    // A real terrain update must still invalidate the scene after wake.
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("gwReliefReady")));
+    await page.waitForFunction(() => window.frames.some(f => f.rebuilt));
+    await take();
   }
   if (process.argv.includes("--soak")) {
     // Cross the minute sky update during a continuous simulated walk.

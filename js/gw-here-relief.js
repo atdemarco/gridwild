@@ -255,9 +255,11 @@
     pending,
     notify,
     cachePromise;
-  function changed() {
+  function changed(resumed = false) {
     clearTimeout(notify);
-    notify = setTimeout(() => window.dispatchEvent(new CustomEvent("gwReliefReady")), 140);
+    notify = setTimeout(() => window.dispatchEvent(
+      new CustomEvent("gwReliefReady", { detail: { resumed } })
+    ), 140);
   }
   // Publish coverage last. Back off for 30 minutes if the release is missing.
   let rows,
@@ -441,7 +443,7 @@
     if (document.hidden) {
       targets.clear();
       pending?.controller.abort();
-    } else changed();
+    } else changed(true);
   });
   window.addEventListener("gwReliefChange", () => {
     targets.clear();

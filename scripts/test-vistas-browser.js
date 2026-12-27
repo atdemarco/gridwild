@@ -23,6 +23,7 @@ async function test() {
       isMobile: true
     });
     page.setDefaultTimeout(8500);
+    if (tiles) await page.addInitScript(() => { window.GridWildPreviewTerrain = "us"; });
     page.on("pageerror", (e) => {
       errors.push(e.message);
       console.error(e.message);
@@ -105,8 +106,33 @@ async function test() {
       await page.waitForSelector(".vs-list article:first-child img");
       await shot("live-cards");
       assert.equal(db.files.size, 2);
+      await page.locator("#sheetVistas [data-close-sheet]").tap();
+      // Stay in 3D with GPS in DC. Both remote Vistas previously showed
+      // heat alone because the previous archive claimed the new bounds.
+      const start = await get();
+      await page.evaluate(() => {
+        const setView = window.L.Map.prototype.setView;
+        window.L.Map.prototype.setView = function (...args) {
+          if (this.getContainer().id === "gwOverviewMap") window.testInset = this;
+          return setView.apply(this, args);
+        };
+      });
+      for (const [lat, lng] of [[37.80507, -122.453], [25.38225, -80.60765]]) {
+        const previous = await page.evaluate(() => window.GridWildOsmBasemap.url());
+        await set({ ...start, lat, lng, zoom: 17, span: 101, cameraZoom: 0.64 });
+        await page.waitForFunction(({ lat, lng, previous }) => {
+          const url = window.GridWildOsmBasemap.url();
+          const info = window.GridWildOsmFeaturesLayer.getCacheStatus().basemapPmtiles;
+          const world = window.GridWildHerePanel.getVistaScene()?.world;
+          const inset = window.testInset;
+          return url && url !== previous && info.sourceUrl === url &&
+            world?.elevation?.detailed && world.trails.length && world.water.length &&
+            inset?.getCenter().equals([lat, lng]) &&
+            inset.getContainer().querySelector(".leaflet-tile-loaded") !== null;
+        }, { lat, lng, previous }, { timeout: 30000 });
+      }
       assert.deepEqual(errors, []);
-      console.log("Saved local 2D and 3D postcards with real public map tiles");
+      console.log("Saved local postcards and loaded Crissy Field and Everglades terrain, map and inset");
       return;
     }
     // Use a deterministic public tile and a private overlay in the offline

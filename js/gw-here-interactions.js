@@ -116,17 +116,20 @@
     for (let i = nodes.length - 1; i >= 0; i--) {
       const group = nodes[i];
       if (seen.has(group.dataset.pick)) continue;
-      const box = group.getBBox();
-      if (
-        p.x < box.x - radius ||
-        p.x > box.x + box.width + radius ||
-        p.y < box.y - radius ||
-        p.y > box.y + box.height + radius
-      )
-        continue;
       const [kind, index] = group.dataset.pick.split(":");
       const value = groups[kind]?.[index];
       if (!value) continue;
+      const box = group.getBBox();
+      // SVG bounds omit stroke width. Keep the existing tap tolerance
+      // around the painted survey line, including routes under stations.
+      const padding = radius + (kind === "survey" && value.weight ? value.weight / 2 : 0);
+      if (
+        p.x < box.x - padding ||
+        p.x > box.x + box.width + padding ||
+        p.y < box.y - padding ||
+        p.y > box.y + box.height + padding
+      )
+        continue;
       const feature = { kind, value };
       const accept = () => {
         seen.add(group.dataset.pick);

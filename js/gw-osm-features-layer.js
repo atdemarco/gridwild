@@ -61,6 +61,7 @@
   };
   let basemapBuildingFeatures = [];
   let basemapBuildingLastFetchKey = null;
+  let missingOfflineFeatures = false;
 
   let features = {
     trails: [],
@@ -99,7 +100,6 @@
   const QUERY_PROFILE_PARKS = "parks";
   const QUERY_PROFILE_PATCH_VIEW = "patch-view";
   const BASEMAP_BUILDING_MODULE_URLS = {
-    pmtiles: "/vendor/pmtiles/pmtiles-3.2.1.esm.js",
     vectorTile: "/vendor/pmtiles/vector-tile-1.3.1.esm.js",
     pbf: "/vendor/pmtiles/pbf-3.3.0.esm.js"
   };
@@ -476,42 +476,45 @@
     if (basemapBuildingImportsPromise) return basemapBuildingImportsPromise;
 
     basemapBuildingImportsPromise = Promise.all([
-      import(BASEMAP_BUILDING_MODULE_URLS.pmtiles),
       import(BASEMAP_BUILDING_MODULE_URLS.vectorTile),
       import(BASEMAP_BUILDING_MODULE_URLS.pbf)
-    ]).then(([pmtilesModule, vectorTileModule, pbfModule]) => {
-      const PMTilesCtor = pmtilesModule.PMTiles || pmtilesModule.default?.PMTiles;
+    ]).then(([vectorTileModule, pbfModule]) => {
       const VectorTileCtor = vectorTileModule.VectorTile || vectorTileModule.default?.VectorTile;
       const PbfCtor = pbfModule.default || pbfModule.Pbf || pbfModule;
 
-      if (!PMTilesCtor || !VectorTileCtor || !PbfCtor) {
+      if (!VectorTileCtor || !PbfCtor) {
         throw new Error("Basemap building decoder modules did not expose expected constructors.");
       }
 
-      return { PMTilesCtor, VectorTileCtor, PbfCtor };
+      return { VectorTileCtor, PbfCtor };
     });
 
     return basemapBuildingImportsPromise;
   }
 
-  async function getBasemapBuildingSource() {
-    const url = String(window.GridWildOsmBasemap?.url?.() || "").trim();
-    if (!url) return null;
-
-    if (basemapBuildingSource && basemapBuildingSourceUrl === url) {
-      return basemapBuildingSource;
-    }
-
-    const { PMTilesCtor } = await ensureBasemapBuildingImports();
+  // Coverage and pending tile reads belong to one regional archive. A jump
+  // can request the new coordinates before the HUD has switched archives.
+  function syncBasemapSource() {
+    const url = window.GridWildOsmBasemap?.url?.() || null;
+    if (url === basemapBuildingSourceUrl) return false;
     basemapBuildingSourceUrl = url;
-    basemapBuildingSource = new PMTilesCtor(url);
+    basemapBuildingSource = url ? window.GridWildOsmBasemap.archive(url) : null;
+    basemapBuildingFetchMeta = null;
+    basemapBuildingFetchPromise = null;
     basemapBuildingTileCache.clear();
     basemapBuildingBounds = null;
     basemapPmtilesFeatures = emptyFeatures();
     basemapBuildingFeatures = [];
     paintedFrame = null;
     basemapBuildingLastFetchKey = null;
-    return basemapBuildingSource;
+    return true;
+  }
+
+  function handleBasemapChange() {
+    if (!syncBasemapSource()) return;
+    scheduleBasemapBuildingFetch(0);
+    scheduleRender();
+    publishFeaturesUpdated();
   }
 
   function rememberBasemapBuildingTile(key, featuresForTile) {
@@ -897,6 +900,12 @@
 
     const tileData = await source.getZxy(tile.z, tile.x, tile.y);
     if (source !== basemapBuildingSource) return emptyFeatures();
+    // Outside a saved area the shared archive returns no bytes while
+    // offline. Do not remember that as a genuinely empty online tile.
+    if (!tileData && window.GridWildOfflineMap?.preferSaved()) {
+      missingOfflineFeatures = true;
+      return emptyFeatures();
+    }
     const featuresForTile = basemapTileFeatures(tile, tileData, decoders);
     rememberBasemapBuildingTile(key, featuresForTile);
     return featuresForTile;
@@ -935,6 +944,14 @@
     return { parks: tile.parks, places: tile.places };
   }
 
+  function retryMissingFeatures() {
+    if (!missingOfflineFeatures || window.GridWildOfflineMap?.preferSaved()) return;
+    missingOfflineFeatures = false;
+    basemapBuildingLastFetchKey = null;
+    basemapBuildingBounds = null;
+    scheduleBasemapBuildingFetch(0);
+  }
+
   function scheduleBasemapBuildingFetch(delayMs = FETCH_DEBOUNCE_MS) {
     if (!basemapBuildingOverlayAllowed()) return;
     if (map.getZoom() < MIN_ZOOM) return;
@@ -954,6 +971,7 @@
   async function fetchBasemapFeaturesForBounds(bounds, options = {}) {
     if (!basemapBuildingOverlayAllowed()) return false;
     if (options.ignoreMinZoom !== true && map.getZoom() < MIN_ZOOM) return false;
+    syncBasemapSource();
 
     const queryProfile = normalizeQueryProfile(options.profile || currentQueryProfile());
     const queryBounds = normalizeLatLngBounds(bounds);
@@ -973,22 +991,27 @@
     if (fetchKey === basemapBuildingLastFetchKey) return false;
     if (basemapBuildingFetchPromise) {
       if (basemapBuildingFetchCovers(queryBounds)) return basemapBuildingFetchPromise;
-      return basemapBuildingFetchPromise.then(() => fetchBasemapFeaturesForBounds(bounds, options));
+      const source = basemapBuildingSource;
+      return basemapBuildingFetchPromise.then(() =>
+        source === basemapBuildingSource && fetchBasemapFeaturesForBounds(bounds, options));
     }
 
-    basemapBuildingFetchMeta = {
+    const request = {
       key: fetchKey,
       bounds: fetchBounds,
       profile: queryProfile
     };
+    basemapBuildingFetchMeta = request;
     basemapBuildingFetchPromise = (async () => {
-      const source = await getBasemapBuildingSource();
+      const source = basemapBuildingSource;
       if (!source) return false;
 
       const decoders = await ensureBasemapBuildingImports();
+      if (request !== basemapBuildingFetchMeta) return false;
       const tileFeatures = await Promise.all(
         tiles.map((tile) => fetchBasemapBuildingTile(source, tile, decoders))
       );
+      if (request !== basemapBuildingFetchMeta) return false;
       basemapPmtilesFeatures = tileFeatures.reduce((acc, featureSet) => {
         for (const kind of Object.keys(acc)) {
           acc[kind] = acc[kind].concat(featureSet?.[kind] || []);
@@ -1010,7 +1033,8 @@
       scheduleRender();
       return true;
     })().finally(() => {
-      if (basemapBuildingFetchMeta?.key === fetchKey) basemapBuildingFetchMeta = null;
+      if (request !== basemapBuildingFetchMeta) return;
+      basemapBuildingFetchMeta = null;
       basemapBuildingFetchPromise = null;
     });
 
@@ -2665,6 +2689,8 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
+    window.addEventListener("gwConnectionRestored", retryMissingFeatures);
+    window.addEventListener("gridwild:basemapstatuschange", handleBasemapChange);
     ensureCanvas();
     scheduleFetch();
     scheduleBasemapBuildingFetch();

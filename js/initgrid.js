@@ -6365,6 +6365,7 @@ window.GridWildPMTilesHeat =
 
           return {
             data: await resp.arrayBuffer(),
+            verifiedRange: window.GridWildMapCache?.exactRange(resp, offset, length),
             etag,
             cacheControl: resp.headers.get("Cache-Control") || undefined,
             expires: resp.headers.get("Expires") || undefined
@@ -6374,7 +6375,8 @@ window.GridWildPMTilesHeat =
     }
 
     async function openPMTilesSource(assetInfo, modules) {
-      const source = new modules.PMTilesCtor(makeRangeSource(assetInfo.url));
+      const reader = makeRangeSource(assetInfo.url);
+      const source = new modules.PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
       const header = await source.getHeader();
       return {
         ...assetInfo,
@@ -6963,6 +6965,7 @@ window.GridWildCoarsePMTiles =
 
           return {
             data: await resp.arrayBuffer(),
+            verifiedRange: window.GridWildMapCache?.exactRange(resp, offset, length),
             etag,
             cacheControl: resp.headers.get("Cache-Control") || undefined,
             expires: resp.headers.get("Expires") || undefined
@@ -6972,7 +6975,8 @@ window.GridWildCoarsePMTiles =
     }
 
     async function openSource(assetInfo, modules) {
-      const source = new modules.PMTilesCtor(makeRangeSource(assetInfo.url));
+      const reader = makeRangeSource(assetInfo.url);
+      const source = new modules.PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
       const header = await source.getHeader();
       const info = {
         ...assetInfo,
@@ -7032,6 +7036,14 @@ window.GridWildCoarsePMTiles =
 
       return undefined;
     }
+
+    window.addEventListener("gwConnectionRestored", () => {
+      if (!shardInfoFailed) return;
+      shardInfoFailed = false;
+      shardInfoError = null;
+      shardInfo = undefined;
+      scheduleHeatRender();
+    });
 
     function levelForBin(binSize) {
       ensureShardInfo();
@@ -7272,7 +7284,6 @@ window.GridWildCoarsePMTiles =
     }
 
     function stats() {
-      if (shardInfo === undefined && !shardInfoPromise && !shardInfoFailed) ensureShardInfo();
       return {
         manifestLoaded: Boolean(shardInfo?.shards?.length),
         manifestPending: Boolean(shardInfoPromise),
@@ -7317,7 +7328,8 @@ window.getGridWildCoarsePMTilesStats = function getGridWildCoarsePMTilesStats() 
 };
 
 window.setTimeout(() => window.GridWildPMTilesHeat?.warmShards?.(), 0);
-window.setTimeout(() => window.GridWildCoarsePMTiles?.ensureManifest?.(), 0);
+// The national overview index is several MB. Its first levelForBin() call
+// loads it on demand and schedules a repaint when ready.
 
 window.getGridWildHeatDataStats = function getGridWildHeatDataStats() {
   return {

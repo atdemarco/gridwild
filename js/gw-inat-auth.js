@@ -253,7 +253,8 @@
     }
   });
   window.addEventListener("focus", () => {
-    refresh().catch(() => {});
+    // Connectivity already refreshes the link after restoring the account.
+    if (!window.GridWildConnectivity) refresh().catch(() => {});
   });
   window.addEventListener("DOMContentLoaded", async () => {
     const params = new URLSearchParams(window.location.search);

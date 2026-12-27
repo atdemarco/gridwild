@@ -168,7 +168,7 @@
     patchCompletenessVersion: 0,
     suppressPatchInfoUntil: 0,
     suppressHudActionMenuUntil: 0,
-    subscriptionPollTimer: null,
+    cancelSubscriptionPolling: null,
     subscriptionScanTimer: null,
     subscriptionScanInFlight: false,
     subscriptionScanPending: false
@@ -1337,6 +1337,7 @@
   }
 
   async function scanPatchSubscriptions(options = {}) {
+    if (!window.GridWildPolling.active()) return;
     if (state.subscriptionScanInFlight) {
       state.subscriptionScanPending = true;
       return;
@@ -1359,6 +1360,7 @@
     state.subscriptionScanInFlight = true;
     try {
       for (const { patch } of candidates) {
+        if (!window.GridWildPolling.active()) break;
         await checkPatchSubscriptionNow(patch.id, { force: options.force === true });
       }
     } finally {
@@ -1386,10 +1388,10 @@
 
   function startPatchSubscriptionPolling() {
     schedulePatchSubscriptionScan(PATCH_SUBSCRIPTION_INITIAL_DELAY_MS);
-    if (state.subscriptionPollTimer) return;
-    state.subscriptionPollTimer = window.setInterval(
-      () => scanPatchSubscriptions({ quiet: true }),
-      PATCH_SUBSCRIPTION_POLL_MS
+    if (state.cancelSubscriptionPolling) return;
+    state.cancelSubscriptionPolling = window.GridWildPolling.every(
+      PATCH_SUBSCRIPTION_POLL_MS,
+      () => scanPatchSubscriptions({ quiet: true })
     );
   }
 
@@ -6138,11 +6140,6 @@
     );
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") closePatchActionMenu();
-    });
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && subscribedPatches().length) {
-        schedulePatchSubscriptionScan(800);
-      }
     });
     window.map?.on?.("movestart zoomstart", closePatchActionMenu);
     startPatchSubscriptionPolling();

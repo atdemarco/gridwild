@@ -384,16 +384,22 @@
     const controller = timeoutMs ? new AbortController() : null;
     const timeout = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
     const requestUrl = cacheBustedJsonUrl(url, options);
-    const resp = await fetch(requestUrl, {
-      cache: "no-store",
-      signal: controller?.signal
-    }).finally(() => {
-      if (timeout) window.clearTimeout(timeout);
-    });
-    if (!resp.ok) {
-      throw new Error(`Failed to load ${label}: HTTP ${resp.status} for ${requestUrl}`);
+    // Only pinned release indexes can use the CDN's immutable cache headers.
+    // Live pointers, diagnostic overrides and other hosts still bypass storage.
+    const cache = !options.forceCacheBust && !jsonCacheBuster() && window.GridWildMapCache;
+    const versioned = cache && cache.pinned(requestUrl);
+    async function request() {
+      const resp = await fetch(requestUrl, {
+        cache: versioned ? "default" : "no-store",
+        signal: controller?.signal
+      }).finally(() => {
+        if (timeout) window.clearTimeout(timeout);
+      });
+      if (!resp.ok) throw new Error("Failed to load " + label + ": HTTP " + resp.status + " for " + requestUrl);
+      return resp;
     }
-    return resp.json();
+    if (versioned && options.overview) return cache.overview(requestUrl, request);
+    return (await request()).json();
   }
 
   function jsonCacheBuster() {
@@ -434,6 +440,8 @@
     if (state.manifestPromise) return state.manifestPromise;
     const job = (async () => {
       const url = await assetUrl("manifest");
+      // Resolving a direct catalog can itself fetch and install the manifest.
+      if (state.manifest) return state.manifest;
       const manifest = await fetchJson(url, "GridWild asset manifest");
       return cacheManifest(manifest);
     })().catch((error) => {
@@ -481,14 +489,18 @@
 
   async function loadCoarsePMTilesShardManifest() {
     if (state.coarsePMTilesShardManifestPromise) return state.coarsePMTilesShardManifestPromise;
-    state.coarsePMTilesShardManifestPromise = (async () => {
+    const job = (async () => {
       const manifest = await loadManifest();
       const file = manifest?.coarse_pmtiles_shard_manifest_file;
       if (!file) return null;
       const url = await assetRelativeUrl(file);
-      return fetchJson(url, "GridWild coarse PMTiles shard manifest");
-    })();
-    return state.coarsePMTilesShardManifestPromise;
+      return fetchJson(url, "GridWild coarse PMTiles shard manifest", { overview: true });
+    })().catch((error) => {
+      if (state.coarsePMTilesShardManifestPromise === job) state.coarsePMTilesShardManifestPromise = null;
+      throw error;
+    });
+    state.coarsePMTilesShardManifestPromise = job;
+    return job;
   }
 
   async function loadMetadataShardManifest() {

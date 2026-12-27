@@ -42,6 +42,8 @@
   const gpuHorizon = new URLSearchParams(window.location.search).get("horizon3d") === "gpu";
   const bufferWalk = new URLSearchParams(window.location.search).get("crossings3d") !== "classic";
   const conservePower = new URLSearchParams(window.location.search).get("endurance3d") !== "classic";
+  const batchWake = conservePower && new URLSearchParams(window.location.search).get("wake3d") !== "classic";
+  const steadyGps = conservePower && new URLSearchParams(window.location.search).get("drift3d") !== "classic";
   const framingMode = new URLSearchParams(window.location.search).get("framing3d");
   const adaptFraming = framingMode !== "classic";
   const walkingFraming = adaptFraming && framingMode !== "original" ? window.GridWildHereFraming : null;
@@ -64,7 +66,13 @@
   const discovery = interactions && window.GridWildHereDiscovery?.create({
     onHint: moments?.hint,
     openGenus: openHereGenusCodex,
-    redraw: () => scheduleHereMapOnlyRefresh(30),
+    redraw: (pinsChanged) => {
+      // Pins are projected in discovery.frame on every camera draw. Their
+      // index changing does not invalidate the terrain or heat data.
+      if (batchWake && pinsChanged === false) return;
+      if (batchWake && pinsChanged === true && walkSession && !herePaused()) queueWalkFrame();
+      else scheduleHereMapOnlyRefresh(30);
+    },
     close: () => interactions.close()
   });
   const HERE_ELEVATION_STORAGE_KEY = "gw_here_elevation_cache_v1";
@@ -107,6 +115,8 @@
   let here3dPuckSuppressDismiss = false;
   const hereMap3dPointers = new Map();
   let hereMapOnlyRefreshTimer = null;
+  let wakeUntil = 0;
+  let wakeDataTimer = null;
   let hereCameraFrame = null;
   let hereListView = "common";
   let genusCodexScriptPromise = null;
@@ -2598,6 +2608,8 @@
   // Only the full-screen, unselected view owns a walking session. GPS and
   // compass providers are shared with the HUD. No polling or idle render loop.
   let walkSession = null;
+  const batterySaver = conservePower && new URLSearchParams(window.location.search).get("battery3d") !== "off"
+    ? walkModule?.createBatterySaver?.(window.navigator, queueWalkFrame) : null;
   let paintSession = null;
   // The report keeps its original cells when the Field Map moves the camera away.
   let pannedSelection = null;
@@ -2611,6 +2623,7 @@
   });
 
   function stopWalkCamera() {
+    batterySaver?.stop();
     if (walkFrame !== null) cancelAnimationFrame(walkFrame);
     walkFrame = null;
     walkSession?.gait?.cancel();
@@ -2649,13 +2662,21 @@
   function updateWalkFix(session, now) {
     const fix = window.__gwLastUserLocation;
     if (!fix || session.fix === fix) return false;
-    const radiusChanged = window.__gwState?.showGpsCircle &&
-      session.fix?.accuracyMeters !== fix.accuracyMeters;
+    const showRadius = window.__gwState?.showGpsCircle;
+    const radius = showRadius && Number.isFinite(fix.accuracyMeters) && fix.accuracyMeters > 0
+      ? window.gridWildGpsRadius(fix.accuracyMeters) : 0;
+    // Compare the displayed ring to the last drawn radius. Fractional changes
+    // accumulate, and toggling the ring or losing accuracy still updates it.
+    const radiusChanged = steadyGps
+      ? Math.abs((session.radius || 0) - radius) >= 0.5
+      : showRadius && session.fix?.accuracyMeters !== fix.accuracyMeters;
     session.fix = fix;
     const size = gridApi().gridSizeM;
     const meters = size * Math.cos(degToRad(fix.lat));
-    return session.motion.fix(latLngToGridPoint(fix, size), fix.accuracyMeters, meters, now,
-      reducedMotion?.matches) || radiusChanged;
+    const moved = session.motion.fix(latLngToGridPoint(fix, size), fix.accuracyMeters, meters, now,
+      reducedMotion?.matches);
+    if (moved || radiusChanged) session.radius = radius;
+    return moved || radiusChanged;
   }
 
   function walkPose(enabled) {
@@ -2666,12 +2687,14 @@
     const now = performance.now();
     const locked = window.__gwState?.lockToLocation === true;
     if (!walkSession) {
-      const motion = walkModule.create({ classic: !smoothMotion });
+      const motion = walkModule.create({ classic: !smoothMotion, steady: steadyGps });
       motion.heading(window.GridWildCompass?.getState?.()?.heading, now, true);
       if (!locked && fieldMapYaw !== null) motion.look(fieldMapYaw);
       fieldMapYaw = null;
-      walkSession = { motion, locked, lastPaint: now, pacer: smoothMotion && walkModule.createPacer() };
+      walkSession = { motion, locked, lastPaint: now,
+        pacer: smoothMotion && walkModule.createPacer(batterySaver?.active) };
     }
+    if (!vistaFrame) batterySaver?.start();
     const session = walkSession;
     const { motion } = session;
     if (locked !== session.locked) {
@@ -2740,6 +2763,7 @@
         if (world.player) scene.world.player = { ...world.player, cell: api.currentUserCell?.() || world.player.cell };
       }
     } else {
+      if (immersive) cancelWakeDataRefresh();
       scene = buildHereScene(bounds, selection, { immersive, walk });
       terrainScene = (backend || walk) && scene ? { ...scene, host, large: hereMap3dImmersed,
         minIx: bounds.minIx, minIy: bounds.minIy, selection } : null;
@@ -2763,6 +2787,7 @@
         walkingFraming.apply(scene.view, hereMap3dZoom, hereOverviewTilt(hereMap3dZoom),
           window.GridWildPreviewCamera?.());
       scene.view.walk = walk;
+      scene.view.batterySaver = !vistaFrame && !!batterySaver?.active();
       if (!vistaFrame && window.GridWildHereGait && window.GridWildHereCharacter?.gesture) {
         walkSession.gait ||= window.GridWildHereGait.create(frame => {
           if (frame && (document.hidden || reducedMotion?.matches || paintSession ||
@@ -2780,7 +2805,8 @@
       if (scene.view.foliage || scene.view.ripples || ambient || weatherArt) {
         scene.view.breezeMs = walkModule.breezeElapsed(walkSession, performance.now(),
           walk.active || here3dUsesLightweightMotion() || scene.world.detail.lightweightMotion ||
-          reducedMotion?.matches || document.hidden || window.gridWildNatureMotion?.() === false);
+          scene.view.batterySaver || reducedMotion?.matches || document.hidden ||
+          window.gridWildNatureMotion?.() === false);
       }
       if (retainGeometry && !vistaFrame && backend) scene.view.retainGeometry = true;
       if (cullOffscreen && !vistaFrame && backend) scene.view.cullOffscreen = true;
@@ -3852,6 +3878,8 @@
 
   function syncHereActivity() {
     if (herePaused()) {
+      wakeUntil = 0;
+      cancelWakeDataRefresh();
       window.GridWildHereRelief?.stop("hud");
       ++refreshToken;
       clearInterval(hereSkyRefreshTimer);
@@ -3923,6 +3951,8 @@
   }
 
   function setHereMap3dImmersed(immersed, options = {}) {
+    wakeUntil = 0;
+    cancelWakeDataRefresh();
     leaveVistaCamera();
     standalone3d = immersed === true && options.standalone === true;
     const next = standalone3d || (immersed === true && herePanelOpen);
@@ -4846,6 +4876,28 @@
     drawHereMaps(mapEl, bounds, selection, options.cameraOnly === true);
   }
 
+  // Draw the local scene immediately on wake. The account snapshot, surveys
+  // and niches arrive separately afterwards. Give them one fixed window to
+  // share a rebuild, independent of GPS, gestures, navigation and tile events.
+  function cancelWakeDataRefresh() {
+    if (wakeDataTimer === null) return;
+    clearTimeout(wakeDataTimer);
+    wakeDataTimer = null;
+  }
+
+  function scheduleHereDataRefresh(delay) {
+    if (herePaused()) return;
+    if (!wakeUntil || performance.now() >= wakeUntil) {
+      scheduleHereMapOnlyRefresh(delay);
+      return;
+    }
+    if (wakeDataTimer !== null) return;
+    wakeDataTimer = setTimeout(() => {
+      wakeDataTimer = null;
+      renderHereMapOnlyForCurrentView();
+    }, 220);
+  }
+
   function scheduleHereMapOnlyRefresh(delay = 10) {
     if (herePaused()) return;
     clearTimeout(hereMapOnlyRefreshTimer);
@@ -5579,8 +5631,13 @@
         if (center && previous && center.ix === previous.ix && center.iy === previous.iy) return;
         // The walking frame handles re-anchoring. Do not rebuild a second
         // time for Leaflet following GPS. Keep the Here report live when open.
+        // A raw GPS pan can be ahead of the animated pose or have been
+        // rejected for poor accuracy. Only the pose should move the mesh.
+        const gpsPan = steadyGps && Date.now() < window.__gwState.programmaticAutoCenterUntil;
         if (bufferWalk && terrainRenderer && standalone3d && !herePanelOpen && !vistaFrame &&
-            center && previous && walkModule.withinApron?.(previous.ix, previous.iy, center.ix, center.iy)) {
+            center && previous && (gpsPan ||
+              walkModule.withinApron?.(previous.ix, previous.iy, center.ix, center.iy))) {
+          if (gpsPan && walkSession.fix?.accuracyMeters > 40) return;
           requestHere3dOsmCoverage(gridApi().centerAreaBounds(HERE_RADIUS_CELLS), null);
           return;
         }
@@ -5608,7 +5665,10 @@
       cancelHereHeat();
       scheduleRefresh(10);
     });
-    const refreshRelief = () => {
+    const refreshRelief = (event) => {
+      // Resume also wakes the survey preview. Here already requested the
+      // current ground on visibilitychange. New tile deliveries still redraw.
+      if (batchWake && event.detail?.resumed) return;
       if (!document.hidden && here3dActive() && !paintSession && !hereMap3dDrag)
         scheduleHereMapOnlyRefresh(20);
     };
@@ -5647,7 +5707,15 @@
       window.addEventListener(event, loadVisibleSurveys);
     for (const event of ["gwSurveyGeometryChanged", "gwNicheGeometryChanged", "gwPathRibbonChanged"]) {
       window.addEventListener(event, () => {
-        if (hereMap3dImmersed && window.GridWildHereFeatures) scheduleHereMapOnlyRefresh(30);
+        if (hereMap3dImmersed && window.GridWildHereFeatures) {
+          // The niche layer also announces an empty result on reconnect.
+          // Removing the last displayed niche still needs a redraw.
+          if (batchWake && event === "gwNicheGeometryChanged" && immersiveCamera &&
+              !immersiveCamera.world.niches?.length && !window.GridWildLocalNiches?.getNiches?.().length)
+            return;
+          if (event === "gwPathRibbonChanged") scheduleHereMapOnlyRefresh(30);
+          else scheduleHereDataRefresh(30);
+        }
       });
     }
     window.addEventListener("gwPatchPreviewsChanged", () => {
@@ -5665,7 +5733,9 @@
       "gwEconomyChanged"
     ]) {
       window.addEventListener(event, () => {
-        if (here3dActive()) scheduleHereMapOnlyRefresh();
+        if (!here3dActive()) return;
+        if (event === "gwBootstrapReady" || event === "gwBootstrapDetailsReady") scheduleHereDataRefresh(10);
+        else scheduleHereMapOnlyRefresh();
       });
     }
     window.addEventListener("gwUserLocationUpdated", () => {
@@ -5709,6 +5779,8 @@
           fieldMapYaw = walkSession.view.headingDeg;
         stopWalkCamera();
       } else if (here3dActive()) {
+        if (batchWake && hereMap3dImmersed && !vistaFrame && !paintSession)
+          wakeUntil = performance.now() + 1500;
         if (conservePower && herePanelOpen) scheduleRefresh(10);
         else scheduleHereMapOnlyRefresh();
       }

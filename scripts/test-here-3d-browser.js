@@ -9,6 +9,7 @@
 // --walking exercises full-screen GPS, compass and touch with the simulator.
 // --camera measures idle, repeated heading, turning and GPS walking redraws.
 // --endurance checks stationary GPS noise, background updates and repeated resumes.
+// --battery simulates a low battery, charging and Vista restoration.
 // --labels checks projected name collisions, orientation, size and tap handling.
 // --framing checks rotation, horizon visibility and gesture continuity.
 // --transitions checks outer geometry and camera cost. Add --horizon for the largest area.
@@ -50,7 +51,8 @@ const camera = process.argv.includes("--camera");
 const framing = process.argv.includes("--framing");
 const transitions = process.argv.includes("--transitions");
 const endurance = process.argv.includes("--endurance");
-const walking = camera || endurance || framing || process.argv.includes("--walking");
+const battery = process.argv.includes("--battery");
+const walking = battery || camera || endurance || framing || process.argv.includes("--walking");
 const hudSwitch = process.argv.includes("--switch");
 const analytical = process.argv.includes("--analytical");
 const lighting = process.argv.includes("--lighting");
@@ -195,6 +197,7 @@ async function main() {
     if (process.argv.includes("--gpu-horizon")) params.set("horizon3d", "gpu");
     if (process.argv.includes("--classic-crossings")) params.set("crossings3d", "classic");
     if (process.argv.includes("--classic-endurance")) params.set("endurance3d", "classic");
+    if (process.argv.includes("--no-battery")) params.set("battery3d", "off");
     if (process.argv.includes("--classic-lighting")) params.set("lighting3d", "classic");
     if (process.argv.includes("--classic-tiles")) params.set("tiles3d", "classic");
     if (obstructions) params.set("sky", "day");
@@ -237,6 +240,11 @@ async function main() {
     if (process.argv.includes("--relief-tiles") && !process.argv.includes("--groups")) params.set("relief3d",process.argv.includes("--metres")?"single":"png");
     await page.goto(addr + "/?" + params, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.GridWildHerePanel);
+    if (battery) {
+      await require("./walk-simulator/test-here-battery")(page, webgl, params.has("battery3d") || params.has("endurance3d"));
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes("--compare-elevation")) {
       await require("./walk-simulator/test-relief-formats")(page);
       assert.deepEqual(errors, []);

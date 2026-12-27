@@ -380,7 +380,13 @@
     // Restoring a Vista can precede the first immersive frame.
     if (!hereView && !window.GridWildHerePanel?.isImmersed?.()) return;
     hereDestination = L.latLng(latlng);
-    scheduleSync();
+    // Move the inset and resolve its own regional tiles before the next
+    // 3D frame. A jump can cross archives even at the same zoom.
+    syncFromMainMap();
+    if (overviewMap) {
+      window.clearTimeout(baseLayerTimer);
+      refreshBaseLayer();
+    }
   }
 
   function showHereView(scene) {

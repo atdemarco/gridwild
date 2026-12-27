@@ -1254,7 +1254,7 @@
       messages: [],
       loading: false,
       sending: false,
-      pollTimer: null,
+      cancelPolling: null,
       picker: null
     };
 
@@ -1262,14 +1262,14 @@
     bindComposer(controller);
 
     if (canRead) {
-      refresh(controller);
-      controller.pollTimer = window.setInterval(() => {
+      if (window.GridWildPolling.active()) refresh(controller);
+      controller.cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS, () => {
         if (!container.isConnected) {
           destroy(container);
           return;
         }
         refresh(controller, { quiet: true });
-      }, POLL_INTERVAL_MS);
+      }, { catchUp: true });
     }
 
     return controller;
@@ -1279,7 +1279,7 @@
     const controller = controllers.get(container);
     if (!controller) return;
 
-    window.clearInterval(controller.pollTimer);
+    controller.cancelPolling?.();
     closeAttachmentPicker(controller);
     controllers.delete(container);
   }

@@ -1951,6 +1951,66 @@ test("walking and gestures pace to the display clock and back off only under sus
   }
 });
 
+test("battery saver uses separate entry and exit levels and releases listeners between walks", async () => {
+  const battery = Object.assign(new EventTarget(), { charging: false, level: 0.21 });
+  let changes = 0, calls = 0;
+  const saver = walk.createBatterySaver({ getBattery() { calls++; return battery; } }, () => changes++);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  saver.start();
+  saver.stop();
+  await tick();
+  const set = (level, charging = false) => {
+    Object.assign(battery, { level, charging });
+    battery.dispatchEvent(new Event("levelchange"));
+  };
+  set(0.2);
+  assert.equal(changes, 0);
+  saver.start();
+  saver.start();
+  assert.equal(saver.active(), true);
+  set(0.21);
+  set(0.24);
+  assert.equal(changes, 1);
+  set(0.25);
+  assert.equal(saver.active(), false);
+  set(0.01, true);
+  assert.equal(changes, 2);
+  set(0.01);
+  assert.equal(changes, 3);
+  saver.stop();
+  set(0.7);
+  assert.equal(changes, 3);
+  assert.equal(calls, 1);
+  for (const nav of [{}, { getBattery: () => Promise.reject(new Error("blocked")) }]) {
+    const unavailable = walk.createBatterySaver(nav, () => changes++);
+    unavailable.start();
+    await tick();
+    assert.equal(unavailable.active(), false);
+    unavailable.stop();
+  }
+  assert.equal(changes, 3);
+});
+
+test("low battery reuses the slower camera rates even when rendering is fast", () => {
+  for (const hz of [60, 90, 120]) {
+    for (const gesture of [true, false]) {
+      let saving = true;
+      const pacer = walk.createPacer(() => saving);
+      function count(start) {
+        let draws = 0;
+        for (let i = 0; i < hz; i++) {
+          if (pacer.ready(start + i * 1000 / hz, gesture)) draws++;
+          pacer.record(6);
+        }
+        return draws;
+      }
+      assert.equal(count(0), gesture ? 30 : 20);
+      saving = false;
+      assert.equal(count(2000), gesture ? 60 : 30);
+    }
+  }
+});
+
 test("frequent compass updates keep turning, suppress tiny jitter and settle without overshoot", () => {
   const next = walk.create(), classic = walk.create({ classic: true });
   for (const motion of [next, classic]) motion.heading(0, 0, true);
@@ -2069,6 +2129,52 @@ test("only changed compass targets request another frame and duplicate readings 
   assert.equal(motion.sample(420).active, false);
   assert.equal(motion.heading(null, 430), true);
   assert.equal(motion.heading(null, 440), false);
+});
+
+test("a resting camera ignores alternating GPS drift across cells without starting a stride", () => {
+  const motion = walk.create({ steady: true });
+  const origin = point(0, 0);
+  motion.fix(origin, 6, 5, 0);
+  motion.look(90);
+  motion.release(0);
+  for (let i = 1; i <= 12; i++) {
+    assert.equal(motion.fix(point(0, i % 2 ? 0.4 : -0.4), 6, 5, i * 1000), false);
+  }
+  motion.heading(30, 12500);
+  const pose = motion.sample(13000);
+  assert.deepEqual(pose.point, origin);
+  assert.equal(pose.travelM, 0);
+  assert.equal(pose.heading, 30);
+  assert.equal(pose.yaw, 90);
+  assert.equal(pose.active, false);
+});
+
+test("consistent slow steps start the camera, which follows turns and settles again", () => {
+  const motion = walk.create({ steady: true });
+  const update = (x, y, ms) => motion.fix(point(x, y), 6, 5, ms);
+  update(0, 0, 0);
+  assert.equal(update(0, 0.12, 500), false);
+  assert.equal(update(0, 0.24, 1000), false);
+  assert.equal(update(0, 0.36, 1500), true);
+  assert.equal(motion.sample(1800).moving, true);
+  assert.equal(update(0.3, 0.36, 2500), true);
+  assert.deepEqual(motion.sample(3800).point, point(0.3, 0.36));
+  assert.equal(update(0, 0.36, 5000), false);
+  assert.equal(update(0.6, 0.36, 6000), false);
+  assert.equal(update(0.6, 0.36, 10000), false); // expired candidate
+  assert.equal(update(0.6, 0.36, 11000), true);
+  assert.deepEqual(motion.sample(11000).point, point(0.6, 0.36));
+});
+
+test("steady GPS keeps immediate relocation and rejects unreliable fixes", () => {
+  const motion = walk.create({ steady: true });
+  motion.fix(point(0, 0), 5, 5, 0);
+  assert.equal(motion.fix(point(0, 8), 50, 5, 1000), false);
+  assert.equal(motion.fix(point(0, 8), 6, 5, 2000), true);
+  assert.deepEqual(motion.sample(2000).point, point(0, 8));
+  assert.equal(motion.fix(point(0, 8.6), 12, 5, 3000), false);
+  assert.equal(motion.fix(point(0, 9), 12, 5, 4000, true), true);
+  assert.deepEqual(motion.sample(4000).point, point(0, 9));
 });
 
 test("walking smooths fractional grid movement, filters drift and snaps after sleep or relocation", () => {

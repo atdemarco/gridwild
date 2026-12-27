@@ -426,10 +426,8 @@ function hasGridWildResumeSession() {
 }
 
 function refreshGridWildAfterResumeBootstrap() {
-  window.GridWildPlayerUI?.refreshPlayerUI?.();
-  window.GridWildPlayerInteractions?.refresh?.({ quiet: true });
-  window.GridWildPartyLive?.loadParty?.({ forceHistory: true, forceNearby: true });
-  window.GridWildPartyLive?.refreshPartySheet?.();
+  // applyGridWildBootstrapData already refreshed the player and dispatched
+  // gwBootstrapReady to the inbox, party and presence controllers.
   window.GridWildParty?.refreshMapBeacon?.();
   window.refreshGridWildMobileInfo?.();
 }

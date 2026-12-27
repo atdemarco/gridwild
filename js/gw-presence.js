@@ -21,7 +21,7 @@
   let lastPollAt = 0;
   let nextPollRetryAt = 0;
   let pollInFlight = false;
-  let pollTimer = null;
+  let cancelPolling = null;
   let authBlocked = false;
   let presenceLayer = null;
   let mapEventsBound = false;
@@ -372,6 +372,7 @@
   }
 
   async function sendHeartbeat(options = {}) {
+    if (!window.GridWildPolling.active()) return null;
     const force = !!options.force;
     if (!shouldPublish()) return null;
 
@@ -443,6 +444,7 @@
   }
 
   async function pollNearby(options = {}) {
+    if (!window.GridWildPolling.active()) return null;
     if (authBlocked || !isOnlineGameplayReady() || !isSignedIn()) {
       stopPolling();
       clearLayer();
@@ -487,20 +489,14 @@
   }
 
   function startPolling() {
-    if (pollTimer || authBlocked || !isOnlineGameplayReady() || !isSignedIn()) return;
-
-    pollTimer = setInterval(() => {
-      pollNearby();
-    }, POLL_INTERVAL_MS);
-
+    if (cancelPolling || authBlocked || !isOnlineGameplayReady() || !isSignedIn()) return;
+    cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS, () => pollNearby());
     pollNearby({ force: true });
   }
 
   function stopPolling() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    cancelPolling?.();
+    cancelPolling = null;
   }
 
   function bindMapEvents() {
@@ -571,6 +567,7 @@
     }
 
     bindMapEvents();
+    stopPolling();
     startPolling();
     sendHeartbeat({ force: true });
     refreshSettingsStatus();
@@ -610,13 +607,6 @@
   window.addEventListener("pagehide", () => {
     if (publishVisibility === "visible") {
       markOffline({ keepalive: true });
-    }
-  });
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      sendHeartbeat({ force: true });
-      pollNearby({ force: true });
     }
   });
 

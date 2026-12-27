@@ -6,13 +6,53 @@
   const turn = (from, to) => wrap(to - from + 180) - 180;
   const ease = (t) => t * t * (3 - 2 * t);
 
+  // Only listen during a walk. Keep the level on device, and redraw only
+  // when crossing a threshold or plugging in, never on every percentage.
+  function createBatterySaver(nav, redraw) {
+    let watching = false, pending = false, battery, saving = false;
+    function update() {
+      const level = battery.level;
+      const next = battery.charging === false && Number.isFinite(level) && level >= 0 &&
+        (saving ? level < 0.25 : level <= 0.20);
+      if (saving === next) return;
+      saving = next;
+      if (watching) redraw();
+    }
+    function listen() {
+      battery.addEventListener("levelchange", update);
+      battery.addEventListener("chargingchange", update);
+      update();
+    }
+    function start() {
+      if (watching) return;
+      watching = true;
+      if (battery) return listen();
+      if (pending || !nav?.getBattery) return;
+      pending = true;
+      Promise.resolve().then(() => nav.getBattery()).then(manager => {
+        if (!manager?.addEventListener || !manager.removeEventListener) return;
+        battery = manager;
+        if (watching) listen();
+      }).catch(() => { /* Battery status may be blocked by the browser. */ })
+        .finally(() => { pending = false; });
+    }
+    function stop() {
+      if (!watching) return;
+      watching = false;
+      battery?.removeEventListener("levelchange", update);
+      battery?.removeEventListener("chargingchange", update);
+    }
+    return { start, stop, active: () => watching && saving };
+  }
+
   // Use the browser's frame clock for both scheduling and throttling. Drawing
   // time is measured separately so it isn't added to the requested interval.
-  function createPacer() {
+  function createPacer(saving = () => false) {
     let last = -Infinity, period = 0, carry = 0;
     let slow = 0, fast = 0, limited = false;
     function ready(now, gesture = false) {
-      const hz = gesture ? (limited ? 30 : 60) : (limited ? 20 : 30);
+      const slower = limited || saving();
+      const hz = gesture ? (slower ? 30 : 60) : (slower ? 20 : 30);
       const interval = 1000 / hz;
       const elapsed = now - last + (period === interval ? carry : 0);
       if (elapsed < interval - 1) return false;
@@ -31,10 +71,10 @@
       if (slow >= 3) limited = true;
       if (fast >= 16) limited = false;
     }
-    return { ready, record, get limited() { return limited; } };
+    return { ready, record, get limited() { return limited || saving(); } };
   }
 
-  function create({ classic = false } = {}) {
+  function create({ classic = false, steady = false } = {}) {
     let start,
       target,
       reference,
@@ -54,6 +94,7 @@
       returning = null;
 
     let entrySpeed = 0, angularSlope = 0, returnTurn = 0;
+    let candidate = null, walkingUntil = -Infinity;
     // A short acceleration and braking ramp with constant speed in between.
     // Only travel along the segment between the displayed and accepted fixes.
     const ramp = 0.18;
@@ -113,11 +154,33 @@
       if (!Number.isFinite(point?.ix) || !Number.isFinite(point?.iy) || !(metersPerCell > 0))
         return false;
       const error = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 5;
-      if (error > 40) return false;
+      if (error > 40) {
+        candidate = null;
+        return false;
+      }
       const separation = (a, b) => Math.hypot(a.ix - b.ix, a.iy - b.iy) * metersPerCell;
       const delta = target ? separation(point, target) : Infinity;
       const elapsed = now - movedAt;
-      if (delta < Math.max(0.65, error * 0.18)) return false;
+      if (delta < Math.max(0.65, error * 0.18)) {
+        candidate = null;
+        return false;
+      }
+      // At rest, wait for a second consistent fix before animating a small
+      // displacement inside the accuracy radius. Measure from the last accepted
+      // point so slow steps accumulate. Keep the usual cadence once walking.
+      if (steady && now > walkingUntil && delta <= Math.min(3.5, error * 0.38)) {
+        const dx = point.ix - target.ix, dy = point.iy - target.iy;
+        const length = Math.hypot(dx, dy);
+        const confirmed = candidate && now - candidate.time <= 3000 &&
+          length >= candidate.length * 0.8 &&
+          dx * candidate.dx + dy * candidate.dy >= 0.8 * length * candidate.length;
+        if (!confirmed) {
+          candidate = { dx, dy, length, time: now };
+          return false;
+        }
+      }
+      candidate = null;
+      walkingUntil = target && delta <= 25 ? now + 1800 : -Infinity;
       // Teleports, stale fixes and wakeups must not animate across the map.
       if (!target || delta > 25 || elapsed > 8000) {
         start = target = reference = point;
@@ -235,7 +298,7 @@
     const age = Math.round(now - session.breezeStart);
     return age < 9600 ? age : null;
   }
-  const api = { create, createPacer, gesture, pan, withinApron, breezeElapsed };
+  const api = { create, createPacer, createBatterySaver, gesture, pan, withinApron, breezeElapsed };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereWalk = api;
 })();

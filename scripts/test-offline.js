@@ -141,6 +141,7 @@ test("activation removes only old interface caches and keeps unrelated storage",
 });
 function connectivity({ readyState } = {}) {
   const timers = new Map();
+  const intervals = new Map();
   let counter = 0,
     requests = 0,
     boots = 0,
@@ -165,10 +166,16 @@ function connectivity({ readyState } = {}) {
       return counter;
     },
     clearTimeout: (id) => timers.delete(id),
+    setInterval: (callback, delay) => {
+      intervals.set(++counter, { callback, delay });
+      return counter;
+    },
+    clearInterval: (id) => intervals.delete(id),
     GridWildAPI: { getPlayerId: () => "player-a", getSessionToken: () => "token-a" },
     GridWildOnline: { state: () => ({}) },
     startGridWildOnlineBootstrap: async () => {
       boots++;
+      context.dispatchEvent(new CustomEvent("gwBootstrapReady"));
       return { player: { id: "player-a" } };
     },
     resumeGridWildLocation: () => resumes++,
@@ -181,12 +188,14 @@ function connectivity({ readyState } = {}) {
     }
   });
   context.window = context;
+  vm.runInNewContext(read("js/gw-foreground-polling.js"), context);
   vm.runInNewContext(read("js/gw-connectivity.js"), context);
   return {
     context,
     document,
     api: context.GridWildConnectivity,
     timers,
+    intervals,
     counters: () => ({ requests, boots, resumes, pauses, auth, backups }),
     flush: async (delay) => {
       for (const [id, row] of [...timers])
@@ -258,6 +267,93 @@ test("sleep stops GPS and wake events restart it once without reloading the edit
   assert.equal(fixture.counters().pauses, 1);
   assert.equal(fixture.counters().resumes, 1);
   assert.equal(fixture.counters().boots, 1);
+});
+test("foreground timers pause through sleep and failed wake, then catch up once", async () => {
+  const f = connectivity();
+  const { context, document, intervals } = f;
+  const polling = context.GridWildPolling;
+  let reads = 0;
+  const cancel = polling.every(5000, () => reads++, { catchUp: true });
+  const [first] = intervals.values();
+  first.callback();
+  assert.equal(reads, 1);
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  context.dispatchEvent(new Event("gwBootstrapReady"));
+  first.callback(); // A timer task already queued before the tab was hidden.
+  assert.equal(reads, 1);
+  assert.equal(intervals.size, 0);
+  const detached = polling.every(5000, () => assert.fail("closed chat"), { catchUp: true });
+  detached();
+  const fetch = context.fetch;
+  context.fetch = async () => ({ ok: false, json: async () => ({}) });
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await f.api.check("wake");
+  assert.equal(intervals.size, 0);
+  context.GridWildOnline.isReady = () => true;
+  context.fetch = fetch;
+  await f.api.check("connection-check");
+  assert.equal(f.counters().boots, 1);
+  assert.equal(reads, 2);
+  assert.equal(intervals.size, 1);
+  context.dispatchEvent(new Event("gwBootstrapReady"));
+  assert.equal(reads, 2);
+  cancel();
+  assert.equal(intervals.size, 0);
+});
+test("the party sheet and cover share one poll across repeated offline cycles", async () => {
+  const f = connectivity();
+  const { context, intervals } = f;
+  const calls = [];
+  context.__gwState = { bootstrapReady: true, activePartyId: null };
+  context.GridWildParty = { refreshOpenCover: id => calls.push("cover:" + id) };
+  context.GridWildAPI.getParty = async () => { calls.push("party"); return { party: null }; };
+  context.GridWildAPI.getNearbyParties = async () => { calls.push("nearby"); return {}; };
+  context.GridWildAPI.getPartyHistory = async () => { calls.push("history"); return {}; };
+  vm.runInNewContext(read("js/gw-party-live.js"), context);
+  const party = context.GridWildPartyLive;
+  party.startPartyPolling();
+  party.startCoverPolling("park");
+  for (let i = 0; i < 3; i++) {
+    context.navigator.onLine = false;
+    context.dispatchEvent(new Event("offline"));
+    assert.equal(intervals.size, 0);
+    context.navigator.onLine = true;
+    context.dispatchEvent(new Event("online"));
+    assert.equal(intervals.size, 0);
+    await f.api.check("reconnect");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.splice(0), ["party", "nearby", "history", "cover:park"]);
+    assert.equal(intervals.size, 1);
+    const [job] = intervals.values();
+    assert.equal(job.delay, 15000);
+    await job.callback();
+    assert.deepEqual(calls.splice(0), ["party", "cover:park"]);
+  }
+  party.stopCoverPolling();
+  await [...intervals.values()][0].callback();
+  assert.deepEqual(calls, ["party"]);
+  party.stopPartyPolling();
+  assert.equal(intervals.size, 0);
+});
+test("a party poll already in flight does not request more data after hiding", async () => {
+  const { context, document, intervals } = connectivity();
+  let release;
+  context.__gwState = { bootstrapReady: true, activePartyId: "park" };
+  context.GridWildAPI.getParty = () => new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  context.GridWildAPI.getPartyRoute = context.GridWildAPI.getNearbyParties =
+    context.GridWildAPI.getPartyHistory = async () => { calls++; return {}; };
+  vm.runInNewContext(read("js/gw-party-live.js"), context);
+  context.GridWildPartyLive.startPartyPolling();
+  const pending = [...intervals.values()][0].callback();
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  release({ party: { id: "park", status: "active" } });
+  await pending;
+  assert.equal(calls, 0);
+  assert.equal(intervals.size, 0);
 });
 test("expired login is distinct from offline and never signs out or clears drafts", async () => {
   const fixture = connectivity();

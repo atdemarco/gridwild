@@ -101,7 +101,10 @@
         const body = await response.json();
         if (!response.ok || body.gridwild !== true) throw new Error("GridWild unreachable");
         if (epoch !== generation || !visible()) return false;
-        const refreshSession = reason !== "connection-check" || !window.GridWildOnline?.isReady?.();
+        // A failed wake can leave the previous session marked ready. The next
+        // successful check must still refresh it before foreground reads resume.
+        const refreshSession = reason !== "connection-check" || !window.GridWildOnline?.isReady?.() ||
+          window.GridWildPolling?.active() === false;
         const data = refreshSession
           ? await window.startGridWildOnlineBootstrap?.({ force: true })
           : true;
@@ -225,6 +228,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       hiddenAt = Date.now();
+      window.clearTimeout(timer);
       window.clearTimeout(retryTimer);
       probe?.abort();
       window.pauseGridWildLocation?.();

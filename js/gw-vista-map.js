@@ -351,6 +351,10 @@
     if (window.GridWildSelectionTool?.getSelection()) window.GridWildSelectionTool.clear();
     const target = [v.lat, v.lng];
     map.setView(target, v.zoom, { animate: false });
+    // A Vista is a completed jump. Resolve its region before the first
+    // scheduled 3D draw instead of waiting for the normal pan debounce.
+    const basemap = window.GridWildOsmBasemap;
+    if (basemap?.enabled?.()) basemap.selectShard("vista");
     applySettings(v, personal);
     here.restoreVistaCamera(v);
     if (v.mode === "3d") window.GridWildOverviewMap?.focusDestination?.(target);

@@ -78,6 +78,7 @@
     let lastHint = -Infinity,
       buildFrame,
       updateTimer;
+    let hadPins = false;
     const announced = new Set();
     const grid = () => window.GridWildGrid;
 
@@ -207,7 +208,7 @@
           history = seen;
           boundsKey = null;
           locate();
-          if (rows.length > 512) redraw();
+          if (rows.length > 512) redraw(index.size > 0);
         }
       }
       batch();
@@ -216,6 +217,9 @@
       cancelAnimationFrame(buildFrame);
       clearTimeout(updateTimer);
       leave();
+      // Several account and draft notifications can arrive before the
+      // rebuild. Remember whether an old pin needs removing across the burst.
+      hadPins ||= pins.length > 0;
       clearRecords();
       history.clear();
       if (event?.type === "gwAccountChanged") {
@@ -224,7 +228,8 @@
       }
       updateTimer = setTimeout(() => {
         rebuild();
-        redraw();
+        redraw(hadPins || index.size > 0);
+        hadPins = false;
       }, 50);
     }
 
@@ -373,6 +378,7 @@
       leave();
       cancelAnimationFrame(buildFrame);
       clearTimeout(updateTimer);
+      hadPins = false;
       history.clear();
       clearRecords();
       announced.clear();

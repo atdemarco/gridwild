@@ -270,7 +270,9 @@
         layer.camera;
       // Avoid a synchronous layout read after the HUD and Field Map update.
       // A resize rebuilds the scene. Remeasure on host, scene, aspect or DPR changes.
-      const dpr = window.devicePixelRatio;
+      // Scale only the terrain buffer. SVG labels, markers and hit testing
+      // stay in their usual coordinates at the screen's native resolution.
+      const dpr = view.batterySaver ? Math.min(1, window.devicePixelRatio || 1) : window.devicePixelRatio;
       if (!view.optimizeCamera || !surface || retainedCells !== world.cells ||
           surface.w !== w || surface.h !== h || surface.dpr !== dpr) {
         surface = { w, h, dpr, size: resolution(host.clientWidth || w, host.clientHeight || h, dpr) };

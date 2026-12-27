@@ -1437,6 +1437,28 @@ Run `node scripts/test-here-3d-browser.js --presence` with and without
 Use `?presence3d=off` to skip the overlay for a page load. The Phase 8
 checkpoint is `f42b0ba48`. Phase 9 lives on `codex/here-3d-presence`.
 
+## LW13.2E · Automatic low-battery graphics
+
+When the browser provides battery status, the full-screen 3D walking and
+exploration view saves power at 20% charge or less while unplugged. It
+restores normal graphics on charging or at 25%. The gap avoids switching
+back and forth near the threshold. Unsupported or blocked readings leave
+the normal graphics settings in place. GridWild listens for changes during
+the walk and never stores or transmits the charge level.
+
+WebGL caps the terrain buffer at one pixel per CSS pixel and uses the
+existing slower camera targets of 20 frames per second for movement and
+30 for gestures. Both renderers pause decorative nature motion. Labels,
+GPS, heat coverage, routes and saved render distance stay unchanged.
+Saved Vistas, area inspections, the Here inset and Survey Designer keep
+their usual rendering.
+
+Use `?battery3d=off` to compare the previous behavior on a phone. Run
+`node scripts/test-here-3d-browser.js --battery --webgl` to simulate a low
+battery, charging, a Vista and a return to walking. Omit `--webgl` to check
+SVG or add `--no-battery` to verify the rollback. The test measures terrain
+buffer size, not battery drain.
+
 ## Field discovery in full-screen 3D
 
 Open Here → 3D → full screen with no explicit area selected. **Layer controls**

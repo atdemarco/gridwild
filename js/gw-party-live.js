@@ -4,7 +4,6 @@
 
 (function () {
   const PARTY_POLL_INTERVAL_MS = 15000;
-  const PARTY_COVER_POLL_INTERVAL_MS = 15000;
   const NEARBY_PARTIES_REFRESH_MS = 30000;
   const PARTY_HISTORY_REFRESH_MS = 60000;
 
@@ -291,6 +290,7 @@
       }
 
       const data = await window.GridWildAPI.getParty(activeId || null);
+      if (options.automatic && !window.GridWildPolling.active()) return currentPartySnapshot();
       const now = Date.now();
       const shouldRefreshNearby =
         options.forceNearby ||
@@ -349,6 +349,7 @@
         setActivePartyId(party.id);
       }
 
+      if (options.automatic && !window.GridWildPolling.active()) return data;
       if (shouldRefreshNearby) {
         try {
           const nearby = await window.GridWildAPI.getNearbyParties();
@@ -367,7 +368,7 @@
         !lastPartyHistoryLoadedAt ||
         now - lastPartyHistoryLoadedAt >= PARTY_HISTORY_REFRESH_MS;
 
-      if (shouldRefreshHistory)
+      if (shouldRefreshHistory && (!options.automatic || window.GridWildPolling.active()))
         try {
           const history = await window.GridWildAPI?.getPartyHistory?.(25);
           window.__gwState.partyHistory = history?.parties || [];
@@ -582,46 +583,41 @@
     }
   }
 
-  let partyPollTimer = null;
+  let cancelPartyPolling = null;
+  let coverPartyId = null;
+
+  // The sheet and cover use the same party snapshot and cadence.
+  async function pollParty(force = false) {
+    if (!window.GridWildPolling.active()) return;
+    await loadParty({ automatic: true, forceHistory: force, forceNearby: force });
+    if (!window.GridWildPolling.active()) return;
+    refreshPartySheet();
+    if (coverPartyId) window.GridWildParty?.refreshOpenCover?.(coverPartyId);
+  }
 
   function startPartyPolling() {
-    stopPartyPolling();
-    if (!isOnlineGameplayReady()) return;
-
-    partyPollTimer = setInterval(async () => {
-      await loadParty();
-      refreshPartySheet();
-    }, PARTY_POLL_INTERVAL_MS);
+    if (cancelPartyPolling || !isOnlineGameplayReady()) return;
+    cancelPartyPolling = window.GridWildPolling.every(PARTY_POLL_INTERVAL_MS, pollParty);
   }
 
   function stopPartyPolling() {
-    if (partyPollTimer) {
-      clearInterval(partyPollTimer);
-      partyPollTimer = null;
-    }
+    cancelPartyPolling?.();
+    cancelPartyPolling = null;
   }
 
   function startCoverPolling(partyId) {
-    stopCoverPolling();
-    if (!isOnlineGameplayReady()) return;
-
-    window.__gwPartyCoverPollTimer = setInterval(async () => {
-      await loadParty();
-      window.GridWildParty?.refreshOpenCover?.(partyId);
-    }, PARTY_COVER_POLL_INTERVAL_MS);
+    coverPartyId = partyId;
+    startPartyPolling();
   }
 
   function stopCoverPolling() {
-    if (window.__gwPartyCoverPollTimer) {
-      clearInterval(window.__gwPartyCoverPollTimer);
-      window.__gwPartyCoverPollTimer = null;
-    }
+    coverPartyId = null;
   }
 
-  window.addEventListener("gwBootstrapReady", async () => {
-    await loadParty({ forceHistory: true, forceNearby: true });
-    refreshPartySheet();
+  window.addEventListener("gwBootstrapReady", () => {
+    stopPartyPolling();
     startPartyPolling();
+    pollParty(true);
   });
 
   window.GridWildPartyLive = {

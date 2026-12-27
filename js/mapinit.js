@@ -1009,6 +1009,7 @@ function createGridWildBasemapRangeSource(url) {
 
       return {
         data: await resp.arrayBuffer(),
+        verifiedRange: window.GridWildMapCache?.exactRange(resp, offset, length),
         etag,
         cacheControl: resp.headers.get("Cache-Control") || undefined,
         expires: resp.headers.get("Expires") || undefined
@@ -1055,7 +1056,8 @@ function createGridWildBasemapPMTilesArchive(url) {
     if (!archivePromise) {
       archivePromise = loadGridWildBasemapPMTilesCtor()
         .then((PMTilesCtor) => {
-          archive = new PMTilesCtor(createGridWildBasemapRangeSource(sourceUrl));
+          const reader = createGridWildBasemapRangeSource(sourceUrl);
+          archive = new PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
           return archive;
         })
         .catch((error) => {
@@ -1761,6 +1763,7 @@ window.createGridWildDefaultBaseLayer = createGridWildDefaultBaseLayer;
 window.createGridWildBlankBaseLayer = createBlankBaseLayer;
 window.createGridWildOsmBasemapLayer = createGridWildOsmBasemapLayer;
 window.GridWildOsmBasemap = {
+  archive: createGridWildBasemapPMTilesArchive,
   planningArchive(bounds) {
     // Use the same regional archive as a planning map, independent of GPS.
     const targetMap = { getBounds: () => bounds, getCenter: () => bounds.getCenter(), getZoom: () => 17 };

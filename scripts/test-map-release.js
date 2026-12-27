@@ -5,6 +5,119 @@ const path = require("node:path");
 const vm = require("node:vm");
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 
+const release = "https://assets.gridwild.com/previews/gridwild_us_20261213_transport_v002/";
+const archive = release + "coarse_pmtiles/regional.pmtiles";
+function recentMapFixture(search = "") {
+  const entries = new Map();
+  let trim;
+  const store = {
+    match: async (url, options) => {
+      const key = options?.ignoreSearch ? [...entries.keys()].find(k => k.split("?")[0] === url) : url;
+      return entries.get(key)?.clone();
+    },
+    put: async (key, value) => entries.set(key, value),
+    keys: async () => [...entries.keys()].map(url => ({url})),
+    delete: async key => entries.delete(key.url)
+  };
+  const window = {
+    location: { search }, caches: { open: async () => store },
+    setTimeout: fn => { trim = fn; return 1; }
+  };
+  vm.runInNewContext(read("js/gw-map-cache.js"), {
+    window, URL, URLSearchParams, AbortController, Response, TextDecoder
+  });
+  return { window, cache: window.GridWildMapCache, entries, store, trim: () => trim() };
+}
+
+const partial = (offset, length, etag = '"one"') => ({
+  data: new Uint8Array(length).fill(4).buffer, etag,
+  cacheControl: "public, max-age=31536000, immutable",
+  verifiedRange: true
+});
+
+test("the production CDN hides Content-Range and exposes Content-Length to the browser", () => {
+  const { cache } = recentMapFixture();
+  const response = { status: 206, type: "cors", headers: new Headers({ "Content-Length": "4" }) };
+  assert.ok(cache.exactRange(response, 0, 4));
+  assert.ok(!cache.exactRange(response, 0, 5));
+  assert.ok(!cache.exactRange({ ...response, status: 200 }, 0, 4));
+  assert.ok(!cache.exactRange({ ...response, type: "basic" }, 0, 4));
+  response.headers.set("Content-Range", "bytes 0-3/2048");
+  assert.ok(cache.exactRange(response, 0, 4));
+  assert.ok(!cache.exactRange(response, 1, 4));
+});
+
+test("shared map reads isolate canceled callers, offsets, versions and archive ETags", async () => {
+  const { cache, entries } = recentMapFixture();
+  let reads = 0;
+  const source = {
+    getKey: () => archive,
+    async getBytes(offset, length, signal, tag) {
+      reads++;
+      assert.equal(signal.aborted, false);
+      return partial(offset, length, tag);
+    }
+  };
+  const a = cache.wrap(source), b = cache.wrap(source);
+  const cancel = new AbortController();
+  const leaving = a.getBytes(0, 4, cancel.signal);
+  const staying = b.getBytes(0, 4);
+  cancel.abort();
+  await assert.rejects(leaving, { name: "AbortError" });
+  assert.equal((await staying).data.byteLength, 4);
+  assert.equal(entries.size, 1);
+  const [one, two] = await Promise.all([a.getBytes(0,4), b.getBytes(0,4)]);
+  assert.notEqual(one.data, two.data);
+  assert.equal(reads, 1);
+  await b.getBytes(0, 4, undefined, '"two"');
+  await b.getBytes(1, 4);
+  await b.getBytes(1, 5);
+  await cache.wrap({ ...source, getKey: () => archive.replace("v002", "v003") }).getBytes(1, 5);
+  assert.equal(reads, 5);
+});
+
+test("untrusted, incomplete and mutable data stay out of the map cache and failures can retry", async () => {
+  const { cache, entries, store } = recentMapFixture();
+  for (const url of [archive + "?token=private", archive.replace("assets.", "other."), release + "current.json"]) {
+    const other = { getKey: () => url };
+    assert.equal(cache.wrap(other), other);
+    assert.equal(cache.pinned(url), false);
+  }
+  assert.equal(recentMapFixture("?gwMapCache=off").cache, undefined);
+  let value;
+  const reader = cache.wrap({ getKey: () => archive, getBytes: async () => {
+    if (!value) throw Error("interrupted");
+    return value;
+  }});
+  await assert.rejects(reader.getBytes(0, 4), /interrupted/);
+  for (const override of [{verifiedRange: false}, {etag: null}, {data: new ArrayBuffer(3)},
+    {cacheControl: "private, immutable"}, {etag: 'W/"one"'}]) {
+    value = { ...partial(0, 4), ...override };
+    await reader.getBytes(0, 4);
+  }
+  assert.equal(entries.size, 0);
+  store.match = store.put = async () => { throw Error("No storage"); };
+  value = partial(0, 4);
+  assert.equal((await reader.getBytes(0, 4)).data.byteLength, 4);
+});
+
+test("only pinned, valid overview indexes are reused and older map bytes are evicted first", async () => {
+  const { cache, entries, trim } = recentMapFixture();
+  const index = release + "coarse_pmtiles/shards_manifest.sizes-v1.json";
+  assert.ok(cache.pinned(index));
+  const response = async () => Response.json({ shards: [{id: 1}] }, {
+    headers: {"Cache-Control": "public, immutable"}
+  });
+  entries.set(archive + "?gw_bytes=16777216", null);
+  entries.set(archive + "?gw_bytes=10485760", null);
+  await cache.overview(index, response);
+  assert.equal((await cache.overview(index, () => assert.fail("downloaded twice"))).shards[0].id, 1);
+  trim();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(entries.size, 2);
+  assert.ok(!entries.has(archive + "?gw_bytes=16777216"));
+});
+
 function byteRangeFixture(response) {
   const source = read("js/mapinit.js"),
     calls = [];

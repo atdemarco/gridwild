@@ -12,7 +12,7 @@
   let hudRoot = null;
   const inboxButton = document.querySelector("[data-gw-inbox-toggle]");
   let inboxOpen = false;
-  let refreshTimer = null;
+  let cancelPolling = null;
   let refreshInFlight = false;
   let chatRoot = null;
   let state = {
@@ -1237,23 +1237,24 @@
     injectStyles();
     renderHud();
 
-    if (refreshTimer) return;
-    refreshTimer = window.setInterval(() => refresh({ quiet: true }), POLL_INTERVAL_MS);
-    refresh({ quiet: true });
+    if (cancelPolling) return;
+    cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS, () => refresh({ quiet: true }));
+    if (window.GridWildPolling.active()) refresh({ quiet: true });
   }
 
   function stopPolling() {
-    if (refreshTimer) {
-      window.clearInterval(refreshTimer);
-      refreshTimer = null;
-    }
+    cancelPolling?.();
+    cancelPolling = null;
   }
 
   inboxButton?.addEventListener("click", () => {
     inboxOpen = !inboxOpen;
     renderHud();
   });
-  window.addEventListener("gwBootstrapReady", startPolling);
+  window.addEventListener("gwBootstrapReady", () => {
+    stopPolling();
+    startPolling();
+  });
   window.addEventListener("gwBootstrapUnavailable", () => {
     renderHud();
     updateMessagesSection();
@@ -1268,13 +1269,9 @@
     };
     renderHud();
     updateMessagesSection();
-    refresh({ quiet: true });
   });
   window.addEventListener("gwActivePartyChanged", () => {
     window.GridWildAvatarInspection?.refreshOpen?.();
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && refreshTimer) refresh({ quiet: true });
   });
 
   renderHud();
