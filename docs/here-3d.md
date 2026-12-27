@@ -4,6 +4,696 @@ Here loads classic scripts in order through `ensureGridWildHerePanelLoaded`.
 The panel controls the view. The world builder and SVG renderer also run in Node
 without Leaflet, browser storage, a network or a DOM.
 
+## Living World · LW1 and LW2 camera study
+
+Run `node scripts/walk-simulator/server.js --camera` and open
+[Camera study](http://localhost:8892/camera). The display selector changes the
+actual viewport of the HUD. The surrounding page scales the preview to fit.
+Select a location and lighting, then try **1 Original**, **2 Walk** and
+**3 Scout**. Changes to the camera preserve an orbit, the GPS position and
+manual zoom. Changing the location or lighting starts a fresh scene.
+Use the full-size link to access the ordinary simulator controls.
+
+The comparison uses the local simulator account and reads public map tiles.
+It shares the daily local preview terrain allowance across scenes. The study
+reports when only standard terrain is available. Automated captures use fresh
+browser contexts per location and require detailed terrain. No live account,
+production camera setting, new asset service or server-side flag is required.
+
+Full-screen walking uses **Walk** by default. From 1× to 0.32× manual zoom
+it eases into **Scout**. At 1.65× and closer, inspection uses the original
+projection. Landscape retains its existing framing at 1×. The simulator
+can also pin the original camera or Scout for comparison.
+
+`js/gw-here-framing.js` adjusts the per-frame view before picking, the
+mini-map cone and rendering. It leaves the Here inset and explicit area
+views alone. To restore the pre-LW camera for one session, append
+`?framing3d=original`. The older `?framing3d=classic` also disables the
+landscape adaptation. A missing framing module falls back to the pre-LW view.
+
+New Vistas capture the visible composition. Opening a Vista uses its saved
+camera, including legacy scenes without a span. Zooming within a Vista
+keeps the scenic controls. GPS or leaving 3D restores the pre-Vista walking
+zoom and manual pitch so the automatic tilt is never applied twice.
+
+### Reference measurements
+
+Capture the Explorer lens facing north with simulated GPS lock at Rabaut Park.
+The percentages below measure the center horizon from the top of the screen
+using the sky gradient. They include distant ridges and vary with slope.
+
+| Display and manual zoom | Original | Walk | Scout |
+| --- | ---: | ---: | ---: |
+| 390 × 844 at 1× | 40.1% | 31.9% | 17.0% |
+| 390 × 844 at 0.32× | 47.1% | 28.2% | 28.2% |
+| 844 × 390 at 1× | 22.3% | 22.3% | 18.5% |
+| 1366 × 768 at 1× | 22.3% | 22.3% | 18.5% |
+
+Run from the repo root with `playwright-core` on `NODE_PATH`. The capture
+script writes local PNGs, a comparison gallery and JSON under
+`.netlify/living-world/`. Save a copy before repeating a run with the same
+lighting and backend. The map data can change independently of the code.
+
+```sh
+node --test scripts/walk-simulator/test.js
+node scripts/walk-simulator/compare-framing.js --all
+node scripts/walk-simulator/compare-framing.js --sky=sunset
+node scripts/walk-simulator/compare-framing.js --sky=night --svg
+node scripts/walk-simulator/compare-framing.js --timing
+node scripts/walk-simulator/compare-framing.js --timing --reverse
+```
+
+The quick set covers Rabaut Park, Rock Creek and Yosemite. The full set adds
+Georgetown University, Midtown, Central Park, San Francisco, Key Largo, the
+Sonoran Desert and the Boulder foothills. Daylight runs include screen rotation,
+desktop framing and a two-finger pinch to minimum zoom. Check the simultaneous
+visibility of the explorer, paths and nearby heat, especially uphill and near
+the camera button. The script checks center picking and clearances. Compare
+the screenshots visually for clutter, visible gaps and terrain intersections.
+
+For timings, run each profile in a fresh context on the same computer at
+the same load. Check idle redraws, a drag out and back, and four seconds of
+walking. Draw time covers SVG generation through DOM mutation on frames that
+reuse the grid. Drag response starts at pointer movement and ends at the next
+render submission. Intervals include rebuilds. None measures GPU completion,
+display presentation or phone battery usage. Confirm those on a physical phone
+before changing defaults.
+
+## Living World · LW3 movement and responsiveness
+
+Open the [local Walk preview](http://localhost:8892/camera) and
+[previous motion](http://localhost:8892/camera?motion3d=classic) with the
+same location, lighting and camera. The second link disables LW3 for that
+session. **Original** in the camera study changes framing independently.
+Hold W, turn with A or D, stop, then drag to orbit and resume walking.
+Check the return after three seconds of travel and the turn through north.
+
+The full-screen walking camera eases into each accepted GPS segment and
+brakes at the fix. A new fix carries forward only velocity along the new
+segment. The direction filter ignores changes under 0.75° relative to the
+last accepted heading and carries turn speed across sensor updates. The
+compass still takes priority over travel. Orbit return follows one continuous
+arc even if the phone turns past the opposite bearing. GPS data, the 2D HUD,
+the Here inset and saved Vista framing are unchanged.
+
+WebGL targets 30 draws per second for animated walking and up to 60 during
+direct gestures. The browser frame clock also coalesces two-finger updates.
+After sustained expensive draws, the targets drop to 20 and 30 and the
+renderer uses the smaller window and roof detail budgets during motion.
+The normal budgets return on settling. Building corner elevations are reused
+only while the same building and elevation sampler remain valid. The SVG
+fallback retains its conservative redraw interval. All rates are ceilings,
+and the controller measures CPU submission time only.
+
+Run each command separately on an otherwise idle machine. Compare the
+intervals and input latency as well as draw cost. The `limited` count
+reports frames using reduced decoration.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --classic-motion
+node scripts/walk-simulator/compare-framing.js --timing --walk-only
+```
+
+## Living World · LW4.1 and LW4.2 rendering costs and geometry reuse
+
+Compare [current geometry](http://localhost:8892/camera) with
+[previous geometry](http://localhost:8892/camera?geometry3d=classic).
+The second link keeps LW3 motion and turns off the new caches. Use the
+same query parameter on the ordinary HUD. LW4 applies to full-screen
+WebGL walking and free exploration. Saved Vista cameras, the Here inset,
+survey planning, explicit selections and the SVG fallback keep their
+existing rendering path.
+
+The near-road renderer retains clipped segments and their elevations in
+the prepared scene. It keeps one strip per feature, including caps and
+mitered joins. Changes to visible endpoints or terrain subdivisions
+replace that strip. A different scene, clipping bounds or elevation sampler
+starts a fresh cache. Reprojection, junction gaps, visibility, highlights,
+labels and picking still run against the current view. Wall colors are
+reused for a given building, sky and style. Screen coordinates are shared
+between adjoining walls and roofs only within the same frame.
+
+Run with the simulator dependencies and Chrome configured as above.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-geometry
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+node scripts/walk-simulator/compare-framing.js --verify-geometry --profile
+```
+
+The simulator injects timers into its own page only. The profile separates
+camera-only frames from changes to the grid. Stage medians are milliseconds
+of synchronous work. They exclude deferred layout, painting and GPU time.
+Run the first two commands without `--profile` to measure ordinary cadence.
+
+The last command pairs renders of 60 poses in each of Rabaut Park, Midtown
+Manhattan and San Francisco. It compares the full foreground SVG including
+hit identifiers, alternates render order and skips four warmup pairs in the
+timing statistics. Each timing array in `.netlify/living-world/geometry.json`
+lists the previous renderer first and the retained renderer second. The
+paired run measures foreground generation only. Replacing the foreground
+in the DOM and preparing a new scene at grid crossings remain separate costs.
+
+## Living World · LW4.3 visibility and detail
+
+Compare the [current walk](http://localhost:8892/camera) and
+[previous visibility rules](http://localhost:8892/camera?visibility3d=classic).
+The session flag `visibility3d=classic` rolls back LW4.3 independently of
+motion and retained geometry. These changes apply to the walking and free
+exploration WebGL views. The inset, explicit selection, survey planner,
+saved Vista framing and SVG fallback retain their existing behavior.
+
+- A building's footprint and terrain-to-roof height range give a conservative
+  screen test. The original corner tests and detail budget still apply near
+  the screen. A building just outside the frame keeps its place in the
+  draw order when we can skip its walls during motion.
+- For retained roads, all vertices and cubic control points must lie beyond
+  the same edge before a surface fill can be skipped. The renderer always
+  keeps compound curb paths, junction marks, highlighted lines and labels.
+- The Atlas includes only tree symbols needed for the current view. Grass
+  and its flower overlay are kept together.
+- When the WebGL mesh is rebuilt, neighboring coarse ground tiles share
+  elevation samples. Each inset heat square retains its four distinct heights.
+  No extra map requests, frame timers or persistent caches are involved.
+
+Run from the repository root with Chrome and the simulator dependencies.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --visibility
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-visibility
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+node --test scripts/test-here-world.js
+```
+
+The visibility check compares rasterized foreground pixels and the ordered
+list of visible tap targets on 36 camera poses per site. It includes both
+phone orientations, three zooms and moving and settled detail levels. At
+each site it also compares the WebGL terrain buffers byte for byte. The
+output in `.netlify/living-world/visibility.json` records coarse ground sample
+counts, mean element counts and median SVG generation plus DOM insertion
+time, previous first. The earlier `--verify-geometry` test pins classic visibility so its
+byte-level comparison continues to isolate LW4.2.
+
+## Living World · LW4.4 GPU horizon prototype
+
+[GPU horizon](http://localhost:8892/camera?horizon3d=gpu) opts into
+`js/gw-here-horizon.js` for full-screen exploration. The default still
+draws the distance layer in SVG. The existing distance renderer chooses
+the visible squares and road segments using the same limits, lens, fog
+and camera. One extra instanced pass draws distant squares and simple
+road and trail strokes in the terrain WebGL context. A line that includes
+a tapered continuation stays in SVG. Nearby roads, curbs, buildings,
+labels and quest guidance stay on their existing layers.
+
+The overlay reconstructs the batched lines' hidden SVG hit paths only on
+inspection. The prototype can differ at subpixel edges, where translucent
+segments overlap, and where distant roads pass under SVG water or land
+details. It does not add a second canvas, render loop or map request.
+If the optional script or shader is unavailable the horizon stays in SVG.
+
+## Living World · LW4.5 walking across grid boundaries
+
+[Current walk](http://localhost:8892/camera) uses the existing terrain
+while the filtered GPS focus remains within one square of its original
+anchor on either axis. The next crossing beyond that buffer rebuilds
+around the new focus. The player, camera, field map and picking use the
+current pose. The outer edge of the prepared data can lag by one square.
+Data refreshes bypass this buffer, as do free panning, selections, saved
+Vistas and the SVG backend. [Previous crossing behavior](http://localhost:8892/camera?crossings3d=classic)
+restores the per-square rebuild independently of the horizon setting.
+
+Run the paired horizon test with the simulator dependencies on NODE_PATH.
+It checks the pick paths on 28 poses per site, compares three rendered
+frames per site and reports synchronous draw times. These include CPU
+submission overhead and exclude deferred browser paint and GPU execution.
+Use the walking run for frame intervals and scene rebuild counts.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-horizon
+node scripts/walk-simulator/compare-framing.js --check-horizon --sky=night
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-crossings
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --gpu-horizon
+node scripts/test-here-3d-browser.js --walking --webgl
+node scripts/test-here-3d-browser.js --interactive --webgl --gpu-horizon
+```
+
+## Living World · LW5 contact shadows and ambient shading
+
+Compare [Rock Creek at sunset](http://localhost:8892/camera?walkSite=creek&sky=sunset)
+with [the earlier lighting](http://localhost:8892/camera?walkSite=creek&sky=sunset&grounding3d=classic).
+The optional `gw-here-grounding.js` module runs in the full-screen Atlas
+walking and free exploration views on both renderers. The Here inset,
+selections, survey designer and saved Vista frames keep their previous look.
+Use `grounding3d=classic` to skip loading the module for a session.
+
+Ambient occlusion is approximated at contact points. Two bands follow
+projected building foundations and a short, sloped strip shades the bottom
+of nearby walls. Directional shadows join the shaded sides to the terrain.
+The nearest visible buildings share a budget of 256 footprint edges. Each
+building caches its endpoints until the light direction, reach or elevation
+sampler changes. The cache holds no screen coordinates. Foundation shade
+fades with obstructions, and renders below routes and labels.
+
+Tree shadows share a radial gradient focused at the trunk. The explorer
+uses the voxel pose and stride to lighten the raised boot. These are
+illustrated shadows and do not simulate shadows crossing other objects.
+The pass adds no render loop, extra tiles or full-screen filters.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-grounding
+node scripts/walk-simulator/compare-framing.js --check-grounding --sky=sunset
+node scripts/walk-simulator/compare-framing.js --check-grounding --sky=night
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-grounding
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+```
+
+The comparison saves screenshots and timings in `.netlify/living-world`.
+It checks ordered pick IDs for 29 poses per site across both orientations.
+Timings cover SVG generation and insertion into a detached host. They
+exclude browser painting and cannot predict phone frame rates.
+
+## Living World · LW6 atmospheric depth
+
+Compare [Yosemite at sunset](http://localhost:8892/camera?walkSite=yosemite&sky=sunset)
+with [the previous atmosphere](http://localhost:8892/camera?walkSite=yosemite&sky=sunset&aerial3d=classic).
+Orbit to see the warm afterglow give way to a cooler sky opposite the sun.
+Use `aerial3d=classic` to skip the optional `gw-here-aerial.js` module for
+the session. It applies to full-screen Atlas walking and free exploration.
+The Here inset, explicit selections, survey designer and saved Vistas
+keep their existing lighting.
+
+The sky uses the existing sun and moon positions. Each ridge band uses
+existing elevation samples, with illustrated light and shade along slopes
+and a fade toward the valley floor. The coarse outer terrain blends toward
+the same haze color as distance increases. WebGL computes the blend at
+each vertex in the existing ground pass. SVG samples the center of each
+coarse tile. The blend leaves fine heat colors alone. This adds no tile
+requests, animation timers or extra WebGL passes.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-aerial --sky=day
+node scripts/walk-simulator/compare-framing.js --check-aerial --sky=sunset
+node scripts/walk-simulator/compare-framing.js --check-aerial --sky=night
+node scripts/walk-simulator/compare-framing.js --check-aerial --sky=day --svg
+node scripts/test-here-3d-browser.js --lighting --webgl
+node scripts/test-here-3d-browser.js --lighting
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-aerial
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+```
+
+The aerial check saves previews under `.netlify/living-world/aerial-*`
+and compares tap targets in 24 camera poses per site against the previous
+atmosphere. Review the images for transitions between the sky, ridges
+and ground. Use a physical phone for frame pacing and battery checks.
+
+## Living World · LW7.1 plant variety and wind
+
+Compare [Rock Creek](http://localhost:8892/camera?walkSite=creek&sky=day)
+with [the previous plants](http://localhost:8892/camera?walkSite=creek&sky=day&foliage3d=classic).
+Orbit, then pause to watch the plants near the explorer. Use **Layer
+Controls → 3D nature motion** to keep the new shapes still. This setting
+is saved on the device. The session flag `foliage3d=classic` skips loading
+`gw-here-foliage.js` and restores the previous plants.
+
+Full-screen Atlas walking and free exploration reuse the existing site
+seeds, plant limits, shadow anchors, seasonal colors and obstruction fades.
+Five new illustrative silhouettes cover spreading and drooping trees, a
+narrow evergreen, low shrubs and grasses with seed heads. The plant shapes
+are decorative and do not indicate observed species. Distant sites retain
+the simpler art. Saved Vistas, selections, the Here inset and survey
+designer keep their existing vegetation.
+
+After the camera settles, at most ten visible nearby plants sway for two
+4.5-second cycles with staggered starts. Each SVG instance bends about its
+root. The shadow stays on the ground. The effect respects reduced motion.
+Refreshing a stationary scene reuses the elapsed time, so the gusts end
+within 9.6 seconds. CSS handles the movement without scheduling new scene
+draws. The browser still does animation work during those seconds.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-foliage
+node scripts/walk-simulator/compare-framing.js --check-foliage --svg
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-foliage
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+```
+
+The checks capture previews in `.netlify/living-world/foliage-*.png` and
+compare roots, opacity and tap targets across camera poses in Rock Creek,
+Yosemite and Rabaut Park. The walking profile measures draw submissions.
+Check animation smoothness and power use separately on a phone.
+
+## Living World · LW7.2 water and shorelines
+
+Try [the Tidal Basin at sunset](http://localhost:8892/camera?walkSite=basin&sky=sunset),
+[moonlight](http://localhost:8892/camera?walkSite=basin&sky=night) and
+[the C&O Canal bridge](http://localhost:8892/camera?walkSite=canal&sky=day).
+Orbit to see the reflected light move with the sky. Compare with the
+[previous water](http://localhost:8892/camera?walkSite=basin&sky=sunset&ripples3d=classic).
+The session flag `ripples3d=classic` skips `gw-here-ripples.js` and
+restores the previous full-screen water and land clipping. The Here inset,
+saved Vistas, selections and Survey Designer keep their existing water.
+
+The walking view uses the sky gradient and projected positions of the sun
+and moon to illustrate reflected light. It draws no mirrored scenery.
+The projected water polygons and river ribbons clip the light, glints and
+shallow bands. Only mapped banks receive edge strokes. Wetlands retain
+their own tint and reeds, and bridges and navigation draw above the water.
+The original group opacity keeps the heat visible. Nearby closed habitat
+polygons use the same ring clipping as water to keep distant park corners
+out of the sky.
+
+**Layer Controls → 3D nature motion** controls both plant and water movement.
+It preserves the earlier plant preference. Reduced motion also keeps both
+still. The scene uses up to three animated groups of small strokes during
+the same brief period as the trees. During camera motion and below 0.6×,
+water keeps its gradient without the fine wave strokes.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-ripples --sky=sunset
+node scripts/walk-simulator/compare-framing.js --check-ripples --sky=night --svg
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --waterside --classic-ripples
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --waterside
+```
+
+The checks capture previews in `.netlify/living-world/water-*.png` and
+compare tap targets over 12 camera poses each at the Tidal Basin, C&O
+Canal and Potomac River. Use a phone to assess animation and battery life.
+
+## Living World · LW8 buildings and streetscapes
+
+Compare [Georgetown in daylight](http://localhost:8892/camera?walkSite=georgetown&sky=day)
+with [the earlier buildings](http://localhost:8892/camera?walkSite=georgetown&sky=day&streetscape3d=classic).
+Try [Midtown](http://localhost:8892/camera?walkSite=midtown&sky=day) for
+sidewalks and [the C&O Canal at night](http://localhost:8892/camera?walkSite=canal&sky=night)
+for window lighting. The session flag `streetscape3d=classic` skips loading
+`gw-here-streetscape.js`. Full-screen Atlas walking and free exploration
+use the new illustration. The Here inset, Survey Designer, saved Vista
+frames and explicit selections retain the previous appearance.
+
+Footprints, heights, street widths, crossing marks and interaction targets
+come from the same world model. Wall and roof colors use the building seed.
+Illustrated ground-floor bays occupy existing window slots and do not
+indicate actual entrances or businesses. Elevated building parts skip them.
+Elongated convex four-sided roofs can use a longer ridge. Flat and complex
+roof outlines stay intact. Edge highlights follow the sun or moon.
+
+Paving joints follow mapped sidewalks and footways at close range.
+Crossings, bike paths, trails and steps keep their existing surfaces.
+The renderer adds no street furniture or map labels. There are no extra
+requests, textures or animation loops. Each frame can include up to 16 bays,
+24 highlighted roofs and 64 paving joints. During movement the roof budget
+drops to 10 and fine trim and paving joints disappear. Overview zoom and
+the camera's reduced-detail mode omit these decorations.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-streets
+node scripts/walk-simulator/compare-framing.js --check-streets --sky=night --svg
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --streets --classic-streets
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --streets
+```
+
+The checks capture previews in `.netlify/living-world/streets-*.png` and
+compare pick order, opacity and labels across 12 camera poses per location.
+The local Georgetown timings measure browser submissions and exclude GPU
+presentation. Use a phone to check pacing in the field.
+
+## Living World · LW9 explorer motion
+
+The full-screen explorer uses eight poses over the existing 1.56 m stride.
+The same filtered distance drives boots, contact shadows, arms and tools.
+The character renderer caches the voxel models for one outfit and up to
+48 projected poses. Both WebGL and the SVG fallback use that renderer.
+
+After 800 ms at rest following a walk, the explorer makes a single 590 ms
+gesture. The fox flicks its tail and ear, the frog raises its net, the
+chickadee glances sideways, the mouse twitches an ear and tail, the raccoon
+checks its map and the bat stretches its wings. Four short timer callbacks
+update just the figure. Stationary compass changes never start a gesture.
+Resuming the walk, leaving the view or enabling reduced motion cancels it.
+The inset, Vistas, area selections and other players keep their usual poses.
+
+Use the Explorer menu at `/camera?lw=walk` on the local walking simulator.
+Click the map and hold W for a few seconds, then release. The preview
+overrides the animal in this tab only. Append `&gait3d=classic` to skip
+the module and use the original steps.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-gait
+node scripts/walk-simulator/compare-framing.js --check-gait --svg
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile --classic-gait
+node scripts/walk-simulator/compare-framing.js --timing --walk-only --profile
+```
+
+The WebGL check saves a front and back pose comparison in
+`.netlify/living-world/gait-poses.png`. Browser timings measure render
+submissions on the test machine. Check pacing on a phone before release.
+
+## Living World · LW10.1 interaction feedback
+
+The full-screen 3D HUD shows an expanding gold ring on a ground tap while
+the existing 300 ms double-tap check runs. A confirmed single tap brightens
+the inspected square briefly. Raising a patch from a double tap, a card or
+the location banner brings up its existing outline with a short glint.
+The normal gold and iNaturalist blue boundary styles remain after the reveal.
+Paint and Erase highlight the latest changed cells in ivory and peach.
+
+`gw-here-feedback.js` runs one effect at a time on the SVG foreground used
+by both terrain renderers. The tap stores the interpolated mesh hit in
+three dimensions. If the camera moves, the next foreground resumes the
+animation at the elapsed time. Paint uses one temporary path with up to 24
+cells per draw. This limit only affects the highlight. No effect requests
+terrain redraws or adds pick targets. Reduced motion keeps the existing
+static selection and boundary cues. Use `?feedback3d=off` to skip the module.
+
+```sh
+node scripts/test-here-3d-browser.js --interactive --webgl
+node scripts/test-here-3d-browser.js --selection --webgl
+node scripts/test-here-3d-browser.js --interactive
+node scripts/test-here-3d-browser.js --interactive --webgl --no-feedback
+```
+
+## Living World · LW10.2 field events
+
+The optional `gw-here-moments.js` module uses the same one-shot SVG
+animations as taps. Both terrain renderers share the effects. They add no
+map refreshes, metadata requests or permanent markers.
+
+- The existing discovery hint triggers four small sparkles over its GPS
+  square. All hint settings, history checks and dwell limits still apply.
+- A first deliberate photo save or submission shows a mint check and ripple
+  at the confirmed capture point. An unlocated draft can trigger it when
+  GPS is added later. The check means saved in GridWild. Upload completion,
+  backup sync, camera capture and autosave never trigger it.
+- Newly completed quests show a brief arc of stars and leaves around the
+  explorer, including remote quests and zero-point surveys. Already rewarded
+  responses skip it. Manual and automatic completion share `gwQuestFinished`.
+
+While a dialog or sheet covers the HUD, a single pending cue waits up to
+30 seconds. Quest completion takes priority. Camera changes reproject the
+effect without restarting its clock. Hidden tabs, leaving 3D and account
+changes discard pending cues. No effect moves the camera to an offscreen
+location. System reduced motion and `feedback3d=off` disable all effects.
+Use `moments3d=off` for just LW10.2.
+
+The three buttons at `/camera` on the local walking simulator preview the
+art at the explorer without saving observations or completing quests.
+
+```sh
+node scripts/test-here-3d-browser.js --moments --webgl
+node scripts/test-here-3d-browser.js --moments
+node scripts/test-here-3d-browser.js --moments --webgl --no-moments
+```
+
+## Living World · LW11.1 heat material study (local only)
+
+Run `node scripts/walk-simulator/server.js --heat` and open
+[the heat study](http://localhost:8893/heat). Switch with 1–6 or click a
+swatch. The URL remembers the material, lens, location, camera profile and
+lighting. Drag or scroll in the phone to compare a custom angle or zoom.
+Switching location reloads the simulator.
+
+Only the study iframe loads `scripts/walk-simulator/heat-study.js`. Its WebGL
+fragment shader uses the normal lens paint, with the unmodified cell opacity
+packed into the spare range of the selection flag for nearby colored cells.
+The shader leaves selected cells and empty ground alone. Small cells fade
+back to their original paint. The study keeps the six original mockups,
+including the pre-LW11.2 baseline. It skips the production tile finish.
+
+Run `node scripts/walk-simulator/test-heat-study.js` with Playwright on
+`NODE_PATH` to compare the input colors, opacity and camera for all six
+materials and capture day and night boards under `.netlify/living-world/`.
+
+## Living World · LW11.2 Illuminated heat
+
+The 3D HUD and Here view now use `js/gw-here-illuminated.js` by default.
+Compare [Walk](http://localhost:8892/camera?walkSite=central&sky=day)
+with [classic tiles](http://localhost:8892/camera?walkSite=central&sky=day&tiles3d=classic)
+using the camera simulator. Append `tiles3d=classic` to the app query
+to skip the optional module, including the selection accents.
+
+WebGL tags visible, unfogged heat in the existing instance buffer and
+shades a rounded rim, bevel and slightly more saturated center in the
+terrain pass. The sun controls a small lift at night. There is no timer,
+texture or additional draw pass. The finish fades out as the narrower
+projected dimension shrinks from 13 to 3 pixels. The distant layer keeps
+its original paint. SVG approximates the effect with a single rounded
+path in place of each nearby colored polygon. The gold selection outline
+remains separate, with short corner marks during inspection and painting.
+
+Run `node scripts/test-here-3d-browser.js --lighting --webgl` to check
+day, sunset and night. Omit `--webgl` for SVG. Use `--interactive` and
+`--selection` separately to check tapping and painting.
+
+## Living World · LW12.1 ambient motion
+
+Open the [Central Park preview](http://localhost:8892/camera?walkSite=central&ambientDemo=butterfly)
+with `node scripts/walk-simulator/server.js --camera`. Choose **Nature motion**
+and **Replay** to inspect a particular effect. The simulator selects the
+appropriate light and month and bypasses the quiet interval for these previews.
+Plant effects still need a visible plant nearby. Choose **Local habitat and season** for
+ordinary behavior.
+
+The optional `gw-here-ambient.js` module is confined to the full-screen Atlas
+walking and free camera views. It uses one illustration per eligible stop.
+Daylight can bring distant bird silhouettes, a spring or summer butterfly
+or a leaf drifting off a deciduous crown in autumn. Warm evening twilight
+can bring three fireflies. These are illustrative seasonal cues. They use
+the existing vegetation calendar and sun angle and convey no sightings.
+The vegetation pass nominates a visible plant away from the explorer.
+Birds draw in the sky behind the ridges. The effects have no tap targets.
+
+After settling, the camera shares the existing breeze clock with vegetation
+and water. Motion starts after 1.25–1.7 seconds, ends within 7.9 seconds
+and stays quiet until another stop at least 18 seconds after the last
+eligible one. Stationary redraws retain the offset. At most three finite CSS
+animations run for the event. There are no new timers, scene draws or map
+requests. Motion is suppressed during camera movement, painting, reduced
+motion and distant overviews below 0.65×.
+
+**Layer Controls → 3D nature motion** controls these effects together with
+wind and water. Use [ambient3d=off](http://localhost:8892/camera?walkSite=central&ambient3d=off)
+to skip this module alone. Run the browser checks with Playwright on `NODE_PATH`.
+
+```sh
+node scripts/walk-simulator/compare-framing.js --check-ambient
+node scripts/walk-simulator/compare-framing.js --check-ambient --svg
+node scripts/walk-simulator/compare-framing.js --check-ambient --no-ambient
+```
+
+## Living World · LW12.2 local wildlife
+
+The optional `gw-here-wildlife.js` module chooses one illustration during
+the LW12.1 stop window. Woods favor songbirds and open fields favor
+butterflies. Warm evenings allow moths and fireflies. Dragonflies use
+projected water highlights, stream segments or reeds. Ducks use open-water
+highlights only. Without a suitable visible anchor the stop stays quiet.
+The artwork is decorative and adds no observations, rewards or tap targets.
+
+At a qualifying stop, `GridWildGrid.cachedSquareMetadata` reads only the
+in-memory map cache within four squares of the camera focus (9 × 9, up to
+192 genus rows, nearest squares first). Known families, orders and selected
+genera influence the choice. Monthly counts for the current calendar month
+across all years carry extra weight. The weights are illustrative, with
+habitat and season alone sufficient on a cold cache. No metadata download,
+personal observation lookup, new clock or additional terrain pass is needed.
+The choice remains fixed across refreshes during the stop.
+
+Use [a Tidal Basin duck](http://localhost:8892/camera?walkSite=basin&ambientDemo=waterfowl)
+or [a Central Park moth](http://localhost:8892/camera?walkSite=central&ambientDemo=moth)
+to inspect the artwork in the simulator. Forced previews bypass the
+weighted choice. Use `wildlife3d=off` to skip only LW12.2 and restore the
+original seasonal illustrations. `ambient3d=off` skips both modules.
+
+```sh
+node --test scripts/test-here-world.js scripts/test-heat-tile-coverage.js
+node scripts/walk-simulator/compare-framing.js --check-ambient --no-wildlife
+```
+
+## Living World · LW12.3 seasonal landscape
+
+Start `node scripts/walk-simulator/server.js --camera` and open
+[Rock Creek in April](http://localhost:8892/camera?walkSite=creek&sky=day&vegetationMonth=4).
+Change **Month** to compare the same camera, location and lens without
+reloading the simulator. **Current** follows the device calendar. A forced
+wildlife demo chooses a suitable month and changing the month exits the demo.
+The preview only changes the landscape calendar. It leaves the observation
+dates, heat filters and system clock alone.
+
+Full-screen Atlas walking and free exploration opt into
+`gw-here-seasons.js`. The Here inset, explicit selections, restored Vistas
+and survey designer retain the earlier seasonal styling. Use
+[seasons3d=classic](http://localhost:8892/camera?walkSite=creek&sky=day&vegetationMonth=4&seasons3d=classic)
+to omit the module independently of wind and wildlife.
+
+Each scene prepares a monthly ground palette and thresholds for bloom,
+autumn color and bare branches. Each deciduous site keeps its phase order
+as the camera moves. Near trees reuse shared SVG crowns and far winter
+trees use a simplified fork. Evergreens keep their existing colors. Dormant
+grass and cooler soil suggest winter without implying current snow cover.
+Seasonal contrast tapers from 41° to 25° absolute latitude with a six-month
+shift south of the equator. This is illustrative and uses no weather data.
+
+WebGL and SVG use the same ground colors on the existing elevation mesh.
+Built-up ground fades back to stone. There are no additional terrain
+passes, planting sites, map requests or animation clocks.
+
+```sh
+node --test scripts/test-here-world.js
+node scripts/walk-simulator/compare-framing.js --check-seasons
+node scripts/walk-simulator/compare-framing.js --check-seasons --svg
+node scripts/walk-simulator/compare-framing.js --check-seasons --classic-seasons
+```
+
+## Living World · LW12.4a local weather
+
+In full-screen walking and free exploration, open **Layer Controls → Live
+weather → ?** for a summary of the current model estimate. The preference
+defaults to on. Disable it to stop requests, or load `?weather3d=off` to
+skip the module and hide the control. This pass supplies readings only.
+Lighting, clouds, ambient wildlife and ground colors keep their existing behavior.
+
+The browser sends [Open-Meteo](https://open-meteo.com/en/docs) the center
+of a roughly 5 km cell at the camera's ground focus. No account identifiers,
+referrer or exact GPS coordinates are included. The provider sees the
+browser's IP address. Check the [non-commercial API terms](https://open-meteo.com/en/terms)
+before public release. Keep source and license links with displayed data.
+
+Up to eight readings are cached for reuse for 20 minutes in this tab.
+The existing sky tick checks expiry. New areas settle for 900 ms before
+fetching, with at least ten seconds between requests. Errors back off for
+two minutes. Offline mode accepts fresh results for the same area only.
+Leaving full-screen 3D, hiding the page, viewing a saved Vista or opening
+the survey editor cancels pending work. The Here inset and selections
+do not initiate lookups.
+
+Run `node --test scripts/test-here-weather.js` and launch the camera
+study with `node scripts/walk-simulator/server.js --camera`. Change
+[simulated weather](http://localhost:8892/camera?walkSite=creek&sky=day&weather=rain)
+to test conditions without contacting the provider or changing cached readings.
+
+## Living World · LW12.4b weather effects
+
+Use [Rock Creek in a storm](http://localhost:8892/camera?walkSite=creek&sky=day&weather=storm)
+and switch **Simulated weather** between clear, overcast, fog, rain, snow,
+wind, thunderstorms and offline. Lighting can be changed independently.
+Compare with [readings only](http://localhost:8892/camera?walkSite=creek&sky=day&weather=storm&weather3d=readings)
+to roll back the artwork while keeping the provider. The simulator uses
+fixtures. Changing presets restarts the motion preview.
+
+The full-screen walking camera supplies the same weather plan to WebGL
+and SVG. Overcast skies soften direct light, water reflections and distant
+ridges. Fog shortens aerial perspective. Wind speed and heading affect
+plant sway and precipitation drift. Decorative wildlife pauses in heavy
+wind, dense fog or precipitation. The precipitation model does not infer
+snow on the ground or simulate lightning.
+
+Rain and snow share the existing nature motion clock. Two pointer-transparent
+paths animate for up to eight seconds after settling. Reduced motion and
+disabling **3D nature motion** preserve the sky and remove the animations.
+The weather layer has no additional network calls or animation loop.
+Vistas, survey previews, selections and the Here inset use the ordinary sky.
+
 ## Standalone 3D switch (11A)
 
 Center **3D** in the tool wheel just below Settings and tap it. The button

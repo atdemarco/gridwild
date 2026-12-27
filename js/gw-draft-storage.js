@@ -299,6 +299,12 @@
       .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
   }
   // The map only needs the current owner's saved locations, never photo bytes.
+  function photoLocation(id) {
+    const draft = loadedOwner === owner() && cache.get(id);
+    if (!draft?.photos?.length || !window.GridWildDraftObservations?.hasUsableLocation(draft.location))
+      return null;
+    return {lat:Number(draft.location.lat), lng:Number(draft.location.lng)};
+  }
   function fieldLocations() {
     if (loadedOwner !== owner()) return [];
     const rows = [];
@@ -712,6 +718,7 @@
     ready,
     list,
     fieldLocations,
+    photoLocation,
     uploadedLocations,
     get,
     put,

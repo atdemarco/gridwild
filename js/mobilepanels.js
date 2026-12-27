@@ -11,6 +11,26 @@
   let reliefEnabled = true;
   try { reliefEnabled = localStorage.getItem(reliefKey) !== "0"; } catch {}
   window.gridWildDetailedTerrain = () => reliefAvailable && reliefEnabled;
+  const windKey = "gw_here_plant_wind";
+  const natureParams = new URLSearchParams(window.location.search);
+  const windAvailable = (natureParams.get("foliage3d") !== "classic" && natureParams.get("vegetation3d") !== "off") ||
+    (natureParams.get("ripples3d") !== "classic" && natureParams.get("water3d") !== "off") ||
+    natureParams.get("ambient3d") !== "off";
+  let windEnabled = true;
+  try { windEnabled = localStorage.getItem(windKey) !== "0"; } catch {}
+  window.gridWildNatureMotion = () => windAvailable && windEnabled;
+  const weatherAvailable = natureParams.get("weather3d") !== "off";
+  const weatherKey = "gw_here_live_weather";
+  let weatherEnabled = true;
+  try { weatherEnabled = localStorage.getItem(weatherKey) !== "0"; } catch {}
+  window.gridWildLiveWeather = () => weatherAvailable && weatherEnabled;
+  window.addEventListener("storage", event => {
+    if (event.key !== weatherKey) return;
+    weatherEnabled = event.newValue !== "0";
+    const toggle = document.getElementById("toggleLiveWeather_clone");
+    if (toggle) toggle.checked = weatherEnabled;
+    window.dispatchEvent(new CustomEvent("gwWeatherChange"));
+  });
   const discovery = { markers: true, hints: true };
   const discoveryAvailable = new URLSearchParams(window.location.search).get("discovery3d") !== "off";
   for (const key of Object.keys(discovery)) {
@@ -1631,6 +1651,20 @@
       </form>`;
     dialog.querySelector("h2").textContent = button.dataset.layerName;
     dialog.querySelector("p").textContent = button.dataset.layerHelp;
+    if (button.dataset.layerName === "Live weather") {
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      const update = () => {
+        status.textContent = weatherEnabled ? window.GridWildHerePanel?.weatherSummary?.() ??
+          "Explore in full-screen 3D to check local conditions." : "Live weather is off.";
+      };
+      update();
+      window.addEventListener("gwWeatherState", update);
+      dialog.addEventListener("close", () => window.removeEventListener("gwWeatherState", update), { once: true });
+      const credit = document.createElement("p");
+      credit.innerHTML = 'Weather estimates summarized from <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>';
+      dialog.querySelector("p").after(status, credit);
+    }
     if (button.dataset.layerName === "Detailed 3D terrain") {
       const link = document.createElement("a");
       link.href = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md";
@@ -1726,6 +1760,8 @@
         </div>
 
         ${reliefAvailable ? layerToggle("toggleDetailedTerrain", "Detailed 3D terrain", "Shows finer hills, valleys and ridgelines in Here, full-screen 3D and the Survey Designer. Downloads up to 3 MiB of elevation tiles per day and caches them on this device. Turn off to use the original terrain.", reliefEnabled) : ""}
+        ${weatherAvailable ? layerToggle("toggleLiveWeather", "Live weather", "Full-screen 3D uses local conditions for clouds, light and fog. With 3D nature motion on, you may see brief showers, snow or wind when you pause. GridWild sends the center of the roughly 5 km area you’re viewing to Open-Meteo and reuses estimates for 20 minutes.", weatherEnabled) : ""}
+        ${windAvailable ? layerToggle("togglePlantWind", "3D nature motion", "When you pause in full-screen 3D, plants sway and water ripples. Decorative wildlife reflects the season, habitat and local records saved on this device. These illustrations don’t represent sightings. Turn this off or use reduced motion to stop these effects. Reflections stay visible.", windEnabled) : ""}
         <div class="gw-layer-option gw-render-distance">
           <label for="gwRenderDistance">3D render distance
             <output id="gwRenderDistanceLabel" for="gwRenderDistance"></output>
@@ -2245,6 +2281,24 @@
       });
     }
     const relief = $("toggleDetailedTerrain_clone");
+    const weather = $("toggleLiveWeather_clone");
+    if (weather && !weather.dataset.bound) {
+      weather.dataset.bound = "true";
+      weather.addEventListener("change", () => {
+        weatherEnabled = weather.checked;
+        try { localStorage.setItem(weatherKey, weatherEnabled ? "1" : "0"); } catch {}
+        window.dispatchEvent(new CustomEvent("gwWeatherChange"));
+      });
+    }
+    const wind = $("togglePlantWind_clone");
+    if (wind && !wind.dataset.bound) {
+      wind.dataset.bound = "true";
+      wind.addEventListener("change", () => {
+        windEnabled = wind.checked;
+        try { localStorage.setItem(windKey, windEnabled ? "1" : "0"); } catch {}
+        window.dispatchEvent(new CustomEvent("gwNatureMotionChange"));
+      });
+    }
     if (relief && !relief.dataset.bound) {
       relief.dataset.bound = "true";
       relief.addEventListener("change", () => {

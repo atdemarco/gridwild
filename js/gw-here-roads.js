@@ -23,14 +23,21 @@
 
   // Project widths in the ground plane. Each segment has rounded ends and the
   // same winding, so bends, reversals and duplicate tile fragments join by fill.
+  function screenPoint(p) {
+    return p.x.toFixed(1) + " " + p.y.toFixed(1);
+  }
+
   function ribbon(a, b, radius, project, lift) {
+    return traceRibbon(a, b, radius, (ix, iy) => screenPoint(project({ ix, iy }, lift)));
+  }
+
+  function traceRibbon(a, b, radius, token) {
     const dx = b.ix - a.ix, dy = b.iy - a.iy;
     const length = Math.hypot(dx, dy);
     if (length < 1e-6) return "";
     const x = dx * radius / length, y = dy * radius / length;
     function vertex(p, side, cap = 0) {
-      const q = project({ ix: p.ix - side * y + cap * x, iy: p.iy + side * x + cap * y }, lift);
-      return q.x.toFixed(1) + " " + q.y.toFixed(1);
+      return token(p.ix - side * y + cap * x, p.iy + side * x + cap * y);
     }
     // A single cubic per end keeps short bends round without long miter spikes.
     const end = 4 / 3;
@@ -51,11 +58,10 @@
 
   // Share the projected shoulders at bends and terrain samples. Split the
   // strip at gaps, hairpins and short corners where a miter would fold back.
-  function strip(parts, radius, project, lift, flatEnds) {
-    if (!flatEnds && parts.length === 1) return ribbon(parts[0].a, parts[0].b, radius, project, lift);
+  function strip(parts, radius, token, flatEnds) {
+    if (!flatEnds && parts.length === 1) return traceRibbon(parts[0].a, parts[0].b, radius, token);
     function vertex(p, x, y) {
-      const q = project({ix: p.ix + x * radius, iy: p.iy + y * radius}, lift);
-      return q.x.toFixed(1) + " " + q.y.toFixed(1);
+      return token(p.ix + x * radius, p.iy + y * radius);
     }
     function cap(p, x, y) {
       if (flatEnds) return "L" + vertex(p, y, -x);
@@ -88,6 +94,59 @@
     }
     finish();
     return d;
+  }
+
+  // One cache per prepared scene. Keep at most one visible strip per feature.
+  // The camera can change clipping, the segment budget or the bends over a
+  // hill. Only reuse the strip when the ordered ground endpoints still match.
+  function retainGeometry(zAt, bounds) {
+    const segments = new WeakMap(), strips = new WeakMap();
+    function segment(points, i, clip) {
+      let rows = segments.get(points);
+      if (!rows) segments.set(points, rows = []);
+      if (rows[i] === undefined) {
+        const part = clip(points[i - 1], points[i], bounds);
+        if (part) {
+          part.a.z = zAt(part.a.ix, part.a.iy);
+          part.b.z = zAt(part.b.ix, part.b.iy);
+        }
+        rows[i] = part;
+      }
+      return rows[i];
+    }
+    function same(a, b) {
+      return a === b || (a.ix === b.ix && a.iy === b.iy);
+    }
+    function surface(feature, parts, radius, lift, flatEnds, geometry) {
+      let shape = strips.get(feature);
+      if (!shape || shape.parts.length !== parts.length ||
+          !parts.every(({a,b}, i) => same(a, shape.parts[i].a) && same(b, shape.parts[i].b))) {
+        // Strip construction walks the right edge backwards. Record numbered
+        // vertices, then put them in SVG path order once, including cubic caps.
+        const vertices = [];
+        const path = strip(parts, radius, (ix, iy) => {
+          const index = vertices.push({ ix, iy, z: zAt(ix, iy) + lift }) - 1;
+          return "@" + index + ";";
+        }, flatEnds);
+        const tokens = path.split(/@(\d+);/);
+        for (let i = 1; i < tokens.length; i += 2) tokens[i] = vertices[tokens[i]];
+        shape = { parts, tokens };
+        strips.set(feature, shape);
+      }
+      // A cubic stays inside the hull of its control points. Only drop the
+      // fill when every vertex lies beyond the same edge, including tap slop.
+      let sides = geometry.clip ? 15 : 0;
+      const tokens = shape.tokens;
+      let d = tokens[0];
+      for (let i = 1; i < tokens.length; i += 2) {
+        const p = tokens[i];
+        const q = geometry.project(p.ix, p.iy, p.z);
+        if (sides) sides &= geometry.clip(q);
+        d += screenPoint(q) + tokens[i + 1];
+      }
+      return { d, visible: !sides };
+    }
+    return { zAt, bounds, segment, surface };
   }
 
   // Only shared ground vertices with at least three distinct arms are
@@ -153,8 +212,16 @@
     const meters = gridSizeM * Math.cos(latitude * Math.PI / 180);
     if (!(meters > 0)) return null;
 
-    function frame(project, muted, zoom, water, colors) {
-      const tiers = Array.from({ length: 4 }, () => ({ edges: "", fills: "", marks: "", crossings: "" }));
+    let retained;
+    function frame(project, muted, zoom, water, colors, geometry, street) {
+      let cache;
+      if (geometry && refine) {
+        const { zAt, bounds } = geometry;
+        if (!retained || retained.zAt !== zAt || retained.bounds !== bounds)
+          retained = retainGeometry(zAt, bounds);
+        cache = retained;
+      }
+      const tiers = Array.from({ length: 4 }, () => ({ edges: "", fills: "", marks: "", crossings: "", joints: "" }));
       const marks = refine && zoom >= 0.65 && junctionMarks(project);
       let tunnels = "", hints = "";
 
@@ -167,17 +234,24 @@
           const { type, width, fill: base } = style(feature, refine);
           const fill = colors?.[type] || base;
           const radius = radiusCells(feature, meters, width);
-          let d = refine ? strip(parts, radius, project, lift, type === "crossing") : "";
-          if (!refine) for (const { a, b } of parts) d += ribbon(a, b, radius, project, lift);
-          if (!d) return;
+          let d = "", visible = true;
+          if (cache) ({ d, visible } = cache.surface(feature, parts, radius, lift, type === "crossing", geometry));
+          else if (refine) d = strip(parts, radius, (ix, iy) => screenPoint(project({ ix, iy }, lift)), type === "crossing");
+          else for (const { a, b } of parts) d += ribbon(a, b, radius, project, lift);
           const pedestrian = type !== "pavement";
           const tier = tiers[(feature.isBridge ? 2 : 0) + Number(pedestrian)];
+          if (!d) return;
           if (type === "crossing") {
-            tiers[feature.isBridge ? 2 : 0].crossings += group + '<path data-surface="crossing" d="' +
+            if (visible || highlight) tiers[feature.isBridge ? 2 : 0].crossings += group + '<path data-surface="crossing" d="' +
               d + '" fill="#fff1ce" fill-opacity=".35"/></g>';
           } else {
+            // Preserve the compound curb path and junction graph. Removing
+            // one subpath can change antialiasing on a visible segment.
             tier.edges += d;
-            tier.fills += group + '<path data-surface="' + type + '" d="' + d +
+            if (street && visible && !highlight && type === "walkway" &&
+                ["footway","sidewalk"].includes(feature.sourceFeature?.tags?.highway))
+              tier.joints += street.paving(parts, project, radius, meters, lift);
+            if (visible || highlight) tier.fills += group + '<path data-surface="' + type + '" d="' + d +
               '" fill="' + fill + '" stroke="' + fill + '" stroke-width=".35"/></g>';
             if (marks && !pedestrian) marks.add(feature, parts, radius, lift, tier);
             else if (zoom >= 0.65 && (feature.cls === "major" || type === "trail")) {
@@ -211,13 +285,21 @@
           result += path + ' stroke="#514537" stroke-width="' + [2.6, 1.55, 4, 2.5][i] + '"/>';
           if (water && i >= 2) result += path + ' stroke="#f5e0b4" stroke-width="' + (i === 2 ? 2.55 : 1.6) + '"/>';
           else if (i % 2 === 0) result += path + ' stroke="#ddccac" stroke-width="1.65"/>';
-          result += tier.fills + tier.marks + tier.crossings;
+          result += tier.fills;
+          if (tier.joints) result += '<path data-paving="" d="'+tier.joints+
+            '" stroke="#605344" stroke-opacity=".32" stroke-width=".55" fill="none" pointer-events="none"/>';
+          result += tier.marks + tier.crossings;
         }
         return result ? '<g data-layer="road-surfaces" stroke-linejoin="round"' + muted + '>' +
           result + '</g>' + hints : "";
       }
 
-      return { add, render, refine };
+      // The refined renderer generates junction-aware marks from ground
+      // geometry. Only a few surface types still draw a projected centerline.
+      function needsCenter(feature, highlight) {
+        return highlight || feature.isTunnel || (zoom >= 0.65 && style(feature, refine).type === "trail");
+      }
+      return { add, render, refine, cache, needsCenter };
     }
     // Let outer continuations use the same ground width and palette as the street.
     frame.profile = feature => {

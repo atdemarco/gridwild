@@ -20,7 +20,10 @@ module.exports = async function checkHereWalking(page, webgl) {
       if (view.walk) {
         const { step, focus, heading, yaw, following, active } = view.walk;
         const { zoom, pitchDeg } = view;
-        window.walkFrames.push({ step, focus, heading, yaw, following, active, zoom, pitchDeg });
+        const b = world.renderBounds;
+        const offset = Math.max(Math.abs(Math.floor(focus.ix) - (b.minIx+b.maxIx)/2),
+          Math.abs(Math.floor(focus.iy) - (b.minIy+b.maxIy)/2));
+        window.walkFrames.push({ step, focus, heading, yaw, following, active, zoom, pitchDeg, offset });
       }
       return html;
     };
@@ -88,25 +91,34 @@ module.exports = async function checkHereWalking(page, webgl) {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("gwHereHeading", { detail: 0 })));
   await page.waitForFunction(() => window.walkFrames.at(-1).yaw === 0);
   const frames = await page.evaluate(() => window.walkFrames);
+  const offsets = frames.filter(f => f.following).map(f => f.offset);
+  assert.ok(offsets.every(n => n <= (webgl ? 1 : 0)), "camera left the prepared terrain buffer");
   assert.ok(frames.some((f) => f.step === 1) && frames.some((f) => f.step === -1));
-  assert.equal((await last()).pitchDeg, 48);
+  // The close inspection zoom fades back to the original camera.
+  assert.ok(Math.abs((await last()).pitchDeg - 48) < 0.1);
   await drag(0, 0, -49);
   assert.equal((await last()).zoom, 0.32);
   assert.ok(Math.abs(await size() / walkingSize - 0.45) < 0.002);
   if (process.env.GW_WALK_PREVIEW) await page.screenshot({path: process.env.GW_WALK_PREVIEW + "overview.png", scale: "css"});
-  assert.equal((await last()).pitchDeg, 73);
+  assert.equal((await last()).pitchDeg, 76);
   await drag(0, 0, 12);
   const midway = await last();
-  assert.ok(midway.pitchDeg > 48 && midway.pitchDeg < 73);
+  assert.ok(midway.pitchDeg > 61 && midway.pitchDeg < 76);
   await drag(0, 0, -20);
   await page.mouse.move(195, 430);
   await page.mouse.down();
   await page.mouse.move(195, 370, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(750);
-  assert.ok(Math.abs((await last()).pitchDeg - 53.8) < 0.1);
+  assert.ok(Math.abs((await last()).pitchDeg - 55) < 0.1);
   await drag(0, 0, 30);
-  assert.equal((await last()).pitchDeg, 48);
+  // Leaving the widest overview releases its manual adjustment. The
+  // automatic Walk-to-Scout tilt at this zoom still applies.
+  const back = await last();
+  assert.ok(back.zoom > 0.45 && back.zoom < 0.55);
+  const expected = { w: 390, h: 844, pitchDeg: 48, fovDeg: 52 };
+  require("../../js/gw-here-framing").apply(expected, back.zoom, 0);
+  assert.ok(Math.abs(back.pitchDeg - expected.pitchDeg) < 0.1, JSON.stringify(back));
   assert.equal(await locked(), true);
   await page.evaluate(() => {
     const grid = window.GridWildGrid;

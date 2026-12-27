@@ -670,7 +670,7 @@
       });
 
       window.GridWildPlayerUI?.refreshPlayerUI?.();
-      window.GridWildQuestLayer?.completeQuest?.(quest);
+      window.GridWildQuestLayer?.completeQuest?.(quest, result.already_rewarded);
       window.GridWildQuests?.renderQuestListIntoPage?.();
       window.refreshQuestBadge?.();
       deck.toast = result.already_rewarded

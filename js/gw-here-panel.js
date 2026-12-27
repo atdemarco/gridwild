@@ -35,11 +35,21 @@
   const walkModule = new URLSearchParams(window.location.search).get("walk3d") === "off"
     ? null : window.GridWildHereWalk;
   const optimizeCamera = new URLSearchParams(window.location.search).get("camera3d") !== "classic";
+  const smoothMotion = !!walkModule?.createPacer &&
+    new URLSearchParams(window.location.search).get("motion3d") !== "classic";
+  const retainGeometry = new URLSearchParams(window.location.search).get("geometry3d") !== "classic";
+  const cullOffscreen = new URLSearchParams(window.location.search).get("visibility3d") !== "classic";
+  const gpuHorizon = new URLSearchParams(window.location.search).get("horizon3d") === "gpu";
+  const bufferWalk = new URLSearchParams(window.location.search).get("crossings3d") !== "classic";
   const conservePower = new URLSearchParams(window.location.search).get("endurance3d") !== "classic";
-  const adaptFraming = new URLSearchParams(window.location.search).get("framing3d") !== "classic";
+  const framingMode = new URLSearchParams(window.location.search).get("framing3d");
+  const adaptFraming = framingMode !== "classic";
+  const walkingFraming = adaptFraming && framingMode !== "original" ? window.GridWildHereFraming : null;
   const refineRoads = new URLSearchParams(window.location.search).get("junctions3d") !== "classic";
+  const feedback = window.GridWildHereFeedback?.create();
   const interactions = new URLSearchParams(window.location.search).get("interact3d") === "off"
     ? null : window.GridWildHereInteractions?.create({
+        feedback,
         hudCards,
         redraw: () => scheduleHereMapOnlyRefresh(10),
         openGenus: openHereGenusCodex,
@@ -47,7 +57,12 @@
       });
   const presence = interactions && window.GridWildHereCharacter?.standingSprite &&
     window.GridWildHerePresence?.create(latLngToGridPoint);
+  const moments = feedback && interactions && window.GridWildHereMoments?.create({
+    feedback, latLngToGridPoint,
+    scene: () => hereMap3dImmersed && !paintSession && !vistaFrame && interactions.currentScene()
+  });
   const discovery = interactions && window.GridWildHereDiscovery?.create({
+    onHint: moments?.hint,
     openGenus: openHereGenusCodex,
     redraw: () => scheduleHereMapOnlyRefresh(30),
     close: () => interactions.close()
@@ -1056,6 +1071,12 @@
       @keyframes gwHereInlineSpin {
         to { transform: rotate(360deg); }
       }
+
+      ${window.GridWildHereFoliage?.css || ""}
+      ${window.GridWildHereAmbient?.css || ""}
+      ${window.GridWildHereWeatherArt?.css || ""}
+      ${window.GridWildHereWildlife?.css || ""}
+      ${window.GridWildHereRipples?.css || ""}
 
       @media (prefers-reduced-motion: reduce) {
         .gw-here-inline-spinner {
@@ -2228,7 +2249,8 @@
     return {
       cell,
       heading: Number.isFinite(heading) ? heading : null,
-      archetype: avatar?.character?.archetype || "naturalist",
+      archetype: (["localhost","127.0.0.1"].includes(window.location.hostname) && window.GridWildPreviewAnimal) ||
+        avatar?.character?.archetype || "naturalist",
       color: avatar?.color || "fern",
       icon: avatar?.baseIcon || "",
       equipment
@@ -2333,8 +2355,10 @@
       sky: state,
       atmosphere: window.GridWildHereAtmosphere,
       look: hereLook,
+      seasons: options.walk && !vistaFrame ? window.GridWildHereSeasons : null,
       vegetation: window.GridWildHereVegetation,
       waterStyle: window.GridWildHereWater,
+      clipAtlasLand: !!(options.walk && !vistaFrame && window.GridWildHereRipples),
       ribbon: window.GridWildHereRoads?.ribbon,
       roadRadius: window.GridWildHereRoads?.radiusCells,
       latitude,
@@ -2380,6 +2404,7 @@
     });
     world.privateHeat = !!(window.__gwFilters?.onlyMe || window.GridWildPyriteLake?.isEnabled?.());
     if (showHeat && balanceHeat) world.heatLight = window.GridWildHereLandscape.heatLight(world.sky);
+    if (balanceHeat && window.GridWildHereIlluminated) world.illuminated = window.GridWildHereIlluminated;
     if (layers) world.layers = layers.prepare(world, flags, showHeat);
     world.roadSurfaces = window.GridWildHereRoads?.prepare(gridSizeM, latitude, refineRoads);
     if (features) {
@@ -2471,7 +2496,7 @@
     const manualZoom = clamp(hereMap3dZoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
     const pitchDeg = hereCameraPitch(hereOverviewTilt(manualZoom));
     // The HUD scale is already bounded. Only a deliberate zoom-out adds tilt.
-    const composition = immersive && vistaFrame && !window.__gwState?.lockToLocation &&
+    const composition = immersive && vistaFrame?.span && !window.__gwState?.lockToLocation &&
       hereLeafletMap().getZoom() === vistaFrame.zoom && manualZoom === vistaFrame.cameraZoom
       ? vistaFrame : null;
     const zoom = composition?.effectiveZoom ?? manualZoom / hudFov.scale;
@@ -2506,6 +2531,48 @@
   // The survey editor still receives just the camera snapshot.
   let immersiveCamera = null;
   let vistaFrame = null;
+  const weatherArt = window.GridWildHereWeatherArt;
+  let weatherSample;
+  const weather = window.GridWildHereWeather?.create({
+    get storage() { try { return window.sessionStorage; } catch { return null; } },
+    onChange: ({ data, simulated }) => {
+      window.dispatchEvent(new CustomEvent("gwWeatherState"));
+      if (!weatherArt || weatherSample === data) return;
+      weatherSample = data;
+      if (walkSession && !vistaFrame && hereMap3dImmersed && !document.hidden) {
+        if (simulated) walkSession.breezeStart = null;
+        queueWalkFrame();
+      }
+    }
+  });
+  let weatherFocus = null;
+  function pauseWeather() {
+    weatherFocus = null;
+    weather?.stop();
+  }
+  function syncWeather(force = false) {
+    if (!weather) return;
+    const focus = immersiveCamera?.view.walk?.focus;
+    if (!focus || !hereMap3dImmersed || vistaFrame || document.hidden ||
+        !window.gridWildLiveWeather?.() || window.GridWildSurveyDesigner?.isVisible?.())
+      return pauseWeather();
+    // Ignore orbit frames and sub-square GPS jitter. Recheck expiry on the existing sky tick.
+    const ix = Math.floor(focus.ix), iy = Math.floor(focus.iy);
+    if (!force && weatherFocus?.ix === ix && weatherFocus.iy === iy) return;
+    weatherFocus = { ix, iy };
+    weather.update(gridPointToLatLng(focus.ix, focus.iy), navigator.onLine !== false,
+      window.GridWildPreviewWeather?.());
+  }
+  let beforeVista = null;
+  function leaveVistaCamera() {
+    if (beforeVista) {
+      hereMap3dPitchDeg = beforeVista.pitch;
+      hereMap3dZoom = beforeVista.zoom;
+      hereOverviewAdjustment = beforeVista.adjustment;
+      beforeVista = null;
+    }
+    vistaFrame = null;
+  }
   function getSurveyCamera() {
     if (!hereMap3dImmersed || !immersiveCamera) return null;
     const { view, cameraCell, renderBounds } = immersiveCamera;
@@ -2515,7 +2582,7 @@
       headingDeg: view.headingDeg,
       pitchDeg: view.pitchDeg,
       manualZoom: hereMap3dZoom,
-      basePitch: hereMap3dPitchDeg,
+      basePitch: view.basePitch ?? hereMap3dPitchDeg,
       fovDeg: view.fovDeg,
       span: view.cameraBounds ? view.cameraBounds.maxIx + 1 :
         Math.max(renderBounds.maxIx - renderBounds.minIx, renderBounds.maxIy - renderBounds.minIy) + 1,
@@ -2537,26 +2604,43 @@
   let fieldMapYaw = null;
   let walkFrame = null;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  reducedMotion?.addEventListener?.("change", () => {
+    if (!walkSession) return;
+    walkSession.gait?.cancel();
+    scheduleHereMapOnlyRefresh();
+  });
 
   function stopWalkCamera() {
     if (walkFrame !== null) cancelAnimationFrame(walkFrame);
     walkFrame = null;
+    walkSession?.gait?.cancel();
     walkSession = null;
+  }
+
+  function motionPacer() {
+    return terrainRenderer && !vistaFrame && walkSession?.pacer;
+  }
+
+  function renderCameraMotion(pacer) {
+    const start = pacer && performance.now();
+    renderHereMapOnlyForCurrentView({ motion: true, cameraOnly: true });
+    if (pacer) pacer.record(performance.now() - start);
   }
 
   function queueWalkFrame() {
     if (paintSession || walkFrame !== null || !walkSession || document.hidden) return;
     walkFrame = requestAnimationFrame(function draw(now) {
       walkFrame = null;
-      if (!walkSession || !hereMap3dImmersed || document.hidden) return;
+      if (!walkSession || !hereMap3dImmersed || document.hidden || paintSession) return;
       // A pending touch draw will sample the latest walk pose and continue the animation.
       if (optimizeCamera && hereCameraFrame !== null) return;
+      const pacer = motionPacer();
       const interval = terrainRenderer ? 40 : walkSession.view?.zoom < 0.65 ? 140 : 80;
-      if (now - walkSession.lastPaint < interval) {
+      if (pacer ? !pacer.ready(now) : now - walkSession.lastPaint < interval) {
         queueWalkFrame();
         return;
       }
-      renderHereMapOnlyForCurrentView({ motion: true, cameraOnly: true });
+      renderCameraMotion(pacer);
     });
   }
 
@@ -2582,11 +2666,11 @@
     const now = performance.now();
     const locked = window.__gwState?.lockToLocation === true;
     if (!walkSession) {
-      const motion = walkModule.create();
+      const motion = walkModule.create({ classic: !smoothMotion });
       motion.heading(window.GridWildCompass?.getState?.()?.heading, now, true);
       if (!locked && fieldMapYaw !== null) motion.look(fieldMapYaw);
       fieldMapYaw = null;
-      walkSession = { motion, locked, lastPaint: now };
+      walkSession = { motion, locked, lastPaint: now, pacer: smoothMotion && walkModule.createPacer() };
     }
     const session = walkSession;
     const { motion } = session;
@@ -2630,7 +2714,12 @@
         minIy: iy - HERE_RADIUS_CELLS, maxIy: iy + HERE_RADIUS_CELLS };
     }
     let scene;
-    const sameFrame = terrainScene?.minIx === bounds.minIx && terrainScene?.minIy === bounds.minIy;
+    // Keep the prepared mesh within one cell of the filtered GPS position.
+    // Data changes and explicit refreshes always bypass this reuse.
+    const buffered = bufferWalk && walk?.following && backend && !vistaFrame && terrainScene?.view.walk?.following;
+    const sameFrame = buffered && walkModule.withinApron
+      ? walkModule.withinApron(terrainScene.minIx, terrainScene.minIy, bounds.minIx, bounds.minIy)
+      : terrainScene?.minIx === bounds.minIx && terrainScene?.minIy === bounds.minIy;
     if ((backend || walk) && cameraOnly && sameFrame && terrainScene?.host === host &&
         terrainScene.large === hereMap3dImmersed && terrainScene.selection === selection) {
       const { world, heading, hudFov } = terrainScene;
@@ -2645,10 +2734,21 @@
       }
       const detail = { ...world.detail, lightweightMotion: !walk || walk.active || here3dUsesLightweightMotion() };
       scene = { world: { ...world, elevation, detail }, view };
+      if (buffered) {
+        const api = gridApi();
+        scene.world.centerCell = api.centerCell?.() || world.centerCell;
+        if (world.player) scene.world.player = { ...world.player, cell: api.currentUserCell?.() || world.player.cell };
+      }
     } else {
       scene = buildHereScene(bounds, selection, { immersive, walk });
       terrainScene = (backend || walk) && scene ? { ...scene, host, large: hereMap3dImmersed,
         minIx: bounds.minIx, minIy: bounds.minIy, selection } : null;
+      // A boundary crossing rebuilds the world mid-stride. Draw that frame
+      // with the same detail as its neighbors, keeping the full scene for rest.
+      if (scene && walk?.active && motionPacer() && !scene.world.detail.lightweightMotion) {
+        const detail = { ...scene.world.detail, lightweightMotion: true };
+        scene.world = { ...scene.world, detail };
+      }
     }
     if (!immersive && scene && window.GridWildHereLabels) {
       // The mobile inset is much narrower than the 220-unit viewBox.
@@ -2657,12 +2757,53 @@
       scene.view.screenScale = insetScale;
     }
     if (walk && scene) {
+      // Apply once before drawing, picking, Field Map and survey handoff.
+      // The inset, explicit selections and saved Vistas keep their own cameras.
+      if (!vistaFrame && walkingFraming)
+        walkingFraming.apply(scene.view, hereMap3dZoom, hereOverviewTilt(hereMap3dZoom),
+          window.GridWildPreviewCamera?.());
       scene.view.walk = walk;
+      if (!vistaFrame && window.GridWildHereGait && window.GridWildHereCharacter?.gesture) {
+        walkSession.gait ||= window.GridWildHereGait.create(frame => {
+          if (frame && (document.hidden || reducedMotion?.matches || paintSession ||
+              hereMap3dDrag || !hereMap3dImmersed || vistaFrame)) return false;
+          return window.GridWildHereCharacter.gesture(host, immersiveCamera?.world?.player, frame);
+        });
+        walk.gait = walkSession.gait.update(walk, !reducedMotion?.matches && !document.hidden && !paintSession);
+      } else walkSession.gait?.cancel();
+      if (!vistaFrame && window.GridWildHereGrounding) scene.view.grounding = true;
+      if (!vistaFrame && window.GridWildHereAerial) scene.view.aerial = true;
+      if (!vistaFrame && scene.world.vegetation && window.GridWildHereFoliage) scene.view.foliage = true;
+      if (!vistaFrame && scene.world.waterArt && window.GridWildHereRipples) scene.view.ripples = true;
+      if (!vistaFrame && window.GridWildHereStreetscape) scene.view.streetscape = true;
+      const ambient = !vistaFrame && !selection && window.GridWildHereAmbient;
+      if (scene.view.foliage || scene.view.ripples || ambient || weatherArt) {
+        scene.view.breezeMs = walkModule.breezeElapsed(walkSession, performance.now(),
+          walk.active || here3dUsesLightweightMotion() || scene.world.detail.lightweightMotion ||
+          reducedMotion?.matches || document.hidden || window.gridWildNatureMotion?.() === false);
+      }
+      if (retainGeometry && !vistaFrame && backend) scene.view.retainGeometry = true;
+      if (cullOffscreen && !vistaFrame && backend) scene.view.cullOffscreen = true;
+      if (gpuHorizon && !vistaFrame && backend) scene.view.gpuHorizon = true;
+      if (motionPacer()) {
+        scene.view.reuseBuildingHeights = true;
+        scene.view.reduceDecoration = walkSession.pacer.limited && (walk.active || here3dUsesLightweightMotion());
+      }
       walkSession.view = scene.view;
     }
     if (immersive && scene) {
       const { cameraCell, renderBounds } = scene.world;
       immersiveCamera = { view: scene.view, world: scene.world, cameraCell, renderBounds };
+      syncWeather();
+      if (walk && !vistaFrame && !selection) {
+        if (weatherSample && weatherArt && scene.world.atmosphere)
+          scene.view.weather = weatherArt.plan(weatherSample, scene.view.headingDeg);
+        const ambient = window.GridWildHereAmbient;
+        if (ambient && scene.view.breezeMs != null && !paintSession &&
+            (!scene.view.weather?.shelter || window.GridWildPreviewAmbient))
+          scene.view.ambient = ambient.plan(walkSession, scene.world, scene.view, window.GridWildPreviewAmbient,
+            window.GridWildHereWildlife, gridApi()?.cachedSquareMetadata);
+      }
       window.GridWildOverviewMap?.showHereView?.(scene);
     }
     if (immersive && scene && !selection) scene.view.obstructions = window.GridWildHereObstructions;
@@ -3730,6 +3871,7 @@
       hereElevationPending.clear();
     } else if (hereSkyRefreshTimer === null) {
       hereSkyRefreshTimer = setInterval(() => {
+        syncWeather(true);
         if (conservePower) scheduleHereMapOnlyRefresh(20);
         else if (here3dActive()) scheduleRefresh(20);
       }, HERE_SKY_REFRESH_MS);
@@ -3781,7 +3923,7 @@
   }
 
   function setHereMap3dImmersed(immersed, options = {}) {
-    vistaFrame = null;
+    leaveVistaCamera();
     standalone3d = immersed === true && options.standalone === true;
     const next = standalone3d || (immersed === true && herePanelOpen);
     if (next !== hereMap3dImmersed) window.GridWildSelectionTool?.cancelDraft?.();
@@ -3791,6 +3933,8 @@
       cancelHereHeat();
       navigation?.stop();
       interactions?.stop();
+      moments?.stop();
+      pauseWeather();
       stopWalkCamera();
       terrainScene = null;
       immersiveCamera = null;
@@ -3832,6 +3976,7 @@
       selectedContext = null;
     }
     drawHereViewport3d(viewport, bounds, selectedContext, true, cameraOnly);
+    if (interactions && immersiveCamera) feedback?.draw(viewport, immersiveCamera);
   }
 
   function setHerePanelOpen(open, options = {}) {
@@ -4249,12 +4394,24 @@
     return Boolean(hereMap3dDrag) || Date.now() < hereMap3dMotionUntil;
   }
 
-  function setHere3dView(next = {}) {
+  function drawGestureFrame(now) {
+    hereCameraFrame = null;
+    if (herePaused() || paintSession) return;
+    const pacer = motionPacer();
+    if (pacer && !pacer.ready(now, true)) {
+      hereCameraFrame = requestAnimationFrame(drawGestureFrame);
+      return;
+    }
+    renderCameraMotion(pacer);
+  }
+
+  function setHere3dView(next = {}, frameTime) {
     if (Object.prototype.hasOwnProperty.call(next, "yaw")) {
       hereMap3dYawOffsetDeg = normalizeHere3dYaw(next.yaw);
     }
     if (Object.prototype.hasOwnProperty.call(next, "zoom")) {
-      vistaFrame = null;
+      // A changed zoom releases the saved projection bounds, but the player
+      // is still exploring the Vista until recentering or leaving 3D.
       hereMap3dZoom = clamp(next.zoom, HERE_3D_CAMERA.minZoom, HERE_3D_CAMERA.maxZoom);
       if (hereMap3dZoom >= HERE_3D_CAMERA.overviewStartZoom) hereOverviewAdjustment = null;
     }
@@ -4273,10 +4430,9 @@
     // continuous drags, and camera-only changes don't alter map coverage.
     clearTimeout(hereMapOnlyRefreshTimer);
     if (hereCameraFrame !== null) return;
-    hereCameraFrame = requestAnimationFrame(() => {
-      hereCameraFrame = null;
-      renderHereMapOnlyForCurrentView({ motion: true, cameraOnly: true });
-    });
+    // Paired pointers have already been coalesced into this browser frame.
+    if (frameTime !== undefined && motionPacer()) drawGestureFrame(frameTime);
+    else hereCameraFrame = requestAnimationFrame(drawGestureFrame);
   }
 
   function setHere3dYawOffset(value) {
@@ -4368,19 +4524,21 @@
     return evt.target.closest?.("#gwHereMap.is-3d, #gwHereImmersiveViewport.is-3d") || null;
   }
 
-  function panHereWalk(drag, dx, dy, settle = false) {
+  function panHereWalk(drag, dx, dy, settle = false, frameTime) {
     const leafletMap = hereLeafletMap();
     const crs = leafletMap?.options?.crs;
     const origin = drag.view.walk?.focus || drag.selectionOrigin;
     if (!crs?.unproject || !origin) return;
     const now = performance.now();
-    if (!settle && drag.panAt && now - drag.panAt < 70) return;
+    const pacer = motionPacer();
+    const interval = pacer ? (pacer.limited ? 49 : 32) : 70;
+    if (!settle && drag.panAt && now - drag.panAt < interval) return;
     drag.panAt = now;
     const delta = walkModule.pan(drag.view, drag.depth, dx, dy, drag.mapEl.clientWidth);
     const size = gridApi().gridSizeM;
     const center = crs.unproject(window.L.point((origin.ix + delta.ix) * size, (origin.iy + delta.iy) * size));
     leafletMap.setView(center, leafletMap.getZoom(), { animate: false });
-    setHere3dView({});
+    setHere3dView({}, frameTime);
   }
 
   function beginHereWalkPan(drag) {
@@ -4401,7 +4559,7 @@
     panHereWalk(drag, dx, dy, settle);
   }
 
-  function moveHereWalkPair(drag, settle = false) {
+  function moveHereWalkPair(drag, settle = false, frameTime) {
     if (drag !== hereMap3dDrag || !walkSession) return;
     drag.pairFrame = null;
     const metrics = here3dGestureMetrics();
@@ -4413,8 +4571,8 @@
       if (drag.intent === "pan") beginHereWalkPan(drag);
     }
     if (drag.intent === "zoom")
-      setHere3dView({ zoom: drag.startZoom * metrics.distance / drag.startDistance });
-    if (drag.intent === "pan") panHereWalk(drag, dx, dy, settle);
+      setHere3dView({ zoom: drag.startZoom * metrics.distance / drag.startDistance }, frameTime);
+    if (drag.intent === "pan") panHereWalk(drag, dx, dy, settle, frameTime);
   }
 
   function startHere3dDrag(evt) {
@@ -4465,7 +4623,7 @@
       const drag = hereMap3dDrag;
       if (walkSession && drag.view?.walk) {
         // Read both pointers after the browser has delivered this frame's moves.
-        drag.pairFrame ??= requestAnimationFrame(() => moveHereWalkPair(drag));
+        drag.pairFrame ??= requestAnimationFrame(now => moveHereWalkPair(drag, false, now));
         return;
       }
       const yaw = drag.startYaw + (metrics.midX - drag.startMidX) * HERE_3D_CAMERA.pinchYawDegPerPx;
@@ -5167,9 +5325,11 @@
         if (hereMap3dPointers.size) return;
         paintSession = window.GridWildHereSelection?.start(
           ensureImmersiveViewport(), interactions?.currentScene(), hudCards, MAX_SELECTION_TAXA_CELLS,
-          finishPainting
+          finishPainting, feedback
         );
         if (!paintSession) return toast("3D selection unavailable. Try the 2D map.");
+        moments?.stop();
+        walkSession?.gait?.cancel();
         interactions.cancel();
         interactions.close(false);
         if (standalone3d && herePanelOpen) setHerePanelOpen(false);
@@ -5353,6 +5513,8 @@
       surveyScene,
       getSurveyCamera,
       getVistaScene: () => immersiveCamera,
+      getWeather: () => weather?.status(),
+      weatherSummary: () => weather?.summary() ?? "Weather unavailable.",
       restoreVistaCamera(view) {
         if (paintSession) return false;
         const enter = view.mode === "3d";
@@ -5360,7 +5522,9 @@
         stopWalkCamera();
         setHereMap3dImmersed(enter, { standalone: enter, refresh: false });
         if (enter) {
-          vistaFrame = view.span ? view : null;
+          beforeVista = { pitch: hereMap3dPitchDeg, zoom: hereMap3dZoom, adjustment: hereOverviewAdjustment };
+          vistaFrame = view;
+          pauseWeather();
           fieldMapYaw = view.bearing;
           hereMap3dZoom = view.cameraZoom;
           const tilt = hereOverviewTilt(view.cameraZoom);
@@ -5413,6 +5577,13 @@
         const center = gridApi()?.centerCell?.();
         const previous = terrainScene?.world.centerCell;
         if (center && previous && center.ix === previous.ix && center.iy === previous.iy) return;
+        // The walking frame handles re-anchoring. Do not rebuild a second
+        // time for Leaflet following GPS. Keep the Here report live when open.
+        if (bufferWalk && terrainRenderer && standalone3d && !herePanelOpen && !vistaFrame &&
+            center && previous && walkModule.withinApron?.(previous.ix, previous.iy, center.ix, center.iy)) {
+          requestHere3dOsmCoverage(gridApi().centerAreaBounds(HERE_RADIUS_CELLS), null);
+          return;
+        }
       }
       if (!window.GridWildSelectionTool?.getSelection?.()) scheduleRefresh();
       else scheduleRefresh(200);
@@ -5443,6 +5614,14 @@
     };
     window.addEventListener("gwReliefReady", refreshRelief);
     window.addEventListener("gwReliefChange", refreshRelief);
+    for (const name of ["gwWeatherChange", "gwSurveyDesignerVisibility", "online", "offline"])
+      window.addEventListener(name, () => syncWeather(true));
+    window.addEventListener("gwNatureMotionChange", () => {
+      if (walkSession) {
+        walkSession.breezeStart = null;
+        scheduleHereMapOnlyRefresh();
+      }
+    });
     window.addEventListener("gridwild:renderdistance", () => {
       cancelHereHeat();
       if (hereMap3dImmersed) scheduleHereMapOnlyRefresh();
@@ -5507,7 +5686,7 @@
       else if (here3dActive()) scheduleHereMapOnlyRefresh();
     });
     document.getElementById("recenterFab")?.addEventListener("click", () => {
-      vistaFrame = null;
+      leaveVistaCamera();
       if (!hereMap3dImmersed) return;
       const tool = window.GridWildSelectionTool;
       if (paintSession || tool.getSelection()) {
@@ -5522,8 +5701,10 @@
     document.addEventListener("visibilitychange", () => {
       syncHereActivity();
       if (document.hidden) {
+        pauseWeather();
         cancelHereHeat();
         interactions?.cancel();
+        feedback?.clear();
         if (vistaFrame && !window.__gwState?.lockToLocation && walkSession?.view)
           fieldMapYaw = walkSession.view.headingDeg;
         stopWalkCamera();

@@ -16,8 +16,8 @@
     scrub: [112, 137, 79], cultivated: [193, 139, 62], cemetery: [110, 140, 114]
   };
 
-  function cover(cls, color) {
-    const rgb = materials[cls];
+  function cover(cls, color, seasons) {
+    const rgb = seasons?.cover[cls] || materials[cls];
     if (!rgb) return "";
     const opacity = cls === "wood" ? 0.26 : cls === "cultivated" ? 0.22 : 0.18;
     return color(rgb, opacity);
@@ -73,6 +73,7 @@
 
   function prepare(world, layers) {
     const density = builtUp(world.buildings);
+    const seasons = world.seasons;
     // Lighting is geographic. Cache once per scene, including through camera
     // rotations. SVG and WebGL read the same colors at the same mesh vertices.
     let sample, previousLight;
@@ -87,7 +88,7 @@
         const shade = Math.round(16 + facing * 14 + Math.max(-2, Math.min(2, (a+b+c+d) / 5)));
         const stone = density(x + size / 2, y + size / 2);
         const rgb = palette[stone * 33 + shade] ??=
-          tint([189 - stone * 1.5, 178 - stone * 3, 124 + stone * 3], 0.72 + shade * 0.0175);
+          tint(seasons?.stoneColors[stone] || [189 - stone * 1.5, 178 - stone * 3, 124 + stone * 3], 0.72 + shade * 0.0175);
         return { rgb, alpha: 0.7 + 0.19 * near };
       };
       return sample;
@@ -134,10 +135,10 @@
         if (++count >= 56) break;
       }
       return dark ? `<g data-layer="osm-ground-detail" fill="none" stroke-linecap="round" stroke-width=".58" opacity=".38">
-        <path stroke="${art.color([78, 77, 49])}" d="${dark}"/>
-        <path stroke="${art.color([255, 238, 182])}" d="${light}"/></g>` : "";
+        <path stroke="${art.color(seasons?.dark || [78, 77, 49])}" d="${dark}"/>
+        <path stroke="${art.color(seasons?.light || [255, 238, 182])}" d="${light}"/></g>` : "";
     }
-    return { ground, cover, details, bend };
+    return { ground, cover: (cls,color) => cover(cls,color,seasons), details, bend };
   }
 
   const api = { height, prepare };

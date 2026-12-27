@@ -24,6 +24,16 @@ const point = (ix, iy) => ({ ix, iy });
 const bounds = { minIx: -5, maxIx: 5, minIy: -5, maxIy: 5 };
 const square = (r) => [point(-r, -r), point(r, -r), point(r, r), point(-r, r), point(-r, -r)];
 
+test("GPS scene reuse stays within one cell of the original anchor, even on diagonals", () => {
+  for (const x of [-700001, 0, 700001]) {
+    for (const dx of [-1,0,1]) for (const dy of [-1,0,1])
+      assert.equal(walk.withinApron(x,-1,x+dx,-1+dy),true);
+    assert.equal(walk.withinApron(x,-1,x-2,0),false);
+    assert.equal(walk.withinApron(x,-1,x,1),false);
+    assert.equal(walk.withinApron(x,-1,x,NaN),false);
+  }
+});
+
 test("manual heat reuses cached rows, handles negative anchors and never overlaps the fine mesh", () => {
   const dense = { minIx: -1, minIy: -1, maxIx: 1, maxIy: 1 };
   const cells = [];
@@ -275,6 +285,14 @@ test("outer heat fades only toward size, area and budget limits while retaining 
   const heat = svg.match(/data-layer="distance-heat">(.+?)<\/g>/)[1];
   assert.equal(heat.match(/255,238,0/g).length,2);
   assert.match(heat,/rgba\(9,12,14,0.12\)/);
+  const quads = [];
+  const gpu = render(world,{w:260,h:560,headingDeg:0,pitchDeg:48,zoom:1,fovDeg:52},
+    {horizon:{heat(...args) { quads.push(args.slice(4)); }, line() {}}});
+  assert.doesNotMatch(gpu,/data-layer="distance-heat"/);
+  assert.equal(quads.length,4);
+  assert.deepEqual(quads[1],["#090c0e",0.12]);
+  assert.equal(quads[0][0],quads[2][0]);
+  assert.ok(quads[0][1]>quads[2][1]);
 });
 
 test("distant lines subtract the near stroke, retain tap identifiers and honor road visibility", () => {
@@ -307,6 +325,13 @@ test("distant lines subtract the near stroke, retain tap identifiers and honor r
     interactive: {}
   };
   assert.match(render(world, view), /data-layer="distance-line" data-pick="road:1"/);
+  const calls = [];
+  const gpu = { horizon: { line(...args) { calls.push(args); } } };
+  const overlay = render(world, view, gpu);
+  assert.doesNotMatch(overlay,/data-layer="distance-line"/);
+  assert.ok(calls.some(([a,b,width]) => width === 1.6 && b.x > a.x));
+  assert.match(gpu.pickRoads(), /data-layer="distance-line" data-pick="road:1"/);
+  assert.ok(render(world,view).includes(gpu.pickRoads()));
   input.layers.roads = false;
   assert.equal(prepare(build(input), options).lines.length, 0);
 });
@@ -455,6 +480,67 @@ test("Lakes containing the whole scene retain their surface without artificial b
   assert.doesNotMatch(render(build(input), waterView), /stroke-dasharray="5 3"/);
   delete input.features.water[0].waterTile;
   assert.match(render(build(input), waterView), /stroke-dasharray="5 3"/);
+});
+
+test("Atlas reflections follow the projected light and stay below bridge targets", () => {
+  const input = waterFixture();
+  input.atmosphere = atmosphere;
+  input.sky.sun = { altitudeDeg:1,azimuthDeg:0 };
+  const world = build(input);
+  world.roadSurfaces = roads.prepare(input.gridSizeM,input.latitude);
+  const view = {...waterView,ripples:true,breezeMs:0};
+  for (const layer of [null,{}]) {
+    const svg = render(world,view,layer);
+    assert.match(svg,/id="gwWaterLight"[^>]*x1="72.8" x2="187.2"/);
+    assert.match(svg,/stop-color="#ffe2a0"/);
+    assert.match(svg,/id="gwWetSurface"><use href="#gwChannelSurface"\/><use href="#gwLakeSurface"\/>/);
+    assert.match(svg,/data-layer="water-reflection" clip-path="url\(#gwWetSurface\)"/);
+    assert.match(svg,/class="gw-water-wave"/);
+    const order = ["marsh","osm-water","water-reflection","data-bridge-shadow",'data-pick="road:0"'].map(s=>svg.indexOf(s));
+    assert.ok(order.every((p,i)=>p>=0 && (!i || p>order[i-1])));
+    assert.equal(svg.match(/data-water="atlas" opacity="\.76"/g).length,1);
+    assert.doesNotMatch(render(world,{...view,headingDeg:180},layer),/id="gwWaterLight"/);
+    assert.doesNotMatch(render(world,waterView,layer),/gwWetSurface|gw-water-wave/);
+  }
+  input.sky.sun.altitudeDeg = -22;
+  input.sky.moon = { altitudeDeg:30,azimuthDeg:0 };
+  assert.match(render(build(input),view),/stop-color="#d3edff"/);
+  input.sky.moon.altitudeDeg = -10;
+  assert.doesNotMatch(render(build(input),view),/id="gwWaterLight"/);
+});
+
+test("Ripples respect motion limits and shore bands skip scene and tile cuts", () => {
+  const input = waterFixture();
+  input.features.water = [{closed:true,points:square(500),tags:{natural:"water"}}];
+  input.features.parks = [];
+  const view = {...waterView,ripples:true,breezeMs:100};
+  const world = build(input);
+  assert.doesNotMatch(render(world,view),/gwBankLine/);
+  for (const overrides of [{zoom:.4},{reduceDecoration:true},{breezeMs:null}]) {
+    const svg = render(world,{...view,...overrides});
+    assert.match(svg,/water-reflection/);
+    assert.doesNotMatch(svg,/gw-water-wave/);
+  }
+  world.detail.lightweightMotion = true;
+  assert.doesNotMatch(render(world,view),/gw-water-wave/);
+  input.features.water[0].points = square(4);
+  input.features.water[0].waterTile = [point(-3,3),point(3,-3)];
+  assert.doesNotMatch(render(build(input),view),/gwBankLine/);
+  delete input.features.water[0].waterTile;
+  assert.match(render(build(input),view),/gwBankLine/);
+  input.layers.water = false;
+  assert.doesNotMatch(render(build(input),view),/gwWetSurface|gwBankLine|water-reflection/);
+});
+
+test("waterside parks stop at the render bounds without changing the source ring", () => {
+  const input = waterFixture();
+  const points = square(500);
+  input.features.parks = [{closed:true,points,tags:{leisure:"park"}}];
+  input.featureRenderBounds = {minIx:-12,maxIx:12,minIy:-12,maxIy:12};
+  const clipped = build({...input,clipAtlasLand:true}).habitats[0];
+  assert.ok(clipped.points.every(p=>Math.abs(p.ix)<=14 && Math.abs(p.iy)<=14));
+  assert.deepEqual(build(input).habitats[0].points,points);
+  assert.deepEqual(points,square(500));
 });
 
 test("Water respects the layer switches, scene style, detail and optional road renderer", () => {
@@ -625,6 +711,68 @@ test("north, missing compass and camera orbit select distinct repeatable poses",
   assert.ok(scale(back) > scale(pose(player, 0, false)));
 });
 
+const gait = require("../js/gw-here-gait");
+
+test("a walking cycle is distance driven with opposite arms and planted boot shadows", () => {
+  const session = gait.create(() => true);
+  const frames = new Set();
+  for (let i=0; i<8; i++) {
+    const frame = session.update({moving:true,travelM:(i+.5)*.195},true);
+    assert.equal(frame,i+1);
+    const {feet,hand} = gait.pose(frame,"naturalist");
+    assert.ok(feet.some(f => f.z === 0));
+    assert.ok(hand.y * feet[0].y <= 0);
+    const svg = character.render({archetype:"naturalist"},
+      {walk:{gait:frame},headingDeg:120,pitchDeg:48,zoom:1}, {x:0,y:0},true,
+      {explorer(yaw,pitch,step,boots) { assert.deepEqual(boots,feet); return ""; }});
+    frames.add(svg.slice(svg.indexOf("<path")));
+  }
+  assert.equal(frames.size,8);
+  assert.equal(session.update({moving:true,travelM:1.57},true),1);
+  session.cancel();
+});
+
+test("all six explorers gesture from rest and settle in their original outfit", () => {
+  for (const archetype of ["naturalist","bug_hunter","birder","fungus_friend","urban_ranger","night_moth_seeker"]) {
+    const player = {archetype, color:"fern",equipment:{hat:"explorer_cap"}};
+    const draw = frame => character.render(player, {headingDeg:0,pitchDeg:48,zoom:1,walk:{gait:frame}},
+      {x:0,y:0},true).split("<path").slice(1).join("");
+    const rest = draw(0);
+    assert.equal(new Set([rest,draw(-1),draw(-2)]).size,3,archetype);
+    assert.equal(draw(0),rest);
+    assert.equal(draw(undefined),rest);
+  }
+});
+
+test("a stop schedules one gesture, cancelled by motion, reduced motion, teleport or teardown", () => {
+  let pending = null;
+  const seen = [];
+  const session = gait.create(frame => {seen.push(frame);return true;}, {
+    setTimeout(fn, delay) {
+      assert.equal(pending,null);
+      return pending = {fn,delay};
+    },
+    clearTimeout(id) { assert.equal(id,pending); pending = null; }
+  });
+  function tick() { const {fn} = pending; pending = null; fn(); }
+  const move = () => session.update({travelM:2,moving:true},true);
+  const rest = () => session.update({travelM:2,moving:false},true);
+  rest();
+  assert.equal(pending,null);
+  move(); rest(); rest();
+  assert.equal(pending.delay,800);
+  for (const frame of [-1,-2,-1,0]) { tick(); assert.equal(rest(),frame); }
+  assert.deepEqual(seen,[-1,-2,-1,0]);
+  assert.equal(pending,null);
+  for (const interrupt of [move, () => session.update({travelM:2,moving:true},false),
+    () => session.update({travelM:0,moving:false},true), session.cancel]) {
+    move(); rest(); tick();
+    interrupt();
+    assert.equal(seen.at(-1),0);
+    assert.equal(pending,null);
+  }
+});
+
 test("3D zoom scales cached explorers around their feet with readable limits", () => {
   const sizes = [[0.2, 0.45], [0.32, 0.45], [0.5, 0.6], [0.75, 0.8], [1, 1], [2, 1.4], [2.65, 1.4]];
   for (const large of [false, true]) {
@@ -670,6 +818,24 @@ test("the explorer only appears at a player cell in the view", () => {
 });
 
 const { geometry, resolution } = require("../js/gw-here-webgl");
+
+test("shared ground corners reduce DEM work and preserve the entire WebGL upload on each rebuild", () => {
+  let calls = 0;
+  for (const [x, y, span] of [[-700001, 800003, 201], [1, 4, 102], [-53, -4, 54]]) {
+    const input = fixture();
+    input.cameraCell = point(x, y);
+    input.groundBounds = { minIx: x, maxIx: x + span, minIy: y, maxIy: y + span - 3 };
+    input.elevation.zAt = (ix, iy) => { calls++; return Math.sin(ix) * Math.cos(iy) * 3.5; };
+    const world = build(input);
+    calls = 0;
+    const original = geometry(world);
+    const before = calls;
+    calls = 0;
+    const shared = geometry(world, true);
+    assert.deepEqual(shared, original);
+    assert.ok(calls < before * 0.3, "eliminate repeated corner samples on the coarse mesh");
+  }
+});
 
 test("WebGL keeps fractional precision at distant grid indices, including height and selection", () => {
   const input = fixture();
@@ -797,6 +963,36 @@ test("balanced heat keeps SVG and WebGL aligned, preserving fog, selection and u
   const neutral = geometry(world).data;
   world.heatLight = art.heatLight(world.sky);
   assert.deepEqual(geometry(world).data, neutral);
+});
+
+test("Illuminated reuses existing geometry and paint, reserving the finish for clear heat", () => {
+  const tiles = require("../js/gw-here-illuminated");
+  const world = build(fixture()), cell = world.cells[0];
+  cell.heat = { heatVisible: true, fillColor: "rgb(40,160,80)", fillOpacity: .5 };
+  cell.fog = null;
+  cell.selected = false;
+  world.heatLight = art.heatLight(world.sky);
+  const original = geometry(world).data;
+  world.illuminated = tiles;
+  const tagged = geometry(world).data;
+  assert.equal(tagged.at(-9), 2.5);
+  tagged[tagged.length-9] = 0;
+  assert.deepEqual(tagged, original);
+  cell.fog = "unknown";
+  assert.equal(geometry(world).data.at(-9), 0);
+  cell.fog = null;
+  cell.selected = true;
+  assert.equal(geometry(world).data.at(-9), 1);
+  cell.selected = false;
+  cell.heat.heatVisible = false;
+  assert.equal(geometry(world).data.at(-9), 0);
+  const square = s => [{x:0,y:0},{x:s,y:0},{x:s,y:s},{x:0,y:s}];
+  assert.equal(tiles.tile(square(3), [40,160,80], .6, .5, 0), "");
+  assert.equal(tiles.corners(square(3)), "");
+  assert.equal(tiles.corners(square(24)).split("M").length-1, 4);
+  const paint = altitudeDeg => tiles.tile(square(24), [40,160,80], .6, .5, tiles.night({sun:{altitudeDeg}}));
+  assert.match(paint(35), /^<path .*Q.*rgba\(\d+,\d+,\d+,0\.6\)/);
+  assert.notEqual(paint(35), paint(-15));
 });
 
 test("DEM sampling blends slopes across lattice edges and reuses cached samples", () => {
@@ -998,6 +1194,218 @@ function plants(world) {
   return [...world.trees.flatMap(g => [...g.candidates()]), ...world.cells.map(c => c.tree).filter(Boolean)];
 }
 
+test("visible tree symbols include dependencies and reset when the camera turns", () => {
+  const world = build(habitatFixture());
+  const frame = () => art.create(world.look, world.sky, 0, false, world.vegetation);
+  const grass = frame();
+  const markup = grass.tree({ x: 8, y: 40, scale: 60 }, "grass", 1, false, false);
+  assert.match(markup, /href="#gwCrown6"/);
+  const symbols = grass.symbols(true);
+  assert.match(symbols, /id="gwCrown5"/);
+  assert.match(symbols, /id="gwCrown6"/);
+  assert.doesNotMatch(symbols, /id="gwCrown1"/);
+  const pine = frame();
+  pine.tree({ x: 14, y: 7, scale: 60 }, "wood", 1, false, false);
+  assert.match(pine.symbols(true), /id="gwCrown1"/);
+  assert.doesNotMatch(pine.symbols(true), /id="gwCrown6"/);
+  assert.equal(pine.symbols(), grass.symbols());
+});
+
+test("close plants keep their seeded variety, seasonal palette and root placement", () => {
+  const fixture = habitatFixture();
+  function frame(view) {
+    const world = build(fixture);
+    return art.create(world.look, world.sky, 0, false, world.vegetation, null, null, view);
+  }
+  const plants = frame({ foliage:true });
+  const original = frame({});
+  const near = { x:12, y:30, scale:55 };
+  for (const [cls, seed, id] of [["park",20640,8],["park",4192,9],["wood",4224,10],
+      ["scrub",4160,11],["grass",4160,12]]) {
+    const tree = plants.tree(near,cls,seed,false,false);
+    assert.match(tree, new RegExp('href="#gwCrown'+id+'"'));
+    assert.equal(tree,plants.tree(near,cls,seed,false,false));
+    assert.equal(tree.match(/transform="translate[^"]+/)[0],
+      original.tree(near,cls,seed,false,false).match(/transform="translate[^"]+/)[0]);
+    assert.match(plants.symbols(true), new RegExp('id="gwCrown'+id+'"'));
+    const far = {...near,scale:11};
+    assert.equal(plants.tree(far,cls,seed,false,false),original.tree(far,cls,seed,false,false));
+    assert.doesNotMatch(tree,/gw-breeze/);
+  }
+  fixture.sky.month = 10;
+  const fall = frame({foliage:true});
+  for (const [cls,seed,id] of [["wood",4224,10],["park",20640,8]]) {
+    fall.tree(near,cls,seed,false,false);
+    const symbol = new RegExp('<g id="gwCrown'+id+'">[\\s\\S]*?</g>');
+    assert.equal(fall.symbols(true).match(symbol)[0] === plants.symbols(true).match(symbol)[0], id === 10);
+  }
+});
+
+test("plant breeze expires across redraws and skips small and faded plants", () => {
+  const {breeze} = require("../js/gw-here-foliage");
+  const elapsed = walk.breezeElapsed;
+  const session = {};
+  assert.equal(elapsed(session,0,false),0);
+  assert.equal(elapsed(session,4300,false),4300);
+  assert.equal(elapsed(session,9600,false),null);
+  assert.equal(elapsed(session,16000,false),null);
+  assert.equal(elapsed(session,16100,true),null);
+  assert.equal(elapsed(session,16300,false),0);
+  assert.equal(breeze(null,1),null);
+  const gust = breeze(1200,-1);
+  assert.equal(gust(33,2,false,.9),"");
+  assert.equal(gust(33,7,false,.18),"");
+  for (let n=0;n<10;n++) assert.match(gust(n,6,false,.9),/animation-delay:-/);
+  assert.equal(gust(99,6,false,.9),"");
+});
+
+test("ambient motion shares the breeze clock and leaves quiet time between stops", () => {
+  const life = require("../js/gw-here-ambient");
+  const world = {cameraCell:{ix:0,iy:0},detail:{},sky:{sun:{altitudeDeg:25}}};
+  const session = {};
+  const sample = (now, moving=false, options={}) => life.plan(session,world,
+    {zoom:1,breezeMs:walk.breezeElapsed(session,now,moving),...options});
+  const start = sample(0);
+  assert.equal(start.kind,"birds");
+  assert.equal(sample(6000),start);
+  assert.equal(sample(8200),null);
+  assert.equal(sample(9500,true),null);
+  assert.equal(sample(10000),null);
+  assert.equal(sample(18100),null,"refresh must not start an event mid-stop");
+  sample(19100,true);
+  assert.equal(sample(20000,false,{reduceDecoration:true}),null);
+  assert.equal(sample(20100,false,{zoom:.45}),null);
+  assert.equal(sample(20200).start,20000);
+  assert.equal(sample(30000),null);
+});
+
+test("ambient seasonal illustrations are bounded, decorative and tied to visible plants", () => {
+  const life = require("../js/gw-here-ambient");
+  const view = {w:260,h:560,zoom:1,breezeMs:0};
+  function pick(altitudeDeg,month,start=0,lat=40,azimuthDeg=275) {
+    const world = {cameraCell:{ix:0,iy:0},detail:{},sky:{sun:{altitudeDeg,azimuthDeg}},
+      vegetation:{calendar:vegetation.season(month,lat)}};
+    return life.plan({breezeStart:start},world,view);
+  }
+  assert.equal(pick(-22,7), null);
+  assert.equal(pick(-8,7,0,40,86), null, "no fireflies at dawn");
+  assert.equal(pick(-8,1), null);
+  assert.equal(pick(30,1).kind, "birds");
+  assert.equal(pick(30,1,0,-40).kind, "butterfly");
+  const birds = {...view,ambient:pick(30,1)};
+  assert.equal(life.frame(birds,60),null);
+  assert.match(life.frame(birds,160).sky,/data-ambient="birds"/);
+  for (const [kind,ambient] of [["leaf",pick(25,10,1)],["butterfly",pick(25,7)],["fireflies",pick(-8,7)]]) {
+    assert.equal(ambient.kind,kind);
+    const scene = {...view,ambient};
+    const frame = life.frame(scene,160);
+    const p = {x:55,y:347};
+    frame.plant(p,6,.12,false,false,55);
+    frame.plant({x:130,y:347},6,.8,false,false,55);
+    if (kind==="leaf") frame.plant(p,6,.8,true,false,55);
+    assert.equal(frame.foreground(),"");
+    for (let i=0;i<50;i++) frame.plant(p,6,.8,false,false,i);
+    const markup = frame.foreground();
+    assert.equal(markup.match(/data-ambient=/g).length,1);
+    assert.match(markup,/pointer-events="none"/);
+    assert.doesNotMatch(markup,/NaN|undefined|data-pick|Infinity/);
+    assert.equal(life.frame({...scene,breezeMs:null},160),null);
+    assert.equal(life.frame({...scene,walk:{active:true}},160),null);
+  }
+});
+
+test("ambient wildlife samples only nearby cached rows, starting at the camera and favoring the current month", () => {
+  const {signals} = require("../js/gw-here-wildlife");
+  const focus = {ix:-2.1,iy:15.2};
+  const calls = [];
+  const rec = {genera:[
+    {genus_name:"Danaus",count:1,month_counts:[0,0,0,0,0,0,1,0,0,0,0,0]},
+    {family_name:"Libellulidae",count:1},
+    {order_name:"Passeriformes",count:2},
+    {family_name:"Anatidae",count:3},
+    {family_name:"Erebidae",count:1},
+    {family_name:"Lampyridae",count:1},
+    {order_name:"Lepidoptera",count:300},
+    {family_name:"Nymphalidae",count:0}
+  ]};
+  const read = (x,y) => {
+    calls.push([x,y]);
+    return x===-3 && y===15 ? rec : null;
+  };
+  const july = signals(focus,7,read);
+  assert.equal(calls.length,81);
+  assert.deepEqual(calls[0],[-3,15]);
+  assert.ok(calls.every(([x,y])=>Math.abs(x+3)<=4 && Math.abs(y-15)<=4));
+  assert.deepEqual(Object.keys(july).sort(),["butterfly","dragonfly","fireflies","moth","songbird","waterfowl"]);
+  assert.ok(july.butterfly>july.dragonfly);
+  assert.equal(signals(focus,10,read).butterfly,july.dragonfly);
+  const dense = Array(192).fill({genus_name:"Unknown",count:1}).concat(rec.genera);
+  assert.equal(Object.keys(signals(focus,7,()=>({genera:dense}))).length,0);
+});
+
+test("habitat and season guide wildlife without records, with no extra cache reads on refresh", () => {
+  const wildlife = require("../js/gw-here-wildlife");
+  const life = require("../js/gw-here-ambient");
+  const world = {cameraCell:{ix:9,iy:8},detail:{},sky:{sun:{altitudeDeg:35,azimuthDeg:265},month:7},
+    vegetation:{calendar:vegetation.season(7,40)},trees:[{}],water:[],habitats:[],cells:[]};
+  const view = {w:260,h:560,zoom:1,breezeMs:0,walk:{focus:{ix:-4.5,iy:2.5}}};
+  const counts = read => {
+    const result = {};
+    for(let seed=0;seed<200;seed++) {
+      const kind = wildlife.choose(world,view,seed,read);
+      result[kind] = (result[kind] || 0)+1;
+    }
+    return result;
+  };
+  const ducks = () => ({genera:[{genus_name:"Anas",count:3}]});
+  const dry = counts(ducks);
+  assert.ok(dry.songbird && dry.butterfly && !dry.waterfowl && !dry.dragonfly);
+  world.habitats = [{landuse:"wood",distance:1}];
+  const woods = counts();
+  world.habitats = [{landuse:"grass",distance:2}];
+  const meadow = counts();
+  assert.ok(meadow.butterfly>woods.butterfly && woods.songbird>meadow.songbird);
+  world.habitats = [];
+  world.waterArt = true;
+  world.water.push({closed:true});
+  const wet = counts();
+  assert.ok(wet.waterfowl && wet.dragonfly);
+  assert.ok(counts(ducks).waterfowl>wet.waterfowl);
+  world.sky.sun.altitudeDeg = -6;
+  const evening = counts();
+  assert.ok(evening.moth && evening.fireflies && !evening.butterfly);
+  world.sky.sun.azimuthDeg = 91;
+  assert.equal(counts().null,200);
+  world.sky.sun.altitudeDeg = 35;
+  world.vegetation.calendar = vegetation.season(1,40);
+  const winter = counts();
+  assert.ok(winter.waterfowl && !winter.butterfly && !winter.dragonfly);
+  const session = {breezeStart:0};
+  let calls = 0;
+  const read = (x,y) => {
+    if (!calls++) assert.deepEqual([x,y],[-5,2]);
+    return ducks();
+  };
+  const stop = life.plan(session,world,view,null,wildlife,read);
+  assert.equal(life.plan(session,world,{...view,breezeMs:1300},null,wildlife,read),stop);
+  assert.equal(calls,81);
+});
+
+test("waterfowl use visible open water while dragonflies can also use channels or reeds", () => {
+  const life = require("../js/gw-here-ambient");
+  const wildlife = require("../js/gw-here-wildlife");
+  for (const kind of ["waterfowl","dragonfly"]) {
+    const frame = life.frame({w:260,h:560,zoom:1,breezeMs:100,ambient:{kind,seed:5}},155,wildlife);
+    frame.water(-15,275,38,true);
+    frame.water(130,300,38,true);
+    assert.equal(frame.surface(),"");
+    frame.water(46,290,38,false);
+    assert.equal(!!frame.surface(),kind==="dragonfly");
+    frame.water(65,300,38,true);
+    assert.match(frame.surface(),/aria-hidden="true" pointer-events="none"/);
+  }
+});
+
 test("Atlas tree crowns fade over the explorer, keeping distant and off-axis trees visible", () => {
   const world = build(habitatFixture());
   const tree = {ix:0.5, iy:0, cls:"wood", seed:1, key:"test"};
@@ -1040,6 +1448,72 @@ test("Atlas roots avoid mapped pavement, paths, buildings and water, including l
   valid(plants(build(input)));
   input.layers.parks = false;
   assert.deepEqual(plants(build(input)), []);
+});
+
+test("walking seasons preserve heat, roots, evergreens and terrain geometry across all months", () => {
+  const seasons = require("../js/gw-here-seasons");
+  const input = habitatFixture();
+  input.terrain = terrain;
+  input.latitude = 42;
+  const original = build(input);
+  const base = geometry(original);
+  assert.equal(original.seasons,undefined);
+  const point = {x:15,y:30,scale:48};
+  const frames = {};
+  for (let month=1;month<=12;month++) {
+    const world = build({...input,seasons,sky:{...input.sky,month}});
+    assert.deepEqual(plants(world),plants(original));
+    const mesh = geometry(world);
+    assert.equal(mesh.ground, base.ground);
+    assert.deepEqual(mesh.data.slice(mesh.ground*12),base.data.slice(base.ground*12));
+    for(let i=0;i<mesh.ground*12;i+=12) {
+      assert.deepEqual(mesh.data.slice(i,i+8),base.data.slice(i,i+8));
+      assert.equal(mesh.data[i+11],base.data[i+11]);
+    }
+    const style = art.create("atlas",world.sky,0,false,world.vegetation,world.terrain,null,{foliage:true});
+    const pine = style.tree(point,"wood",4224,false,false);
+    const branches = new Set();
+    for(let seed=0;seed<256;seed++) {
+      const tree = style.tree(point,"park",seed,false,false);
+      const shape = tree.match(/data-plant="(\d+)"/)[1];
+      branches.add(+shape);
+    }
+    const defs = style.symbols(true);
+    for (const id of branches) assert.ok(defs.includes('id="gwCrown'+id+'"'));
+    const evergreen = defs.match(/<g id="gwCrown10">[\s\S]*?<\/g>/)[0];
+    frames[month] = {pine,evergreen,branches,earth:style.ground(-1,0,2,0,0,0,0,1).rgb};
+    assert.equal(evergreen,frames[1].evergreen);
+    assert.equal(pine,frames[1].pine);
+    assert.doesNotMatch(defs,/undefined|NaN/);
+  }
+  for(const shape of [13,14]) assert.ok(frames[1].branches.has(shape));
+  assert.ok(frames[4].branches.has(15));
+  assert.ok([...frames[7].branches].every(id=>id<13));
+  for(const shape of [16,17,18]) assert.ok(frames[10].branches.has(shape));
+  assert.equal(new Set([1,4,7,10].map(m=>frames[m].earth.join())).size,4);
+});
+
+test("walking seasons taper in warm places and preserve the original views when disabled", () => {
+  const seasons = require("../js/gw-here-seasons");
+  const input = habitatFixture();
+  input.latitude = 24;
+  input.terrain = terrain;
+  input.sky.month = 1;
+  const original = build(input);
+  const tropical = build({...input,seasons});
+  const view = {w:260,h:560,headingDeg:0,pitchDeg:48,zoom:1,fovDeg:52};
+  assert.equal(render(tropical,view),render(original,view));
+  assert.deepEqual(geometry(tropical).data,geometry(original).data);
+  assert.equal(build({...input,latitude:45,seasons,look:"woodland"}).seasons,undefined);
+  assert.deepEqual(seasons.create(7,-45).stoneColors,seasons.create(1,45).stoneColors);
+  assert.deepEqual(seasons.create(1,45).stoneColors[6],seasons.create(7,45).stoneColors[6]);
+  const bareCount = lat => {
+    const palette = seasons.create(1,lat);
+    return Array.from({length:200},(_,i)=>palette.crown(0,i,6)).filter(id=>id>=13).length;
+  };
+  assert.ok(bareCount(27)<bareCount(35) && bareCount(35)<bareCount(42));
+  const winter = build({...input,latitude:45,seasons});
+  assert.ok(render(winter,view).includes("gwCrown13"));
 });
 
 test("Atlas month changes vary foliage but preserve evergreen colors, locations and heat", () => {
@@ -1088,6 +1562,79 @@ test("Atlas windows follow the wall through motion, simplify at a distance and k
   assert.doesNotMatch(render(build(input), view), /data-facade/);
   input.layers.buildings = false;
   assert.doesNotMatch(render(build(input), view), /data-layer="buildings"|data-facade/);
+});
+
+test("streetscape bays keep the building hit target and simplify on small or elevated walls", () => {
+  const input = fixture();
+  input.player = null;
+  input.gridSizeM = 6;
+  input.features.buildings[0].tags.height = 8;
+  const world = build(input);
+  const view = {...waterView,zoom:1.4,retainGeometry:true,streetscape:true};
+  const scene = overrides => render(world,{...view,...overrides},{});
+  const original = scene({streetscape:false});
+  const detailed = scene({});
+  assert.match(detailed,/data-bay=/);
+  assert.match(detailed,/data-eaves=/);
+  assert.deepEqual(detailed.match(/data-pick="[^"]+"/g),original.match(/data-pick="[^"]+"/g));
+  assert.equal(scene({streetscape:false}),original);
+  assert.equal(scene({}),detailed);
+  assert.equal(render(world,view),render(world,{...view,retainGeometry:false}));
+  for (const options of [{zoom:.5},{reduceDecoration:true},{classicBuildings:true},{streetscape:false}])
+    assert.doesNotMatch(scene(options),/data-bay=|data-eaves=/);
+  input.features.buildings[0].tags.min_height = 3;
+  assert.doesNotMatch(render(build(input),view),/data-bay=/);
+  input.layers.buildings = false;
+  assert.doesNotMatch(render(build(input),view),/data-bay=|data-eaves=|data-pick="building:/);
+});
+
+test("long hipped ridges follow the footprint and preserve flat or complex roofs", () => {
+  const street = require("../js/gw-here-streetscape");
+  const input = fixture();
+  input.player = null;
+  const frame = street.frame(art.create("atlas", input.sky),waterView,point(0,0),false);
+  const ring = [point(-3,-1),point(3,-1),point(3,1),point(-3,1)];
+  const ridge = frame.ridge({ring,center:point(0,0)},point,3);
+  assert.equal(ridge[0],ridge[3]);
+  assert.equal(ridge[1],ridge[2]);
+  assert.ok(ridge[0].ix<0 && ridge[1].ix>0 && ridge[0].iy===0 && ridge[1].iy===0);
+  assert.equal(frame.ridge({ring,roofShape:"flat"},point,3),null);
+  const b = input.features.buildings[0];
+  b.points = ring;
+  b.tags["roof:shape"]="flat";
+  const polygons = () => render(build(input),{...waterView,zoom:1.5,streetscape:true})
+    .split('data-pick="building:0"')[1].split("</g>").at(0);
+  const faces = () => (polygons().match(/<polygon/g)||[]).length;
+  b.tags.min_height = 1;
+  const flat = faces();
+  b.tags["roof:shape"]="hipped";
+  assert.equal(faces(),flat+4);
+  b.points = [...ring.slice(0,3),point(0,0),ring[3]];
+  const complex = faces();
+  b.tags["roof:shape"]="flat";
+  assert.equal(faces(),complex);
+});
+
+test("only nearby mapped pedestrian paving gets slab joints and these respect the path budget", () => {
+  const input = fixture();
+  const paving = (highway,options={},moving=false) => {
+    const view = {...waterView,zoom:1.3,streetscape:true,...options};
+    const street = require("../js/gw-here-streetscape").frame(art.create("atlas",input.sky),view,point(0,0),moving);
+    const project = ({ix,iy})=>({x:130+ix*24,y:280-iy*24,scale:24});
+    const frame=roads.prepare(6,0)(project,"",view.zoom,false,null,null,street);
+    const path={cls:"trail",sourceFeature:{tags:{highway}}};
+    for(let i=0;i<12;i++) frame.add(path,' data-pick="trail:0"',[{a:point(-4,i),b:point(4,i)}],"M0 0",.08);
+    return frame.render();
+  };
+  for(const type of ["sidewalk","footway"]) {
+    const html = paving(type);
+    assert.match(html,/data-paving=/);
+    assert.ok(html.match(/data-paving="" d="([^"]+)"/)[1].split("M").length<=65);
+    assert.doesNotMatch(paving(type,{},true),/data-paving=/);
+    assert.doesNotMatch(paving(type,{zoom:.42}),/data-paving=/);
+  }
+  for(const type of ["cycleway","crossing","track","steps","path"])
+    assert.doesNotMatch(paving(type),/data-paving=/);
 });
 
 test("Atlas facade detail is bounded, with sparse steady lights at night", () => {
@@ -1149,6 +1696,114 @@ test("Atmosphere keeps the grid, quest navigation and avatar clear in SVG and We
   assert.doesNotMatch(render(old, waterView), /horizon-mist|atlas-clouds/);
   for (const look of ["woodland","diorama"])
     assert.equal(build({ ...input, look }).atmosphere, undefined);
+});
+
+test("contact light keeps wall bases attached during walking and preserves gameplay layers", () => {
+  const input = skyFixture();
+  input.features.buildings[0].points = square(.8).map(p => point(p.ix, p.iy+2));
+  input.elevation.zAt = (x,y) => .12*x + .07*y;
+  const world = build(input);
+  const view = {...waterView, grounding:true, retainGeometry:true, reuseBuildingHeights:true};
+  const targets = svg => svg.match(/data-pick="[^"]+"/g);
+  for (const layer of [null,{}]) {
+    const original = render(world,waterView,layer);
+    const lit = render(world,view,layer);
+    assert.doesNotMatch(original,/gwContact|ground-shade|boot-shade|data-wall-shade/);
+    assert.match(lit,/data-layer="ground-shade" pointer-events="none"/);
+    assert.match(lit,/data-wall-shade/);
+    assert.match(lit,/data-layer="boot-shade"/);
+    assert.ok(lit.indexOf('data-layer="ground-shade"') < lit.indexOf('data-layer="quest-target-3d"'));
+    assert.deepEqual(targets(lit),targets(original));
+    const moving = render({...world,detail:{...world.detail,lightweightMotion:true}},view,layer);
+    const ground = svg => svg.match(/<g data-layer="ground-shade".*?<\/g>/s)[0];
+    assert.equal(ground(moving),ground(lit));
+    assert.doesNotMatch(ground(lit),/data-pick|NaN|Infinity|filter=/);
+    const blocked = render(world,{...view, obstructions:{ create:()=>({building:()=>1}) }},layer);
+    assert.doesNotMatch(blocked,/data-layer="ground-shade"/);
+    assert.match(blocked,/data-pick="building:0"/);
+  }
+});
+
+test("cast edges follow the slope and reuse terrain samples across turns only", () => {
+  const {create} = require("../js/gw-here-grounding");
+  const block = {ring:square(1).slice(0,4), winding:1, lift:1};
+  const base = block.ring.map(({ix,iy})=>({x:ix,y:iy,scale:40}));
+  let calls = 0;
+  const zAt = (x,y) => { calls++; return x+y; };
+  function cast(lx, read=zAt) {
+    const light = create({lx,ly:0,daylight:1,shadowLength:1}, {
+      sinHeading:0,cosHeading:1,sinPitch:.9,
+      project(x,y,z) { assert.equal(z, x+y+.025); return {x,y}; }
+    }, {zAt:read});
+    light.building(block,base,1);
+    return light.ground();
+  }
+  const west = cast(1);
+  assert.match(west,/-2\.0,/);
+  assert.equal(cast(1),west);
+  assert.equal(calls,2);
+  assert.match(cast(-1),/ 2\.0,/);
+  assert.equal(calls,4);
+  cast(-1,(x,y)=>zAt(x,y));
+  assert.equal(calls,6);
+});
+
+test("boot contact follows the planted foot and stays finite at low light", () => {
+  const {create} = require("../js/gw-here-grounding");
+  const light = create({lx:0,ly:0,daylight:0,shadowLength:0},
+    {sinHeading:0,cosHeading:1,sinPitch:.9}, {});
+  const left = light.explorer(0,25,-1), right = light.explorer(0,25,1);
+  assert.match(left,/cx="-6.00"[^>]+opacity="0.94"/);
+  assert.match(right,/cx="-6.00"[^>]+opacity="0.26"/);
+  assert.doesNotMatch(light.explorer(180,40,0),/NaN|Infinity/);
+  assert.equal((light.defs().match(/id="gwContact"/g)||[]).length,1);
+});
+
+test("aerial perspective shares its ground tint across renderers and leaves the walking area clear", () => {
+  const world = build(skyFixture());
+  const view = {...waterView, aerial:true};
+  const frame = atmosphere.frame(world, view, projection(world,view), () => "", (a,b)=>b-a);
+  const {ground, uniform} = frame.aerial;
+  const radius = 1/uniform[3];
+  const color = [89,100,41];
+  assert.equal(ground(color,0),color);
+  assert.equal(ground(color,radius*.26),color);
+  const fogged = uniform.slice(0,3).map((v,i)=>Math.round(color[i]*.07+v*255*.93));
+  assert.deepEqual(ground(color,radius),fogged);
+  assert.deepEqual(ground(color,radius*3),fogged);
+  const layer = {};
+  const mesh = geometry(world).data;
+  const lit = render(world,view,layer);
+  assert.deepEqual(layer.aerial,uniform);
+  assert.match(layer.background,/fill="url\(#gwRange0\)"/);
+  assert.match(render(world,view),/id="gwRange0"/);
+  assert.equal(lit.match(/data-pick="[^"]+"/g).join(),render(world,waterView,{}).match(/data-pick="[^"]+"/g).join());
+  assert.deepEqual(geometry(world).data,mesh);
+  render(world,waterView,layer);
+  assert.equal(layer.aerial,undefined);
+  assert.doesNotMatch(layer.background,/gwRange/);
+});
+
+test("sunset faces the sun and missing or flat terrain never produces a mountain", () => {
+  const input = skyFixture();
+  input.sky.sun = {altitudeDeg:1,azimuthDeg:0};
+  const world = build(input);
+  const scene = headingDeg => {
+    const layer = {};
+    render(world,{...waterView,headingDeg,aerial:true},layer);
+    return layer;
+  };
+  const front=scene(0), back=scene(180);
+  assert.ok(front.aerial[0] > back.aerial[0]);
+  assert.ok(front.aerial[2] < back.aerial[2]);
+  assert.deepEqual(front.aerial,scene(360).aerial);
+  assert.ok(front.background.indexOf('data-layer="sun"') < front.background.indexOf('data-layer="elevation-ridge"'));
+  world.elevation.metersAt = x=> x===4 ? null : 2*x;
+  assert.doesNotMatch(scene(325).background,/NaN|Infinity/);
+  for (const height of [null,33]) {
+    world.elevation.metersAt = () => height;
+    assert.doesNotMatch(scene(0).background,/gwRange|elevation-ridge/);
+  }
 });
 
 test("Projected mist follows the camera, leaves nearby ground clear and uses only available ridges", () => {
@@ -1262,6 +1917,143 @@ test("camera-only WebGL foreground matches the full scan across turns, settling 
       const reference = render(scene, view, {});
       assert.equal(render(scene, { ...view, optimizeCamera: true }, {}), reference);
       if (!headingDeg) assert.equal(reference.includes('data-layer="selection-edges"'), selected);
+    }
+  }
+});
+
+test("walking and gestures pace to the display clock and back off only under sustained pressure", () => {
+  for (const refresh of [60, 90, 120]) {
+    for (const gesture of [false, true]) {
+      const pacer = walk.createPacer();
+      function count(start) {
+        let draws = 0;
+        for (let frame = 0; frame < refresh; frame++) {
+          const now = start + frame * 1000 / refresh;
+          if (pacer.ready(now, gesture)) draws++;
+          assert.equal(pacer.ready(now, gesture), false);
+        }
+        return draws;
+      }
+      assert.equal(count(0), gesture ? 60 : 30);
+      pacer.record(42);
+      pacer.record(9);
+      assert.equal(pacer.limited, false);
+      for (let i = 0; i < 3; i++) pacer.record(26);
+      assert.equal(pacer.limited, true);
+      assert.equal(count(2000), gesture ? 30 : 20);
+      for (let i = 0; i < 15; i++) pacer.record(8);
+      assert.equal(pacer.limited, true);
+      pacer.record(10);
+      assert.equal(pacer.limited, false);
+      assert.equal(pacer.ready(10000, gesture), true);
+      assert.equal(pacer.ready(10008, gesture), false);
+    }
+  }
+});
+
+test("frequent compass updates keep turning, suppress tiny jitter and settle without overshoot", () => {
+  const next = walk.create(), classic = walk.create({ classic: true });
+  for (const motion of [next, classic]) motion.heading(0, 0, true);
+  assert.equal(next.heading(359.5, 5), false);
+  assert.equal(next.sample(5).active, false);
+  for (let i = 1; i <= 45; i++) {
+    for (const motion of [next, classic]) motion.heading(i * 2, i * 16);
+    assert.ok(next.sample(i * 16).yaw <= i * 2);
+  }
+  const yaw = next.sample(720).yaw;
+  assert.ok(yaw > classic.sample(720).yaw + 20);
+  next.heading(5, 720);
+  assert.equal(next.sample(720).yaw, yaw);
+  assert.ok(next.sample(750).yaw < yaw);
+  assert.equal(next.sample(750, true).yaw, 5);
+  assert.equal(next.sample(1500).yaw, 5);
+  assert.equal(next.sample(1500).active, false);
+});
+
+test("GPS retargeting preserves forward velocity and stops at the fix even on a reversal", () => {
+  const motion = walk.create();
+  motion.heading(0, 0, true);
+  motion.fix(point(0, 0), 3, 5, 0);
+  motion.fix(point(1, 0), 3, 5, 500);
+  const x = ms => motion.sample(ms).point.ix;
+  const before = x(750), velocity = before - x(749);
+  const fix = Object.freeze(point(2, 0));
+  motion.fix(fix, 3, 5, 750);
+  assert.equal(x(750), before);
+  assert.ok(Math.abs(x(751) - before - velocity) < 0.0001);
+  assert.equal(motion.sample(830).heading, 0);
+  const turn = x(850);
+  motion.fix(point(-1, 0), 3, 5, 850);
+  for (let i = 850; i <= 1100; i++) assert.ok(x(i) <= turn && x(i) >= -1);
+  assert.equal(x(2000), -1);
+  assert.equal(motion.sample(2000).active, false);
+  assert.deepEqual(fix, point(2, 0));
+});
+
+test("orbit return stays on the same arc when north passes opposite the camera", () => {
+  const motion = walk.create();
+  motion.heading(359, 0, true);
+  motion.fix(point(0, 0), 3, 5, 0);
+  motion.look(180);
+  motion.release(0);
+  for (let i = 1; i <= 3; i++) motion.fix(point(i, 0), 3, 5, i * 1000);
+  const yaw = motion.sample(3425).yaw;
+  motion.heading(1, 3425, true);
+  assert.ok(Math.abs(motion.sample(3430).yaw - yaw) < 4);
+  assert.equal(motion.sample(4000).yaw, 1);
+});
+
+test("the off-screen test preserves projected points across camera angles, steep slopes and the near plane", () => {
+  const world = build(fixture());
+  let rejected = 0;
+  for (const pitchDeg of [16, 48, 78]) for (const zoom of [0.32, 1, 2.65]) {
+    for (const headingDeg of [0, 43, 117, 225, 335]) {
+      const view = { w: 260, h: 560, headingDeg, pitchDeg, zoom, fovDeg: 52,
+        walk: { focus: point(0.2, -0.7) } };
+      const camera = projection(world, view);
+      assert.equal(camera.outside({ x:0, y:0, rx:500, ry:1, low:0, high:1 }, 10), false);
+      for (let x = -60; x <= 60; x += 6) for (let y = -50; y <= 50; y += 5) {
+        const box = { x, y, rx:2, ry:1, low:-4, high:9 };
+        if (!camera.outside(box, 10)) continue;
+        rejected++;
+        for (const dx of [-2, 0, 2]) for (const dy of [-1, 1]) for (const z of [-4, 0, 9]) {
+          const p = camera.project(x + dx, y + dy, z);
+          assert.ok(p.x < -10 || p.x > 270 || p.y < -10 || p.y > 570);
+        }
+      }
+    }
+  }
+  assert(rejected > 1000);
+});
+
+test("cached building heights preserve projection, respond to new terrain and keep hit targets", () => {
+  const world = build(fixture());
+  const view = { w: 220, h: 150, headingDeg: 90, pitchDeg: 48, zoom: 1, fovDeg: 52, interactive: {} };
+  const cached = { ...view, reuseBuildingHeights: true };
+  const initial = render(world, view, {});
+  assert.equal(render(world, cached, {}), initial);
+  assert.equal(render(world, cached, {}), initial);
+  const changed = { ...world, elevation: { ...world.elevation, ridgeBands: [], hasElevation: true, zAt: () => 0.3 } };
+  assert.equal(render(changed, cached, {}), render(changed, view, {}));
+  const limited = render(world, { ...cached, reduceDecoration: true }, {});
+  assert.match(limited, /data-pick="building:0"/);
+  assert.match(limited, /data-layer="quest-target-region"/);
+});
+
+test("retained walls respect sky changes, camera rotation, fade and facade style", () => {
+  const input = fixture();
+  input.gridSizeM = 6;
+  const world = build(input);
+  const night = { ...world, sky: { ...world.sky, phase: "night", sun: { altitudeDeg: -20, azimuthDeg: 60 } } };
+  const view = { w: 260, h: 560, pitchDeg: 48, zoom: 1.4, fovDeg: 52, interactive: {} };
+  for (const scene of [world, night, world]) {
+    for (const classicBuildings of [false, true]) {
+      for (const headingDeg of [0, 20, 130, 200, 270, 0]) {
+        const camera = { ...view, headingDeg, classicBuildings };
+        const expected = render(scene, camera, {});
+        assert.match(expected, /data-pick="building:0"/);
+        assert.equal(render(scene, { ...camera, retainGeometry: true }, {}), expected);
+      }
     }
   }
 });
@@ -1413,6 +2205,7 @@ test("3D taps recover the original location with yaw, zoom, fractional walking a
       const hit = groundAt(world, project, project(x, y, world.elevation.zAt(x, y)));
       assert.deepEqual(groundAt(world, project, project(x, y, world.elevation.zAt(x, y)), frozen), hit);
       assert.ok(Math.abs(hit.ix - x) < 1e-7 && Math.abs(hit.iy - y) < 1e-7);
+      assert.ok(Math.abs(hit.z - world.elevation.zAt(x,y)) < 1e-7);
     }
     assert.equal(groundAt(world, project, { x: 130, y: -10000 }), null);
     assert.equal(groundAt(world, project, { x: 130, y: -10000 }, frozen), null);
@@ -1472,6 +2265,70 @@ test("3D strips join sloping bends, preserve gaps and draw only mapped crossings
   assert.ok(svg.indexOf('data-surface="walkway"') < svg.indexOf('data-surface="pavement"'));
   assert.ok(svg.indexOf('data-surface="pavement"') < svg.indexOf('data-surface="crossing"'));
   assert.doesNotMatch(svg, /NaN|Infinity|stroke-dasharray/);
+});
+
+test("visibility keeps crossing roads, compound curbs and highlights when a side street leaves the view", () => {
+  const make = roads.prepare(6);
+  const crossing = { cls: "street" }, side = { cls: "street" };
+  const left = [{a:point(-8,0), b:point(-6,1)}];
+  const through = [{a:point(-9,1), b:point(9,1)}];
+  const zAt = () => 0;
+  function draw(pan, clip, highlight = false) {
+    const project = (x,y) => ({x:x * 10 + pan, y:y * 10});
+    const frame = make(p => project(p.ix,p.iy), "", 1, false, null, { project, zAt, bounds, clip });
+    frame.add(crossing, ' data-pick="road:0"', through, "M0 1", 0.08);
+    frame.add(side, ' data-pick="road:1"', left, "M0 1", 0.08, highlight);
+    return frame.render();
+  }
+  const clip = p => p.x < -8 ? 1 : p.x > 48 ? 2 : 0;
+  const previous = draw(0, null);
+  const clipped = draw(0, clip);
+  assert.match(clipped, /data-pick="road:0"/);
+  assert.doesNotMatch(clipped, /data-pick="road:1"/);
+  assert.equal(clipped.split('data-layer="osm-street"')[0], previous.split('data-layer="osm-street"')[0]);
+  assert.equal(draw(0, clip, true), draw(0, null, true));
+  assert.equal(draw(80, clip), draw(80, null));
+});
+
+test("retained streets reuse samples, discard old terrain and match the original surface on every turn", () => {
+  const input = fixture();
+  let samples = 0;
+  input.terrain = terrain;
+  input.largeFrame = true;
+  input.gridSizeM = 6;
+  input.elevation = { zAt(x,y) { samples++; return 2 * Math.cos(x) + Math.sin(y); },
+    hasElevation: true, ridgeBands: [] };
+  input.features.roads.push(
+    { tags: { highway: "primary" }, points: [point(-8,0), point(8,0)] },
+    { tags: { highway: "service" }, points: [point(0,0), point(0,3), point(-1,4)] },
+    { tags: { highway: "secondary", tunnel: "yes" }, points: [point(0,-4), point(0,5)] });
+  input.features.trails = [
+    { tags: { highway: "crossing" }, points: [point(-2,-2), point(-2,1)] },
+    { tags: { highway: "path" }, points: [point(0,2), point(1,3), point(2,2)] }];
+  const world = build(input);
+  world.roadSurfaces = roads.prepare(input.gridSizeM, 39);
+  const view = { w: 260, h: 560, headingDeg: 0, pitchDeg: 48, zoom: 1, fovDeg: 52, interactive: {} };
+  function check(scene, camera) {
+    samples = 0;
+    const original = render(scene, camera, {});
+    const baseline = samples;
+    const cached = { ...camera, retainGeometry: true };
+    assert.equal(render(scene, cached, {}), original);
+    samples = 0;
+    assert.equal(render(scene, cached, {}), original);
+    assert.ok(samples < baseline, "stable road geometry should skip terrain reads");
+    return original;
+  }
+  const first = check(world, view);
+  assert.match(first, /data-surface="crossing"/);
+  for (const headingDeg of [70, 195, 330, 0]) {
+    for (const zoom of [0.45, 1, 2]) check(world, { ...view, zoom, headingDeg });
+  }
+  const flat = { ...world, elevation: { ...world.elevation, zAt() { samples++; return 0; } } };
+  assert.notEqual(check(flat, view), first);
+  const narrow = { ...world, featureRenderBounds: { ...bounds, maxIx: 0 } };
+  assert.notEqual(check(narrow, view), first);
+  assert.equal(check(world, view), first);
 });
 
 test("3D street intersections share a curb pass, with paths, bridges and tunnels in order", () => {

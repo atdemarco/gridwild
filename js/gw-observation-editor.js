@@ -876,6 +876,11 @@
       !asCopy
     ) {
       s.newPhotoObservation = saved.id;
+    } else if (saved.photos.length && !asCopy && !latest.handoff?.inatObservationId &&
+        !store().hasUsableLocation(latest.location) && store().hasUsableLocation(saved.location)) {
+      // A draft first saved without a GPS fix can be placed later. Keep this
+      // separate from the first-save event so it cannot prompt another walk.
+      window.dispatchEvent(new CustomEvent("gwPhotoLocationConfirmed", { detail: { draftId: saved.id } }));
     }
     try {
       await clearRecovery(s);

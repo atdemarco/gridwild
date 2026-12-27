@@ -36,7 +36,7 @@
     const t = clamp((altitude - a[0]) / (b[0] - a[0]));
     return a.slice(1).map((c, j) => {
       const rgb = [16, 8, 0].map(k => Math.round(((c >> k) & 255) * (1-t) + ((b[j+1] >> k) & 255) * t));
-      return "rgb(" + rgb.join(",") + ")";
+      return rgb;
     });
   }
 
@@ -56,29 +56,40 @@
     "M-55 0Q-53-4-42-5Q-39-11-28-9C-27-20-16-23-9-18C-1-33 16-28 18-15Q28-17 33-8Q46-9 51-3L60 0Z",
     "M-54 0Q-49-6-35-5Q-26-15-13-11Q-10-17 1-15C10-26 25-20 26-10Q35-12 38-6Q48-7 55 0Z"
   ];
-  function clouds(w, y, heading, light, shade, night, angle) {
-    if (y < 20) return "";
+  function clouds(w, y, heading, light, shade, night, angle, weather) {
+    if (y < 20 || weather?.cover < .09) return "";
+    const cover = weather?.cover ?? .5;
+    const dense = weather?.diffuse || 0;
     const rows = [];
-    for (let i = 0; i < 10; i++) {
-      const x = 0.5 + angle(heading, i * 36 + 8) / 115;
+    for (let i = 0; i < (dense > .65 ? 20 : 10); i++) {
+      if (cover < .35 && i%2) continue;
+      const x = 0.5 + angle(heading, i * 36 + 8 + (i>=10 ? 18 : 0)) / 115;
       if (x < -0.31 || x > 1.31) continue;
-      const scale = Math.min(w / 260, y / 105) * [0.91,0.49,0.71,0.56][i%4];
-      const top = y * [0.43,0.71,0.56,0.31,0.67][i%5];
+      const scale = Math.min(w / 260, y / 105) * [0.91,0.49,0.71,0.56][i%4] * (1+.74*dense);
+      const top = y * ([0.43,0.71,0.56,0.31,0.67][i%5] - (i>=10 ? .19 : 0));
       rows.push(`<g transform="translate(${px(x*w)} ${px(top)}) scale(${scale.toFixed(2)})">
         <path fill="${light}" d="${banks[i%2]}"/>
         <path fill="${shade}" opacity=".55" d="M-48 0Q-42-4-22-3Q-11-12 1-7Q9-13 20-6L50 0Z"/>
         <path fill="none" stroke="${light}" stroke-width="1.1" stroke-linecap="round" d="M-41 3H24M33 3H49M-14 6H13"/>
       </g>`);
     }
-    return `<g data-layer="atlas-clouds" opacity="${(0.81 - 0.54*night).toFixed(2)}">${rows.join("")}</g>`;
+    const opacity = (.81-.54*night) * (1-.5*dense) * (1-.83*(weather?.fog || 0));
+    return `<g data-layer="atlas-clouds" opacity="${opacity.toFixed(2)}">${rows.join("")}</g>`;
   }
 
   function frame(world, view, camera, stars, angle) {
     const { w, h, headingDeg } = view;
     const { sun, moon, phase, moonPhase } = world.sky;
-    const [top, mid, sky, ink, pearl, shade] = palette(sun.altitudeDeg);
     const night = clamp((-sun.altitudeDeg - 3) / 12);
     const dusk = clamp(1 - Math.abs(sun.altitudeDeg) / 13);
+    const effects = view.weather && (typeof module !== "undefined" && module.exports
+      ? require("./gw-here-weather-art") : window.GridWildHereWeatherArt);
+    const direct = view.weather?.direct ?? 1;
+    const base = palette(sun.altitudeDeg);
+    const colors = effects ? effects.palette(view.weather,base,night) : base;
+    const aerial = view.aerial && (typeof module !== "undefined" && module.exports
+      ? require("./gw-here-aerial") : window.GridWildHereAerial)?.create(world, view, colors, night, dusk);
+    const [top, mid, sky, ink, pearl, shade] = (aerial?.palette || colors).map(c => "rgb(" + c.join(",") + ")");
     const edge = horizon(world, camera);
     const y = Math.min(camera.targetScreenY - 1, edge.y);
     const depth = Math.max(1, camera.targetScreenY - y);
@@ -106,6 +117,7 @@
     const moonSize = r * 0.77;
     const moonArc = Math.abs(1-2*moonPhase) * moonSize;
     const markup = `<rect width="${w}" height="${h}" fill="url(#gwHereSkyGradient)"/>
+      ${direct < 1 ? `<g opacity="${direct.toFixed(2)}">` : ""}
       ${stars(w, dome * 2.24, night * 0.93, headingDeg)}
       ${sun.altitudeDeg > -12 ? glowRect("Sun") : ""}
       ${solar ? `<g data-layer="sun" aria-label="Sun" opacity="${clamp((sun.altitudeDeg+4)/5)}">
@@ -114,11 +126,12 @@
         ${disc(m,moonSize,"rgba(174,210,236,.24)")}
         <path transform="translate(${px(m.x)} ${px(m.y)})" fill="#fffbe0" opacity="${0.3+night*0.68}"
           d="M0 ${-moonSize}A${moonSize} ${moonSize} 0 0 1 0 ${moonSize}A${moonArc} ${moonSize} 0 0 ${moonPhase > 0.5 ? 1 : 0} 0 ${-moonSize}Z"/></g>` : ""}
-      ${clouds(w, dome, headingDeg, pearl, shade, night, angle)}`;
+      ${direct < 1 ? "</g>" : ""}
+      ${clouds(w, dome, headingDeg, pearl, shade, night, angle, view.weather)}`;
 
     // One gradient over the distant map, below navigation, names and pins.
     // It ends before the explorer even when zoomed out over a small viewport.
-    const mist = mistEnd > 0 ? `<g data-layer="horizon-mist" pointer-events="none">
+    const mist = aerial ? aerial.mist(y, halo) : mistEnd > 0 ? `<g data-layer="horizon-mist" pointer-events="none">
       <defs><linearGradient id="gwFarMist" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${px(mistStart)}" y2="${px(mistEnd)}">
         <stop stop-color="${sky}" stop-opacity="0"/>
         <stop offset=".36" stop-color="${sky}" stop-opacity="${world.distance?.blend ? ".97" : ".78"}"/>
@@ -132,10 +145,12 @@
       if (y < 14 || hi - lo < 3) return "";
       const far = band.ringIndex / last;
       const detailed = world.elevation.detailed;
-      const rise = detailed ? Math.min(dome * 0.31, h * 0.14) : Math.min(dome * 0.24, h * 0.1);
+      const relief = clamp((hi-lo)/160);
+      const rise = (detailed ? Math.min(dome * 0.31, h * 0.14) : Math.min(dome * 0.24, h * 0.1)) *
+        (aerial ? .54 + .46*relief : 1);
       const scale = Math.max(1, band.distanceCells * world.gridSizeM *
         (detailed ? Math.cos((world.latitude || 0) * Math.PI / 180) : 1));
-      const level = y - rise * (0.14 + far * 0.89);
+      const level = y - rise * (aerial ? .05 + far*(.42+.26*relief) : .14 + far*.89);
       const nodes = [];
       const step = w / (band.samples.length - 1);
       // Let partial profiles fade into the mist instead of drawing a vertical
@@ -159,7 +174,9 @@
         const p = nodes[i], q = nodes[i+1];
         d += "Q" + px(p.x) + " " + px(p.y) + " " + px((p.x+q.x)/2) + " " + px((p.y+q.y)/2);
       }
-      d += "L" + px(end.x) + " " + px(end.y) + "V" + h + "H" + px(first.x) + "Z";
+      d += "L" + px(end.x) + " " + px(end.y);
+      if (aerial) return aerial.ridgeLayer(band.ringIndex, far, d, nodes, y);
+      d += "V" + h + "H" + px(first.x) + "Z";
       return `<path data-layer="elevation-ridge" d="${d}" fill="${ink}" opacity="${(0.34 - 0.17*far).toFixed(2)}"/>`;
     }
     const opacity = forward => (0.96 - 0.34 * clamp((forward / edge.reach - 0.27) / 0.65)).toFixed(2);
@@ -168,7 +185,14 @@
       trail: `rgb(${channel(194-52*night)},${channel(142-19*night)},99)`,
       walkway: `rgb(${channel(228-58*night)},${channel(205-36*night)},170)`
     } : null;
-    return { title: phase + " sky", defs, markup, mist, ridge, opacity, roads };
+    const reflection = view.ripples ? {
+      horizon:y, sky, mid, night, dusk, direct,
+      sunX:a.x, moonX:m.x, sunAltitude:sun.altitudeDeg, moonAltitude:moon.altitudeDeg, moonPhase
+    } : null;
+    const weatherAir = effects?.air(view, y, camera.targetScreenY, sky, night);
+    const precipitation = effects?.precipitation(view);
+    return { title: phase + " sky", defs, markup, mist, ridge, opacity, roads, aerial, reflection, horizon:y,
+      weatherAir, precipitation };
   }
   const api = { frame, lighting };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -13,6 +13,7 @@ module.exports = async function checkFraming(page, webgl, classic) {
         const camera = api.projection(world, view);
         window.framingScene = { world, view, camera };
         window.cameraFrame = { headingDeg, pitchDeg, zoom, w, h, fovDeg, focal: camera.focal,
+          targetRatio: view.targetRatio,
           following: view.walk.following, cells: world.cells.length };
       }
       return markup;
@@ -54,10 +55,12 @@ module.exports = async function checkFraming(page, webgl, classic) {
   }
   const start = await inspect(390, 844, "portrait");
   assert.equal(start.fovDeg, 52);
+  assert.equal(start.pitchDeg, classic ? 48 : 61);
+  if (!classic) assert.equal(start.targetRatio, 0.645);
   for (const [width, height] of [[844,390],[740,360],[932,430],[667,375],[1024,768],[780,295]]) {
     const frame = await inspect(width, height, "wide" + width);
     assert.equal(frame.zoom, start.zoom);
-    assert.equal(frame.pitchDeg, start.pitchDeg);
+    assert.equal(frame.pitchDeg, 48);
     assert.equal(frame.headingDeg, start.headingDeg);
     assert.equal(frame.cells, start.cells);
     if (classic) assert.equal(frame.fovDeg, 52);
@@ -79,9 +82,13 @@ module.exports = async function checkFraming(page, webgl, classic) {
   const adjusted = await inspect(390, 844, "adjusted");
   assert.notEqual(adjusted.headingDeg, start.headingDeg);
   assert.notEqual(adjusted.pitchDeg, start.pitchDeg);
-  for (const frame of [await inspect(844,390,"adjustedWide"), await inspect(390,844,"restored")]) {
-    for (const prop of ["headingDeg", "pitchDeg", "zoom"]) assert.equal(frame[prop], adjusted[prop]);
-  }
+  const adjustedWide = await inspect(844,390,"adjustedWide");
+  assert.notEqual(adjustedWide.pitchDeg, 48);
+  const restored = await inspect(390,844,"restored");
+  for (const frame of [adjustedWide, restored])
+    for (const prop of ["headingDeg", "zoom"]) assert.equal(frame[prop], adjusted[prop]);
+  assert.equal(restored.pitchDeg, adjusted.pitchDeg);
+  assert.equal(restored.targetRatio, adjusted.targetRatio);
   // Pinch to the overview limit in landscape, then switch back to portrait.
   await inspect(844,390,"beforePinch");
   const client = await page.context().newCDPSession(page);
@@ -99,4 +106,31 @@ module.exports = async function checkFraming(page, webgl, classic) {
   assert.equal(upright.pitchDeg, overview.pitchDeg);
   assert.equal(upright.zoom, overview.zoom);
   assert.equal(upright.headingDeg, overview.headingDeg);
+  if (!classic) assert.ok(Math.abs(upright.targetRatio - 0.49) < 1e-6);
+
+  // A saved overview already contains the final tilt. Test both the current
+  // schema and an older scenic view without explicit bounds.
+  const capture = () => page.evaluate(() => window.GridWildVistaMap.capture());
+  const restore = v => page.evaluate(raw => window.GridWildVistaMap.restore(raw), v);
+  const saved = await capture();
+  await restore({ ...saved, span: undefined, basePitch: undefined, cameraZoom: 1,
+    pitch: 38, bearing: 140 });
+  await page.waitForFunction(() => window.GridWildHerePanel.getSurveyCamera()?.headingDeg === 140);
+  const scenic = await capture();
+  assert.equal(scenic.pitch, 38);
+  assert.equal(scenic.targetRatio, 0.62);
+  await page.mouse.move(195, 395);
+  await page.mouse.wheel(0, 240);
+  await page.waitForFunction(() => window.GridWildHerePanel.getSurveyCamera()?.manualZoom < 1);
+  assert.equal((await capture()).pitch, 38);
+  await restore(saved);
+  await page.waitForFunction(() => window.GridWildHerePanel.getVistaScene()?.view.cameraBounds);
+  const reopened = await capture();
+  for (const prop of ["pitch", "fov", "cameraZoom", "bearing", "targetRatio"])
+    assert.equal(reopened[prop], saved[prop], prop);
+  await page.locator("#recenterFab").tap();
+  await page.waitForFunction(() => window.GridWildHerePanel.getVistaScene()?.view.walk?.following);
+  const returned = await capture();
+  for (const prop of ["pitch", "fov", "cameraZoom", "targetRatio"])
+    assert.equal(returned[prop], saved[prop], prop);
 };

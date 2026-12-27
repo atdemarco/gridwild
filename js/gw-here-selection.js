@@ -31,7 +31,7 @@
     }, { passive: false });
   }
 
-  function start(host, scene, hud, limit, finish) {
+  function start(host, scene, hud, limit, finish, feedback) {
     const svg = host?.querySelector('svg[role="img"]');
     const hit = window.GridWildHereInteractions;
     if (!svg || !hit?.groundGrid || !scene?.world.cells.length) return null;
@@ -49,6 +49,12 @@
     layer.innerHTML = '<path fill="none" stroke="#352614" stroke-opacity=".38" stroke-width=".7"/>' +
       '<path fill="#ffcf54" fill-opacity=".48" stroke="#fff2a5" stroke-width="1.4"/>';
     layer.firstChild.setAttribute("d", grid.join(""));
+    const selectedPath = layer.lastChild;
+    const tiles = world.illuminated;
+    if (tiles) layer.insertAdjacentHTML("beforeend", tiles.accents(""));
+    const accents = tiles && layer.lastChild;
+    const changedPaths = [];
+    feedback?.clear();
     svg.append(layer);
 
     const bar = document.createElement("div");
@@ -80,15 +86,26 @@
     done.onclick = () => finish(Array.from(cells.values()));
     bindTouchButtons(bar);
 
+    function cellPath(i,j) {
+      const a = points[j], b = points[j + 1];
+      return "M" + a[i] + "L" + a[i + 1] + "L" + b[i + 1] + "L" + b[i] + "Z";
+    }
+
     function draw() {
       frame = null;
       const paths = [];
+      let corners = "";
       for (const { ix, iy } of cells.values()) {
-        const i = ix - origin.ix, j = iy - origin.iy;
-        const a = points[j], b = points[j + 1];
-        paths.push("M" + a[i] + "L" + a[i + 1] + "L" + b[i + 1] + "L" + b[i] + "Z");
+        const i = ix-origin.ix, j = iy-origin.iy;
+        paths.push(cellPath(i,j));
+        if (accents) corners += tiles.corners([rows[j][i],rows[j][i+1],rows[j+1][i+1],rows[j+1][i]]);
       }
-      layer.lastChild.setAttribute("d", paths.join(""));
+      if (accents) accents.setAttribute("d", corners);
+      selectedPath.setAttribute("d", paths.join(""));
+      if (changedPaths.length) {
+        feedback.paint(layer, changedPaths.join(""), erasing);
+        changedPaths.length = 0;
+      }
     }
 
     function stroke(event) {
@@ -108,11 +125,12 @@
         if (i < 0 || j < 0 || j >= rows.length - 1 || i >= rows[0].length - 1) return;
         const key = window.GridWildGrid.cellKey(ix, iy);
         if (erasing) {
-          if (cells.delete(key)) changed = true;
+          if (!cells.delete(key)) return;
         } else if (!cells.has(key) && cells.size < limit) {
           cells.set(key, { ix, iy });
-          changed = true;
-        }
+        } else return;
+        changed = true;
+        if (changedPaths.length < 24 && feedback?.enabled()) changedPaths.push(cellPath(i,j));
       });
       last = point;
       if (changed && frame === null) frame = requestAnimationFrame(draw);
@@ -143,6 +161,7 @@
 
     return {
       stop() {
+        feedback?.clear();
         events.abort();
         if (pointer !== null && host.hasPointerCapture(pointer)) host.releasePointerCapture(pointer);
         if (frame !== null) cancelAnimationFrame(frame);

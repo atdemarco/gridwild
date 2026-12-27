@@ -53,6 +53,7 @@ module.exports = async function checkSelection(page, webgl) {
       return { key: window.GridWildGrid.cellKey(ix, iy), x: point.x, y: point.y };
     });
   });
+  const check = await require("./test-feedback")(page);
   const client = await page.context().newCDPSession(page);
   const touch = (type, p) => client.send("Input.dispatchTouchEvent", {
     type, touchPoints: p ? [{ x: p.x, y: p.y, id: 1 }] : []
@@ -62,9 +63,13 @@ module.exports = async function checkSelection(page, webgl) {
   await touch("touchEnd");
   await client.detach();
   await toolbar.getByText("5 squares selected").waitFor({ timeout: 5000 });
+  await check("paint",{layer:"selection-preview",stroke:"#fffbe0"});
+  if (await page.evaluate(() => !!window.GridWildHereIlluminated))
+    assert.ok(await page.locator(viewport+' [data-layer="selection-preview"] [data-layer="selection-corners"]').getAttribute("d"));
   await button("Erase").tap();
   await page.touchscreen.tap(line[2].x, line[2].y);
   await toolbar.getByText("4 squares selected").waitFor({ timeout: 5000 });
+  await check("paint",{layer:"selection-preview",stroke:"#ffc2a3"});
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent("gwHereHeading", { detail: 95 }));
     window.dispatchEvent(new CustomEvent("gwUserLocationUpdated"));

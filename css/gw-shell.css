@@ -2348,6 +2348,16 @@ body.gw-here-3d-immersed .gw-info-puck {
   line-height: 1.5;
 }
 
+.gw-layer-help-dialog a {
+  color: var(--gw-jrpg-gold);
+}
+
+.gw-layer-help-dialog p[role="status"] {
+  border-left: 3px solid var(--gw-jrpg-gold);
+  padding-left: 12px;
+  font-weight: 600;
+}
+
 .gw-layer-help-dialog .gw-mini-btn {
   width: 100%;
   min-height: 42px;

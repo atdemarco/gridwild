@@ -92,9 +92,12 @@ module.exports = async function checkDiscovery(page, webgl) {
   await markers.nth(1).waitFor();
   assert.equal(await markers.count(), 2);
   assert.equal(await hint.count(), 0);
+  const moments = process.argv.includes("--moments");
+  if (moments) await require("./test-moments").watch(page);
   await hint.waitFor();
   assert.match(await hint.textContent(), /Quercus/);
   assert.equal(await page.evaluate(() => window.requests.length), 1);
+  if (moments) return require("./test-moments").check(page,webgl);
   if (process.env.GW_DISCOVERY_PREVIEW)
     await page.screenshot({ path: process.env.GW_DISCOVERY_PREVIEW });
   await hint.tap();

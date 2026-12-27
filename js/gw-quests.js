@@ -2097,12 +2097,13 @@
             status: "completed",
             completed_at: result.player_quest?.completed_at || new Date().toISOString()
           });
-          window.GridWildQuestContinuity?.finish?.(quest.dbId || quest.id);
-
-          window.GridWildPlayerUI?.refreshPlayerUI?.();
-
           quest.status = "completed";
           quest.completedAt = new Date().toISOString();
+          // The continuity listener handles this same event for automatic claims.
+          window.dispatchEvent(new CustomEvent("gwQuestFinished", {
+            detail: { quest, alreadyRewarded: result.already_rewarded }
+          }));
+          window.GridWildPlayerUI?.refreshPlayerUI?.();
 
           window.refreshQuestBadge?.();
           closeModal(root);

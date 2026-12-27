@@ -63,7 +63,7 @@
   };
   const colors = { note: "#ffe09a", draft: "#a9dcff", sighting: "#a4ecc0" };
 
-  function create({ openGenus, redraw, close }) {
+  function create({ openGenus, redraw, close, onHint }) {
     let active = false,
       index = new Map(),
       history = new Map();
@@ -143,6 +143,7 @@
         };
         document.body.append(hint);
         hide = setTimeout(dismiss, 10000);
+        onHint?.(cell);
       } catch {
         // A missing metadata shard or offline guide must never interrupt a walk.
       }

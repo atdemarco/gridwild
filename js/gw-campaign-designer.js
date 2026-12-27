@@ -2490,6 +2490,7 @@
     hideSurveyContextMenu();
     designerMinimized = true;
     designerRoot.classList.add("is-minimized");
+    window.dispatchEvent(new Event("gwSurveyDesignerVisibility"));
 
     const puck = ensureDesignerPuck();
     positionDesignerPuck(loadPuckPosition());
@@ -2501,6 +2502,7 @@
 
     designerMinimized = false;
     designerRoot.classList.remove("is-minimized");
+    window.dispatchEvent(new Event("gwSurveyDesignerVisibility"));
 
     if (designerPuck) {
       designerPuck.hidden = true;
@@ -2537,6 +2539,7 @@
 
     designerRoot?.remove();
     designerRoot = null;
+    window.dispatchEvent(new Event("gwSurveyDesignerVisibility"));
   }
 
   function initDesignerMap(view) {
@@ -2852,6 +2855,7 @@
     `;
 
     document.body.appendChild(designerRoot);
+    window.dispatchEvent(new Event("gwSurveyDesignerVisibility"));
     touch = window.GridWildSurveyTouch?.mount(designerRoot, touchAction);
     bind();
     saveStatus(local ? "Saved on this device only. Retry to sync with GridWild." : "");
@@ -3069,6 +3073,7 @@
     minimize: minimizeDesigner,
     restore: restoreDesigner,
     isMinimized: () => designerMinimized === true,
+    isVisible: () => !!designerRoot && !designerMinimized,
     loadSurveys,
     saveSurveys,
     deleteSurvey,

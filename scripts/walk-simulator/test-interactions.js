@@ -30,9 +30,17 @@ module.exports = async function checkInteractions(page, webgl) {
     };
   });
   // Open ground beside the park. (180, 590) falls on Columbia Road's pavement.
+  const check = await require("./test-feedback")(page);
   await tap(137, 526);
   await card.getByText("Grid square").waitFor();
-  await tap(162, 371);
+  await check("square",{layer:"inspected-cell"});
+  if (await page.evaluate(() => !!window.GridWildHereIlluminated))
+    assert.ok(await page.locator(viewport+' [data-layer="selection-corners"]').first().getAttribute("d"));
+  // At the Walk camera's 61° pitch, the former 48° target is Harvard Street.
+  // Aim at the row of buildings above it, keeping the old framing testable.
+  const walk = await page.evaluate(() => window.GridWildHerePanel.getVistaScene().view.pitchDeg > 55);
+  if (walk) await tap(198, 330);
+  else await tap(162, 371);
   await card.getByText("Building", { exact: true }).waitFor();
   await card.getByText("Ground square").waitFor();
   await card.getByText("Acer").waitFor();
@@ -58,10 +66,12 @@ module.exports = async function checkInteractions(page, webgl) {
   await card.getByText("Trail", { exact: true }).waitFor();
   await card.getByText("Path details").tap();
   await page.tap("#gwPaths [data-close]");
+  await page.evaluate(() => { window.feedbackLog.length = 0; });
   await tap(215, 420);
   await tap(215, 420);
   await card.getByText("Rabaut Park", { exact: true }).waitFor();
   await page.waitForSelector(viewport + ' [data-layer="patch-outline"]');
+  await check("patch",{layer:"patch-outline"});
   assert.ok(
     await page.evaluate(
       () => !window.GridWildSelectionTool.getSelection() && window.__gwState.lockToLocation
@@ -95,6 +105,14 @@ module.exports = async function checkInteractions(page, webgl) {
   await page.mouse.up();
   await page.waitForTimeout(400);
   assert.equal(await card.count(), 0);
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(viewport+" [data-feedback]").count(),0);
+  await page.evaluate(() => { window.feedbackLog.length = 0; });
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await tap(137,526);
+  await card.waitFor();
+  await page.waitForSelector(viewport+' [data-layer="inspected-cell"]');
+  await check(null);
   console.log(
     webgl ? "WebGL" : "SVG",
     "3D picking, delayed metadata, field notes, paths, patches and gestures passed"

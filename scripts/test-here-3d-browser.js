@@ -29,6 +29,7 @@
 // --field-map checks the explorer-centered 3D inset and expanded map.
 // --presence tests the real presence bridge against synthetic signed-in responses.
 // --discovery checks personal pins, GPS entry hints, path and patch controls.
+// --moments checks 3D discovery, offline photo placement and quest celebrations.
 // --distance exercises the settings slider and bounded full-screen tile requests.
 // --life compares the fine HUD and Here after a live change to Dominant Life.
 // --scales checks the richness and breadth ramps, plus cached 3D life groups.
@@ -67,7 +68,7 @@ const layers = process.argv.includes("--layers");
 const selection = process.argv.includes("--selection");
 const fieldMap = process.argv.includes("--field-map");
 const presence = process.argv.includes("--presence");
-const discovery = process.argv.includes("--discovery");
+const discovery = process.argv.includes("--discovery") || process.argv.includes("--moments");
 const compass = process.argv.includes("--compass");
 const labels = process.argv.includes("--labels");
 const obstructions = process.argv.includes("--obstructions");
@@ -191,8 +192,11 @@ async function main() {
       })
     );
     const params = new URLSearchParams();
+    if (process.argv.includes("--gpu-horizon")) params.set("horizon3d", "gpu");
+    if (process.argv.includes("--classic-crossings")) params.set("crossings3d", "classic");
     if (process.argv.includes("--classic-endurance")) params.set("endurance3d", "classic");
     if (process.argv.includes("--classic-lighting")) params.set("lighting3d", "classic");
+    if (process.argv.includes("--classic-tiles")) params.set("tiles3d", "classic");
     if (obstructions) params.set("sky", "day");
     if (process.argv.includes("--classic-obstructions")) params.set("obstructions3d", "classic");
     if (transitions) params.set("sky", "day");
@@ -207,6 +211,8 @@ async function main() {
     if (process.argv.includes("--near-only")) params.set("distance3d", "off");
     if (compass) params.set("compass", "debug");
     if (!webgl) params.set("here3d", "svg");
+    if (process.argv.includes("--no-feedback")) params.set("feedback3d", "off");
+    if (process.argv.includes("--no-moments")) params.set("moments3d", "off");
     if (process.argv.includes("--no-presence")) params.set("presence3d", "off");
     if (process.argv.includes("--no-discovery")) params.set("discovery3d", "off");
     if (process.argv.includes("--no-features")) params.set("features3d", "off");

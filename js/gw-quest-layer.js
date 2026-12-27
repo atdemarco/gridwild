@@ -1808,6 +1808,8 @@
   });
 
   function showRewardPopup(quest) {
+    // A remote completion can be the first quest interaction on this page.
+    injectStyles();
     const old = document.getElementById("gwQuestRewardPopup");
     if (old) old.remove();
 
@@ -1834,7 +1836,7 @@
     }, 4500);
   }
 
-  function completeQuest(quest) {
+  function completeQuest(quest, alreadyRewarded = false) {
     if (activeQuest?.id === quest?.id) {
       clear();
       activeQuest = null;
@@ -1845,7 +1847,7 @@
       window.refreshQuestBadge?.();
     }
 
-    window.dispatchEvent(new CustomEvent("gwQuestFinished", { detail: { quest } }));
+    window.dispatchEvent(new CustomEvent("gwQuestFinished", { detail: { quest, alreadyRewarded } }));
     showRewardPopup(quest);
   }
 

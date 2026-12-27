@@ -43,8 +43,10 @@ function harness(draft = original()) {
   const window = {
     addEventListener() {},
     newPhotos: [],
+    locatedPhotos: [],
     dispatchEvent(event) {
       if (event.type === "gwPhotoObservationSaved") window.newPhotos.push(event.detail.draftId);
+      if (event.type === "gwPhotoLocationConfirmed") window.locatedPhotos.push(event.detail.draftId);
     },
     clearTimeout() {},
     setTimeout() {
@@ -337,6 +339,20 @@ test("walk offers follow first successful photo saves, never edits, failed saves
     assert.equal(await other.ui.save(), true);
     assert.deepEqual(other.window.newPhotos, []);
   }
+});
+test("adding GPS to a saved photo places it once without a new walk offer", async () => {
+  const app = harness({ ...original(), location: { source:"missing" } });
+  app.s.working.location = original().location;
+  app.storageFailure(true);
+  assert.equal(await app.ui.save(),false);
+  assert.deepEqual(app.window.locatedPhotos,[]);
+  app.storageFailure(false);
+  assert.equal(await app.ui.save(),true);
+  assert.deepEqual(app.window.locatedPhotos,[original().id]);
+  assert.deepEqual(app.window.newPhotos,[]);
+  const edit = harness(original());
+  assert.equal(await edit.ui.save(),true);
+  assert.deepEqual(edit.window.locatedPhotos,[]);
 });
 test("the outbox path announces the first photo only after confirmation and enqueue", async () => {
   const app = harness({ ...original(), editorSavedAt: null });

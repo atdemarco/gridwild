@@ -517,6 +517,7 @@
           distance: distanceFromCamera(center.ix, center.iy),
           heightM,
           roofShape: feature.tags?.["roof:shape"],
+          raisedPart: Number(feature.tags?.min_height) > 0 || feature.tags?.building === "part",
           seed: stableHash(feature.id ?? `${center.ix},${center.iy}`),
           ring,
           center,
@@ -537,8 +538,9 @@
       for (const feature of features || []) {
         const landuse = osmLanduseClass(feature.tags);
         let points;
-        if (waterStyle && feature.closed && (water || landuse === "wetland")) {
-          // Reduce only after clipping. A large river can have a very short local bank.
+        if (waterStyle && feature.closed && (water || landuse === "wetland" || input.clipAtlasLand)) {
+          // Clip before simplifying both sides of a shoreline. A distant corner
+          // of a park can otherwise project above the horizon behind a lake.
           const { ring, bounds } = featureGridRing(feature);
           if (!boundsOverlap(bounds, area, padding)) continue;
           points = waterStyle.clip(ring, area, pointLimit);
@@ -789,6 +791,8 @@
         cull3dDetailCell
       }
     };
+    if (atlas && input.seasons)
+      world.seasons = input.seasons.create(world.sky.month, world.latitude ?? world.sky.location?.lat);
     if (waterStyle) world.waterArt = waterStyle.prepare(world, input.latitude, input.ribbon, gridPointInRing);
     if (atlas && input.terrain) world.terrain = input.terrain.prepare(world, layers);
     if (atlas && input.atmosphere) world.atmosphere = input.atmosphere;

@@ -13,6 +13,14 @@
   const HERE_3D_PATCH_MAX_LABELS = 5;
   const labelLayout = typeof module !== "undefined" && module.exports
     ? require("./gw-here-labels") : window.GridWildHereLabels;
+  const contacts = typeof module !== "undefined" && module.exports
+    ? require("./gw-here-grounding") : window.GridWildHereGrounding;
+  const streetscape = typeof module !== "undefined" && module.exports
+    ? require("./gw-here-streetscape") : window.GridWildHereStreetscape;
+  const ambientMotion = typeof module !== "undefined" && module.exports
+    ? require("./gw-here-ambient") : window.GridWildHereAmbient;
+  const wildlife = typeof module !== "undefined" && module.exports
+    ? require("./gw-here-wildlife") : window.GridWildHereWildlife;
   const landscape =
     typeof module !== "undefined" && module.exports
       ? require("./gw-here-landscape")
@@ -375,18 +383,20 @@
     const sinPitch = Math.sin(pitchRad);
     const cosPitch = Math.cos(pitchRad);
 
+    function depthAt(forward, z) {
+      return Math.max(1.15, cameraDepth + forward * cosPitch * 0.62 - z * sinPitch * 0.5);
+    }
     function worldToCamera(ix, iy, z = 0) {
       const dx = ix - focus.ix;
       const dy = iy - focus.iy;
       const right = dx * cosHeading - dy * sinHeading;
       const forward = dx * sinHeading + dy * cosHeading;
-      const depth = cameraDepth + forward * cosPitch * 0.62 - z * sinPitch * 0.5;
       const lift = forward * sinPitch + z * cosPitch;
       return {
         right,
         forward,
         lift,
-        depth: Math.max(1.15, depth)
+        depth: depthAt(forward, z)
       };
     }
 
@@ -402,12 +412,61 @@
       };
     }
 
-    return { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project };
+    // Conservative test of a world-space box. The farthest possible depth
+    // gives the widest screen opening, including the near-plane clamp. Use
+    // the whole height interval so a roof or uphill road can enter first.
+    const absSin = Math.abs(sinHeading), absCos = Math.abs(cosHeading);
+    function outside(box, pad) {
+      const x = box.x - focus.ix, y = box.y - focus.iy;
+      const forward = x * sinHeading + y * cosHeading;
+      const extent = box.rx * absSin + box.ry * absCos;
+      const far = forward + extent, near = forward - extent;
+      const depth = depthAt(far, box.low);
+      const side = Math.abs(x * cosHeading - y * sinHeading) - box.rx * absCos - box.ry * absSin;
+      return side * focal * 0.72 > (w / 2 + pad) * depth ||
+        (near * sinPitch + box.low * cosPitch) * focal * 0.34 > (targetScreenY + pad) * depth ||
+        -(far * sinPitch + box.high * cosPitch) * focal * 0.34 > (h - targetScreenY + pad) * depth;
+    }
+    return { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch,
+      worldToCamera, project, outside: view.pitchDeg >= 0 && view.pitchDeg <= 90 ? outside : null };
+  }
+
+  function buildingBox(points, heights, roof) {
+    let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+    let low = roof, high = roof;
+    for (let i = 0; i < points.length; i++) {
+      const { ix, iy } = points[i];
+      left = Math.min(left, ix);
+      right = Math.max(right, ix);
+      bottom = Math.min(bottom, iy);
+      top = Math.max(top, iy);
+      low = Math.min(low, heights[i]);
+      high = Math.max(high, heights[i]);
+    }
+    return { x: (left + right) / 2, y: (bottom + top) / 2,
+      rx: (right - left) / 2, ry: (top - bottom) / 2, low, high };
   }
 
   // Like the GPU buffer, these small lists live only as long as the scene's
   // cells. Keep the original grid order for ties when sorting by camera depth.
   const foregroundByCells = new WeakMap();
+  // Retained buildings and elevation are stable across camera-only frames.
+  const buildingHeights = new WeakMap();
+  function buildingLevels(building, elevation, reuse) {
+    const cached = reuse && buildingHeights.get(building);
+    if (cached && cached.zAt === elevation.zAt) return cached;
+    const { ring, center, lift } = building;
+    const { zAt } = elevation;
+    let roof = zAt(center.ix, center.iy) + lift;
+    const ground = ring.map(p => {
+      const z = zAt(p.ix, p.iy);
+      if (elevation.hasElevation) roof = Math.max(roof, z + 0.18);
+      return z + 0.025;
+    });
+    const levels = { zAt, ground, roof };
+    if (reuse) buildingHeights.set(building, levels);
+    return levels;
+  }
   function foregroundCells(cells) {
     let result = foregroundByCells.get(cells);
     if (!result) {
@@ -420,6 +479,28 @@
       foregroundByCells.set(cells, result);
     }
     return result;
+  }
+
+  // Wall lighting depends on the world-space edge and the sky, never on
+  // camera yaw. Fill the visible sides lazily as they turn into view.
+  const wallMaterials = new WeakMap();
+  function buildingWalls(building, world, view) {
+    if (!view.retainGeometry) return null;
+    const cached = wallMaterials.get(building);
+    if (cached && cached.sky === world.sky && cached.look === world.look &&
+        cached.atmosphere === world.atmosphere && cached.classic === view.classicBuildings &&
+        cached.streetscape === view.streetscape)
+      return cached.colors;
+    const colors = [];
+    wallMaterials.set(building, { sky: world.sky, look: world.look, atmosphere: world.atmosphere,
+      classic: view.classicBuildings, streetscape:view.streetscape, colors });
+    return colors;
+  }
+
+  // Walls, eaves and roof facets share projected corners within this draw.
+  // Keep screen coordinates on this frame's points only.
+  function sharedCorners(points) {
+    return points.map(p => p.xy ??= p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ");
   }
 
   function render(world, view, terrainLayer = null) {
@@ -446,6 +527,7 @@
       cull3dDetailCell
     } = world.detail;
     const camera = projection(world, view);
+    const cull = terrainLayer && view.cullOffscreen && camera.outside;
     const { focus, headingRad, targetScreenY, focal, cameraDepth, sinHeading, cosHeading, sinPitch, cosPitch, worldToCamera, project } = camera;
     const hit = (kind, index) => view.interactive && (!world.features?.preview || kind === "survey")
       ? ' data-pick="' + kind + ':' + index + '"' : "";
@@ -455,11 +537,16 @@
     const muted = soften ? ' opacity="0.52"' : "";
     const edge = soften ? ' stroke-opacity="0.52"' : "";
     const userCell = point ? { ix: point.ix - 0.5, iy: point.iy - 0.5 } : world.player?.cell;
-    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings, world.vegetation, world.terrain, world.atmosphere);
+    const streetStyle = view.streetscape && streetscape;
+    const art = landscape.create(world.look, world.sky, headingDeg, view.classicBuildings, world.vegetation, world.terrain, world.atmosphere, view, streetStyle?.materials);
+    const street = streetStyle && art.facade ? streetStyle.frame(art, view, focus, lightweightMotion) : null;
+    const shade = view.grounding && art.atlas && contacts?.create(art, camera, elevationModel);
     const blend = world.distance?.blend;
     const sky = world.atmosphere
       ? world.atmosphere.frame(world, view, camera, renderHereSkyStars, signedAngleDeg)
       : renderHereSky(w, h, headingDeg, world.sky, art);
+    const ambient = view.ambient && ambientMotion?.frame(view, sky.horizon, wildlife);
+    const skyMarkup = sky.markup + (ambient?.sky || "");
     const patchLabelLimit = largeFeatureFrame ? 8 : HERE_3D_PATCH_MAX_LABELS;
     const roadLabelLimit = largeFeatureFrame ? 12 : HERE_3D_ROAD_MAX_LABELS;
     const placeLabelLimit = largeFeatureFrame ? 16 : HERE_3D_PLACE_MAX_LABELS;
@@ -694,7 +781,12 @@
     function renderRaisedOsmLines() {
       if (!featureTier.showLinear) return "";
 
-      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom, world.waterArt && world.water.length, sky.roads);
+      const clip = cull && (p => (p.x < -8 ? 1 : p.x > w + 8 ? 2 : 0) |
+        (p.y < -8 ? 4 : p.y > h + 8 ? 8 : 0));
+      const geometry = terrainLayer && view.retainGeometry
+        ? { project, bounds: featureRenderBounds, zAt: elevationModel.zAt, clip } : null;
+      const surfaces = world.roadSurfaces?.(terrainPoint, muted, view.zoom, world.waterArt && world.water.length, sky.roads, geometry, street);
+      const cache = surfaces?.cache;
       const groups = [
         { kind: "road", features: world.roads },
         { kind: "trail", features: world.trails }
@@ -761,6 +853,7 @@
           const width =
             cls === "major" ? 2.7 : cls === "street" ? 2.1 : cls === "trail" ? 1.35 : 1.75;
           const pathHint = view.discovery?.highlightPath(feature.sourceFeature);
+          const needsCenter = !cache || surfaces.needsCenter(feature, pathHint);
           const stroke = pathHint ? "#162925" :
             cls === "trail"
               ? "rgba(191,137,63,0.92)"
@@ -778,7 +871,8 @@
           let drewFeature = false;
           for (let i = 1; i < points.length; i++) {
             if (drawnSegments >= maxSegments) break;
-            const clipped = clipSegmentToCellBounds(points[i - 1], points[i], featureRenderBounds);
+            const clipped = cache ? cache.segment(points, i, clipSegmentToCellBounds)
+              : clipSegmentToCellBounds(points[i - 1], points[i], featureRenderBounds);
             if (!clipped) continue;
             if (
               cull3dDetailPoint(
@@ -801,12 +895,12 @@
             const raisedA = project(
               clipped.a.ix,
               clipped.a.iy,
-              terrainZAt(clipped.a.ix, clipped.a.iy, lift)
+              cache ? clipped.a.z + lift : terrainZAt(clipped.a.ix, clipped.a.iy, lift)
             );
             const raisedB = project(
               clipped.b.ix,
               clipped.b.iy,
-              terrainZAt(clipped.b.ix, clipped.b.iy, lift)
+              cache ? clipped.b.z + lift : terrainZAt(clipped.b.ix, clipped.b.iy, lift)
             );
             if (surfaces) {
               // Long roads can cross the entire view with both endpoints off screen.
@@ -840,21 +934,23 @@
               world.terrain.bend(clipped, raisedA, raisedB, terrainPoint, lift, surfaces.refine ? bends : 1);
             if (bend) {
               let a = clipped.a;
-              const samples = [raisedA];
+              const samples = needsCenter && [raisedA];
               for (const sample of [bend.first, bend, bend.last]) {
                 if (!sample) continue;
                 bends--;
                 groundParts.push({a, b:sample.mid});
-                samples.push(sample.p);
+                if (samples) samples.push(sample.p);
                 a = sample.mid;
               }
               groundParts.push({a, b:clipped.b});
-              samples.push(raisedB);
-              raisedParts.push({ points: samples, end: raisedB });
+              if (samples) {
+                samples.push(raisedB);
+                raisedParts.push({ points: samples, end: raisedB });
+              }
             } else {
               if (surfaces) groundParts.push(clipped);
               else appendLinePart(groundParts, groundA, groundB);
-              appendLinePart(raisedParts, raisedA, raisedB);
+              if (needsCenter) appendLinePart(raisedParts, raisedA, raisedB);
             }
             depthSum += (raisedA.forward + raisedB.forward) / 2;
             depthCount += 1;
@@ -862,7 +958,7 @@
             drewFeature = true;
           }
 
-          if (drewFeature && raisedParts.length) {
+          if (drewFeature && (!needsCenter || raisedParts.length)) {
             const dRaised = raisedParts.map(linePartPath).filter(Boolean).join(" ");
             if (surfaces) {
               surfaces.add(feature, hit(group.kind, index), groundParts, dRaised, lift, pathHint);
@@ -968,9 +1064,11 @@
             project(ix, iy + step, c)
           ];
           if (!isVisiblePoly(poly)) continue;
-          const near = clamp(1 - distanceFromCamera(cx, cy) / Math.max(12, maxDim * 0.62), 0, 1);
+          const distance = distanceFromCamera(cx, cy);
+          const near = clamp(1 - distance / Math.max(12, maxDim * 0.62), 0, 1);
           const { rgb, alpha } = art.ground(ix, iy, step, a, b, c, d, near);
-          const fill = "rgba(" + rgb.join(",") + "," + alpha.toFixed(3) + ")";
+          const tint = sky.aerial ? sky.aerial.ground(rgb, Math.hypot(cx-focus.ix,cy-focus.iy)) : rgb;
+          const fill = "rgba(" + tint.join(",") + "," + alpha.toFixed(3) + ")";
           const strokeAlpha = 0.08;
 
           rows.push({
@@ -1046,11 +1144,13 @@
       const spacing = (1 - 2 * inset) / cols;
       const half = Math.min(spacing * 0.19, 0.98 / span);
       const showSills = !lightweightMotion && height / rows > 6 && width / cols > 6;
+      const bay = street?.bay(building, cols, rows, width, height, visibility, uv, rect);
       let panes = "", warm = "", sills = "";
       for (let row = 0; row < rows; row++) {
         const top = 0.1 + (row + 0.18) * 0.82 / rows;
         const bottom = top + 0.43 / rows;
         for (let col = 0; col < cols; col++) {
+          if (row === rows-1 && col === bay?.col) continue;
           const x = inset + (col + 0.5) * spacing;
           const pane = rect(x - half, x + half, top, bottom);
           if (art.daylight < 0.45 && (seed + side + col * 3 + row * 2) % 5 === 0)
@@ -1058,6 +1158,8 @@
           else panes += pane;
           if (showSills)
             sills += "M" + uv(x - half * 1.2, bottom) + "L" + uv(x + half * 1.2, bottom);
+          if (street && showSills && height / rows > 8 && width * half > 1.6)
+            sills += "M" + uv(x - half, top) + "L" + uv(x + half, top);
           if (showSills && height / rows > 12 && width * half > 3)
             sills += "M" + uv(x, top) + "L" + uv(x, bottom);
         }
@@ -1065,7 +1167,7 @@
       // Batch the entire wall by material, independent of its window count.
       const glass = (path, color) => path
         ? `<path data-facade="" d="${path}" fill="${color}" opacity="${(visibility * 0.57).toFixed(2)}"/>` : "";
-      const windows = glass(panes, palette.glass) + glass(warm, palette.glow);
+      const windows = glass(panes, palette.glass) + glass(warm, palette.glow) + (bay?.svg || "");
       if (lightweightMotion) return windows;
       const trim = Math.min(0.08, 1.5 / height);
       return windows +
@@ -1074,23 +1176,30 @@
     }
 
     function renderBuildingExtrusions() {
+      const corners = view.retainGeometry ? sharedCorners : pointsAttr;
       const maxRendered = Math.round(
         HERE_3D_BUILDING_MAX_FEATURES * (largeFeatureFrame ? 1.35 : 1) * featureTier.buildingScale
       );
       const rows = [];
-      let detailBudget = largeFeatureFrame ? 36 : 12;
-      const paneBudget = { left: largeFeatureFrame ? 180 : 54 };
+      // Keep every building and its hit target. Only trim decorative roof
+      // facets and windows during sustained slow motion frames.
+      const detailedFrame = largeFeatureFrame && !view.reduceDecoration;
+      let detailBudget = detailedFrame ? 36 : 12;
+      let used = 0;
+      const paneBudget = { left: detailedFrame ? 180 : 54 };
       const palette = art.facade;
       for (const [index, building] of world.buildings.entries()) {
         const { ring, center, lift, winding, name, seed, roofShape } = building;
-        if (rows.length >= maxRendered) break;
-        const base = ring.map((point) => terrainPoint(point, 0.025));
-        // Level the eaves on sloped ground and keep them above the highest corner.
-        let roofZ = terrainZAt(center.ix, center.iy, lift);
-        if (elevationModel.hasElevation)
-          for (const p of ring) roofZ = Math.max(roofZ, terrainZAt(p.ix, p.iy, 0.18));
+        if (used >= maxRendered) break;
+        const levels = buildingLevels(building, elevationModel, view.reuseBuildingHeights);
+        const { ground, roof: roofZ } = levels;
+        // Match the original padded visibility test before spending a detail
+        // slot. Anything intersecting the margin still gets the exact test.
+        if (cull && cull(levels.box ??= buildingBox(ring, ground, roofZ), 41)) continue;
+        const base = ring.map((p, i) => project(p.ix, p.iy, ground[i]));
         const roof = ring.map((p) => project(p.ix, p.iy, roofZ));
         if (!isVisiblePoly(base) && !isVisiblePoly(roof)) continue;
+        const slot = used++;
         let closest = Infinity,
           left = Infinity,
           right = -Infinity,
@@ -1108,7 +1217,16 @@
         const obstruction = sight ? sight.building(left, top, right, bottom, closest, base, roof) : 0;
         const detailed = right - left > 10 && bottom - top > 6 && detailBudget > 0 && !fade;
         if (detailed) detailBudget--;
+        const strength = (blend?.detail(center.ix, center.iy, slot, maxRendered) ?? 1) *
+          (1 - 0.84 * obstruction);
+        const opacity = fade ? 0.24 : sky.opacity?.(depth) ?? 0.96;
+        // Casts can enter the view even when every wall is outside.
+        if (shade && !fade && right - left > 4) shade.building(building, base, opacity * strength);
+        if (cull && lightweightMotion && !detailed &&
+            (right < -5 || left > w + 5 || bottom < -5 || top > h + 5)) continue;
+        const colors = buildingWalls(building, world, view);
         const walls = [];
+        let wallBases = "";
         for (let i = 0; i < ring.length; i++) {
           const j = (i + 1) % ring.length;
           const a = roof[i],
@@ -1119,9 +1237,11 @@
             dy = b.y - a.y;
           // Reject rear-facing walls before allocating any paths.
           if (winding * (dx * (d.y - a.y) - dy * (d.x - a.x)) <= 0.01) continue;
-          const fill = art.wall(seed, ring[j].ix - ring[i].ix, ring[j].iy - ring[i].iy, winding);
+          const fill = colors?.[i] ?? art.wall(seed, ring[j].ix - ring[i].ix, ring[j].iy - ring[i].iy, winding);
+          if (colors) colors[i] = fill;
           const width = Math.hypot(dx, dy);
           const height = Math.min(d.y - a.y, c.y - b.y);
+          if (shade && detailed) wallBases += shade.wall(a,b,c,d,height);
           let windows = "";
           if (palette) {
             if (detailed && view.zoom > 0.55)
@@ -1151,11 +1271,12 @@
           }
           walls.push({
             depth: (a.forward + b.forward) * 0.5,
-            markup: `<polygon points="${pointsAttr([a, b, c, d])}" fill="${fill}" stroke="${palette?.outline || art.ink}" stroke-width="${palette ? 0.35 : art.atlas ? 0.52 : 0.23}"/>${windows}`
+            markup: `<polygon points="${corners([a, b, c, d])}" fill="${fill}" stroke="${palette?.outline || art.ink}" stroke-width="${palette ? 0.35 : art.atlas ? 0.52 : 0.23}"/>${windows}`
           });
         }
         const roofFill = art.roof(seed);
         let facets = "";
+        let ridge;
         // A peaked roof only fits a simple convex footprint. Complex rings
         // retain the actual outline without connecting across courtyards.
         if (
@@ -1170,7 +1291,9 @@
             );
           })
         ) {
-          const peak = project(center.ix, center.iy, roofZ + Math.min(0.42, lift * 0.35));
+          const crestZ = roofZ + Math.min(0.42, lift * 0.35);
+          ridge = street?.ridge(building, project, crestZ);
+          const peak = ridge ? null : project(center.ix, center.iy, crestZ);
           for (let i = 0; i < 4; i++) {
             const j = (i + 1) % 4,
               p = ring[i],
@@ -1179,14 +1302,14 @@
               dy = q.iy - p.iy;
             const lit = (winding * (dy * art.lx - dx * art.ly)) / Math.hypot(dx, dy);
             const strength = palette ? 0.04 + Math.abs(lit) * 0.14 : 0.07 + Math.abs(lit) * 0.25;
-            facets += `<polygon points="${pointsAttr([roof[i], roof[j], peak])}" fill="${lit > 0 ? palette?.stone || "#ffe3a5" : "#25182b"}" opacity="${strength.toFixed(2)}"/>`;
+            const face = ridge && ridge[i] !== ridge[j]
+              ? [roof[i], roof[j], ridge[j], ridge[i]] : [roof[i], roof[j], ridge?.[i] || peak];
+            facets += `<polygon points="${corners(face)}" fill="${lit > 0 ? palette?.stone || "#ffe3a5" : "#25182b"}" opacity="${strength.toFixed(2)}"/>`;
           }
         }
-        const strength = (blend?.detail(center.ix, center.iy, rows.length, maxRendered) ?? 1) *
-          (1 - 0.84 * obstruction);
-        const opacity = fade ? 0.24 : sky.opacity?.(depth) ?? 0.96;
+        if (street && detailed) facets += street.eaves(building, roof, ridge, right-left, bottom-top);
         let shadow = "";
-        if (!fade && !lightweightMotion && right - left > 4) {
+        if (!shade && !fade && !lightweightMotion && right - left > 4) {
           const reach = Math.min(1.8, lift * art.shadowLength);
           const cast = ring.map((p) =>
             project(p.ix - art.lx * reach, p.iy - art.ly * reach, terrainZAt(p.ix, p.iy, 0.02))
@@ -1202,7 +1325,7 @@
             .sort((a, b) => b.depth - a.depth)
             .map((row) => row.markup)
             .join("")}
-          <polygon points="${pointsAttr(roof)}" fill="${roofFill}" stroke="${palette?.outline || (art.atlas ? art.ink : "#f7dfb4")}" stroke-width="${palette ? 0.45 : art.atlas ? 0.6 : 0.36}"/>${facets}</g>`
+          ${wallBases ? `<path data-wall-shade="" d="${wallBases}" fill="#19142b" opacity=".13"/>` : ""}<polygon points="${corners(roof)}" fill="${roofFill}" stroke="${palette?.outline || (art.atlas ? art.ink : "#f7dfb4")}" stroke-width="${palette ? 0.45 : art.atlas ? 0.6 : 0.36}"/>${facets}</g>`
         });
       }
       rows.sort((a, b) => b.depth - a.depth);
@@ -1255,7 +1378,8 @@
     }
 
     function renderWaterFeatures() {
-      if (world.waterArt) return world.waterArt(terrainPoint, art, view, edge, clipSegmentToCellBounds);
+      if (world.waterArt) return world.waterArt(terrainPoint, art, view, edge, clipSegmentToCellBounds,
+        sky.reflection, lightweightMotion, ambient?.water);
       return world.water
         .map((feature) => {
           const { points } = feature;
@@ -1417,7 +1541,7 @@
       const p = project(ix, iy, terrainZAt(ix, iy, 0.025));
       if (p.x < -18 || p.x > w + 18 || p.y < -5 || p.y > h + 30) return null;
       const fade = sight?.tree ?? obstructs(p.x - 8, p.y - 22, p.x + 8, p.y, p.forward);
-      const markup = art.tree(p, cls, seed, fade, !largeFeatureFrame, blend?.detail(ix, iy, used, cap));
+      const markup = art.tree(p, cls, seed, fade, !largeFeatureFrame, blend?.detail(ix, iy, used, cap), shade, ambient);
       return markup ? { depth: p.forward, markup } : null;
     }
 
@@ -1835,6 +1959,8 @@
         .join("");
     }
 
+    const tiles = world.illuminated;
+    const darkness = !terrainLayer && tiles?.night(world.sky);
     const terrain = terrainLayer
       ? ""
       : sorted
@@ -1851,6 +1977,9 @@
               return "";
             const { fill, alpha, selected, fogAlpha, landTint, elevationDeltaM, count, highlight } =
               terrainStyle(item, world);
+            const illuminated = tiles && world.heatLight && !selected && !fogAlpha &&
+              item.heat.heatVisible && Number.isFinite(item.heat.fillOpacity) &&
+              tiles.tile(poly, landscape.rgb(fill), alpha, item.heat.fillOpacity, darkness);
             const elevationTint =
               elevationDeltaM > 25
                 ? `<polygon points="${pointsAttr(poly)}" fill="rgba(255,232,176,${clamp(elevationDeltaM / 1800, 0, 0.14).toFixed(3)})"></polygon>`
@@ -1860,7 +1989,7 @@
 
             return `
         <g data-layer="terrain">
-          <polygon points="${pointsAttr(poly)}" fill="${colorWithAlpha(fill, alpha)}" stroke="${selected ? "#ffe7a3" : "rgba(255,255,255,0.14)"}" stroke-width="${selected ? 1.2 : 0.35}"></polygon>
+          ${illuminated || `<polygon points="${pointsAttr(poly)}" fill="${colorWithAlpha(fill, alpha)}" stroke="${selected ? "#ffe7a3" : "rgba(255,255,255,0.14)"}" stroke-width="${selected ? 1.2 : 0.35}"></polygon>`}
           ${elevationTint}
           ${landTint ? `<polygon points="${pointsAttr(poly)}" fill="${landTint}"></polygon>` : ""}
           ${highlight ? `<polygon points="${pointsAttr(terrainCellPolygon(item.ix, item.iy, 0.04, Math.sqrt(count / maxCount) * 0.18))}" fill="rgba(255,255,255,0.05)"></polygon>` : ""}
@@ -1873,8 +2002,9 @@
     const groundSurface = terrainLayer ? "" : renderGroundSurface();
     const elevationRidges = renderElevationRidges();
     if (terrainLayer) {
+      terrainLayer.aerial = sky.aerial?.uniform;
       terrainLayer.background = `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">
-        <defs>${sky.defs}</defs>${sky.markup}${elevationRidges}</svg>`;
+        <defs>${sky.defs}</defs>${skyMarkup}${elevationRidges}</svg>`;
       terrainLayer.camera = {
         offsetX: cameraCell.ix - focus.ix,
         offsetY: cameraCell.iy - focus.iy,
@@ -1888,8 +2018,9 @@
       };
     }
     const distance = world.distance?.render(world, view, {
-      project, terrainStyle, colorWithAlpha, hit, esc, colors: sky.roads
+      project, terrainStyle, colorWithAlpha, hit, esc, colors: sky.roads, horizon: terrainLayer?.horizon
     });
+    if (distance?.pickRoads) terrainLayer.pickRoads = distance.pickRoads;
     const habitatPolygons = renderHabitatPolygons();
     const waterFeatures = renderWaterFeatures();
     const groundDetails = lightweightMotion ? "" : renderGroundDetails();
@@ -1899,12 +2030,14 @@
     // Solid pavement can cover a selected square completely. Keep the outline
     // above it on both terrain backends, using one path for the whole selection.
     const paved = world.roadSurfaces && osmLines;
-    let selectionEdges = "";
-    if (paved) {
+    let selectionEdges = "", selectionCorners = "";
+    if (paved || tiles) {
       for (const cell of foreground?.selected ?? cells) {
         if (!cell.selected) continue;
         const poly = terrainCellPolygon(cell.ix, cell.iy);
-        if (isVisiblePoly(poly)) selectionEdges += "M" + pointsAttr(poly) + "Z";
+        if (!isVisiblePoly(poly)) continue;
+        if (paved) selectionEdges += "M" + pointsAttr(poly) + "Z";
+        if (tiles) selectionCorners += tiles.corners(poly);
       }
     }
     const buildings = renderBuildingExtrusions();
@@ -1943,7 +2076,7 @@
             labels.reserve(ground.x, ground.y - avatarHeight * 0.44, avatarHeight * 0.57, avatarHeight * 0.65);
           }
           const player = view.walk ? { ...world.player, heading: view.walk.heading } : world.player;
-          const figure = character?.render(player, view, ground, largeFeatureFrame);
+          const figure = character?.render(player, view, ground, largeFeatureFrame, shade);
           if (figure) return `\n        ${figure}\n      `;
           const size = largeFeatureFrame ? 20 : 18;
           const x = ground.x;
@@ -1975,8 +2108,10 @@
     const placeLabels = renderPlaceLabels();
     const roadLabels = renderRoadLabels();
     const picked = view.interactive?.cell;
+    const pickedPoly = picked && terrainCellPolygon(picked.ix, picked.iy, 0.02, 0.08);
+    const pickedCorners = pickedPoly && tiles?.corners(pickedPoly);
     const inspection = picked
-      ? `<polygon data-layer="inspected-cell" points="${pointsAttr(terrainCellPolygon(picked.ix, picked.iy, 0.02, 0.08))}" stroke="#fff2a5" stroke-width="1.5" fill="#ffd85c" fill-opacity=".26"/>`
+      ? `<polygon data-layer="inspected-cell" points="${pointsAttr(pickedPoly)}" stroke="#fff2a5" stroke-width="1.5" fill="#ffd85c" fill-opacity=".26"/>${pickedCorners ? tiles.accents(pickedCorners) : ""}`
       : "";
 
     const centerMarker = !view.walk?.following && inBounds(centerCell)
@@ -1993,7 +2128,8 @@
         <title>Here 3D viewport with ${sky.title}</title>
         <defs>
           ${terrainLayer ? "" : sky.defs}
-          ${art.symbols()}
+          ${cull && !trees ? "" : art.symbols(!!cull)}
+          ${shade ? shade.defs() : ""}
           <radialGradient id="gwHereViewportVignette" cx="50%" cy="54%" r="66%">
             <stop offset="58%" stop-color="rgba(6,8,8,0)"></stop>
             <stop offset="100%" stop-color="rgba(6,8,8,0.46)"></stop>
@@ -2005,25 +2141,31 @@
             <stop offset="1" stop-color="rgba(158,42,45,0.08)"></stop>
           </linearGradient>
         </defs>
-        ${terrainLayer ? "" : sky.markup}
+        ${terrainLayer ? "" : skyMarkup}
         ${terrainLayer ? "" : elevationRidges}
         ${groundSurface}
         ${distance?.heat || ""}${terrain}
         ${habitatPolygons}
         ${world.terrain ? groundDetails + waterFeatures : waterFeatures + groundDetails}
+        ${ambient?.surface?.() || ""}
         ${barrierEdges}
         ${paved ? "" : patchOutlines}
         ${features ? niches : ""}
         ${distance?.roads || ""}${osmLines}
+        ${shade ? shade.ground() : ""}
         ${sky.mist || ""}
+        ${sky.weatherAir || ""}
         ${paved ? patchOutlines : ""}
         ${selectionEdges ? `<path data-layer="selection-edges" d="${selectionEdges}" fill="none" stroke="#ffe7a3" stroke-width="1.2"/>` : ""}
+        ${selectionCorners ? tiles.accents(selectionCorners) : ""}
         ${features ? "" : niches}
         ${world.features?.preview ? "" : features?.ground || ""}
         ${world.layers?.render(world, view, project, inBounds(userCell) ? userCell : null) || ""}
         ${view.navigation?.render(project) || ""}
         ${buildings}
         ${trees}
+        ${ambient?.foreground?.() || ""}
+        ${sky.precipitation || ""}
         ${world.features?.preview ? features?.ground : ""}
         ${roadLabels}
         ${placeLabels}

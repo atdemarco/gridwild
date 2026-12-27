@@ -960,7 +960,7 @@
       quest.completedAt = result.player_quest?.completed_at || new Date().toISOString();
 
       window.GridWildPlayerUI?.refreshPlayerUI?.();
-      window.GridWildQuestLayer?.completeQuest?.(quest);
+      window.GridWildQuestLayer?.completeQuest?.(quest, result.already_rewarded);
       await refreshQuestStateFromApi();
 
       return true;

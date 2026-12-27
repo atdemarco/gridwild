@@ -141,7 +141,7 @@
 
   function render(world, view, helpers) {
     const { w, h } = view;
-    const { project, terrainStyle, colorWithAlpha, hit, esc } = helpers;
+    const { project, terrainStyle, colorWithAlpha, hit, esc, horizon } = helpers;
     const { heat, lines, read, limits, blend } = world.distance;
     const point = (p) => p.x.toFixed(1) + " " + p.y.toFixed(1);
     const z = world.elevation.zAt;
@@ -183,10 +183,15 @@
       }
       if (!cell.style) continue;
       const { fill, alpha, fogAlpha } = cell.style;
-      const path = "M" + point(a) + " " + point(b) + " " + point(c) + " " + point(d) + "Z";
       const strength = blend ? blend.heat(cx, cy, area, limits.heatLimit - drawn) : 1;
-      paint(colorWithAlpha(fill, alpha * strength), path);
-      if (fogAlpha) paint("rgba(9,12,14," + fogAlpha + ")", path);
+      if (horizon) {
+        horizon.heat(a,b,c,d,fill,alpha * strength);
+        if (fogAlpha) horizon.heat(a,b,c,d,"#090c0e",fogAlpha);
+      } else {
+        const path = "M" + point(a) + " " + point(b) + " " + point(c) + " " + point(d) + "Z";
+        paint(colorWithAlpha(fill, alpha * strength), path);
+        if (fogAlpha) paint("rgba(9,12,14," + fogAlpha + ")", path);
+      }
       if (++drawn >= limits.heatLimit) break;
     }
     let squares = "";
@@ -223,27 +228,37 @@
         path.d += "M" + point(project(...start[0])) + " " + point(project(...end[0])) +
           (tailEnd ? " " + point(q) : "") + " " + point(project(...end[1])) + " " +
           point(project(...start[1])) + (tailStart ? " " + point(p) : "") + "Z";
-      } else path.d += "M" + point(p) + " " + point(q);
+      } else if (horizon) (path.lines ||= []).push([p,q]);
+      else path.d += "M" + point(p) + " " + point(q);
       if (++segments >= limits.lineLimit) break;
     }
     let roads = "";
-    for (const [row, { kind, index, d, profile }] of paths) {
+    const deferred = [];
+    const stroke = ([p,q]) => "M" + point(p) + " " + point(q);
+    for (const [row, { kind, index, d, profile, lines }] of paths) {
       const width = row.cls === "major" ? 1.6 : row.cls === "trail" ? 0.75 : 1.15;
       const color = profile && (helpers.colors?.[profile.type] || profile.fill);
-      roads +=
+      const prefix =
         '<g data-layer="distance-line"' +
         hit(kind, index) +
-        '><path ' + (color ? 'data-surface="extension" stroke-linejoin="round" fill="' + color + '" ' : "") + 'd="' +
-        d +
+        '><path ' + (color ? 'data-surface="extension" stroke-linejoin="round" fill="' + color + '" ' : "") + 'd="';
+      const ink = color || (row.cls === "trail" ? "#bb8542" : "#72573d");
+      const suffix =
         '" stroke="' +
-        (color || (row.cls === "trail" ? "#bb8542" : "#72573d")) +
+        ink +
         '" stroke-width="' +
         width +
         '"/></g>';
+      // Keep the full feature in SVG if it touches a tapered continuation.
+      if (lines && !d) {
+        for (const [a,b] of lines) horizon.line(a,b,width,ink,world.layers?.soften ? .41 : .78);
+        if (view.interactive) deferred.push(() => prefix + lines.map(stroke).join("") + suffix);
+      } else roads += prefix + d + (lines ? lines.map(stroke).join("") : "") + suffix;
     }
     return {
       heat: squares ? '<g data-layer="distance-heat">' + squares + "</g>" : "",
-      roads: roads
+      pickRoads: deferred.length ? () => deferred.map(build => build()).join("") : null,
+      roads: roads || deferred.length
         ? '<g data-layer="distance-roads" fill="none" stroke-linecap="round" opacity="' +
           (world.layers?.soften ? ".41" : ".78") + '">' +
           roads +

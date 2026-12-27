@@ -16,6 +16,7 @@
     return {
       ix: (wa * a.ix + wb * b.ix + wc * c.ix) * depth,
       iy: (wa * a.iy + wb * b.iy + wc * c.iy) * depth,
+      z: (wa * a.z + wb * b.z + wc * c.z) * depth,
       depth
     };
   }
@@ -23,7 +24,9 @@
   function projectRow(world, project, bounds, iy, step, lift) {
     const result = [];
     for (let ix = bounds.minIx; ix <= bounds.maxIx + 1; ix += step) {
-      const vertex = project(ix, iy, world.elevation.zAt(ix, iy) + lift);
+      const z = world.elevation.zAt(ix, iy) + lift;
+      const vertex = project(ix, iy, z);
+      vertex.z = z;
       vertex.ix = ix;
       vertex.iy = iy;
       result.push(vertex);
@@ -92,6 +95,12 @@
   // Inspect the actual painted SVG in reverse order. The terrain backend may be
   // SVG or WebGL. Neither needs a hit canvas or a listener for each map object.
   function featuresAt(svg, world, p, radius) {
+    // Create exact SVG hit paths for the GPU horizon only on inspection.
+    if (svg.gwPickRoads) {
+      const group = svg.querySelector('[data-layer="distance-roads"]');
+      if (group) group.insertAdjacentHTML("afterbegin", '<g visibility="hidden">' + svg.gwPickRoads() + "</g>");
+      svg.gwPickRoads = null;
+    }
     const nodes = svg.querySelectorAll("[data-pick]");
     const groups = {
       building: world.buildings,
@@ -207,10 +216,10 @@
       window.map.options.crs.unproject(
         window.L.point(ground.ix * world.gridSizeM, ground.iy * world.gridSizeM)
       );
-    return { feature, matches, cell, latlng, x, y };
+    return { feature, matches, cell, latlng, x, y, ground };
   }
 
-  function create({ hudCards, redraw, openGenus, aggregate }) {
+  function create({ hudCards, redraw, openGenus, aggregate, feedback }) {
     let scene, host, press, tap, card, active, raisedId;
     let revision = 0;
     const toast = (message) => window.showGridWildToast?.(message);
@@ -227,6 +236,7 @@
       press = tap = null;
     }
     function stop() {
+      feedback?.clear();
       cancel();
       close(false);
       scene = host = raisedId = null;
@@ -273,6 +283,7 @@
         if (run !== revision || !host) return;
         if (!patch) return toast("No patch found here.");
         raisedId = patch.id;
+        feedback?.raise(raisedId);
         inspect({
           ...hit,
           feature: { kind: "patch", value: { patch, title: patch.name || patch.title || "Patch" } }
@@ -488,11 +499,13 @@
       if (scene.view.presence?.tap(start.x, start.y, e.pointerType)) return close();
       const hit = pick(host, scene, start.x, start.y, true);
       if (!hit) return close();
+      if (hit.ground) feedback?.tap(host, scene, hit.ground);
       tap = {
         ...start,
         hit,
         timer: setTimeout(() => {
           tap = null;
+          if (hit.cell) feedback?.inspect(hit.cell.key);
           inspect(hit);
         }, 300)
       };
@@ -528,6 +541,7 @@
       if (!host || !scene || !patch?.id) return false;
       window.GridWildPatches.locationPatches.raise(patch, { preserveHereView: true });
       raisedId = patch.id;
+      feedback?.raise(raisedId);
       inspect({ ...hit, feature: { kind: "patch", value: { patch, title: patch.name || patch.title || "Patch" } } });
       return true;
     }

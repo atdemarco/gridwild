@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heat materials · GridWild</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100dvh;padding:22px;display:flex;align-items:center;justify-content:center;
+    gap:clamp(36px,7vw,105px);color:#f8f1de;background:radial-gradient(ellipse at 65% 35%,#343329,#1c1a16 65%,#151411);
+    font:14px/1.4 system-ui,sans-serif;color-scheme:dark}
+  main{width:min(392px,100%)}
+  .brand,small{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:#e7c079}
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand:after{content:"";flex:1;border-top:1px solid #caa46755}
+  h1{font:normal 40px/1.1 Georgia,serif;letter-spacing:-1px;margin:11px 0}
+  p{margin:7px 0;color:#c6bda9}
+  nav{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:20px 0}
+  button,select{color:inherit;font:inherit;cursor:pointer;border:1px solid #64543f;border-radius:10px;background:#2c2821}
+  button{display:flex;align-items:center;gap:10px;font-weight:600;padding:12px 10px;position:relative;text-align:left}
+  button small{position:absolute;right:7px;top:4px;font:11px monospace;color:#bfad8d}
+  button:hover,select:hover{border-color:#ddba78}
+  button[aria-pressed=true]{color:#ffe79d;background:#423825;border-color:#ffd682;box-shadow:inset 0 0 0 1px #ffd682}
+  button:focus-visible,select:focus-visible{outline:2px solid #9ae8ce;outline-offset:3px}
+  i{flex:none;width:31px;height:31px;background:#63bb91;border-radius:3px}
+  [data-style=illuminated] i{border:2px solid #caffdc;border-radius:7px;box-shadow:inset 0 0 8px #caffdc}
+  [data-style=glass] i{background:linear-gradient(125deg,transparent 39%,#ffffff52 41% 48%,transparent 50%),#52a988;
+    border:4px solid;border-color:#99dbba #377b67 #275c50 #86cda3;outline:1px solid #121410}
+  [data-style=bloom] i{background:radial-gradient(#fffad1,#72fbb3 22%,#1c6457 75%);box-shadow:0 0 8px #5fe9aa38}
+  [data-style=tactical] i{background:#2f5646;border:1px solid #96edb2;outline:1px dashed #b2ffcb;outline-offset:-4px}
+  [data-style=wash] i{background:radial-gradient(ellipse,#90d4ac 16%,#62c19b80 59%,transparent 73%);transform:rotate(-22deg)}
+  #note{min-height:3em;color:#eee4cd;border-left:2px solid #a3844c;padding-left:12px}
+  section{display:grid;grid-template-columns:1fr 1fr;gap:13px 10px;margin:19px 0}
+  label{display:block;color:#d8c59e;font-size:12px;font-weight:600;min-width:0}
+  select{display:block;margin-top:5px;width:100%;padding:9px 6px;font-size:14px;color:#fff5dc}
+  #status{color:#9fdbb9;font-size:13px;margin-top:14px}
+  #phone{position:relative;flex:none;box-shadow:0 24px 62px #0009;border-radius:23px;outline:2px solid #9d8051;overflow:hidden}
+  iframe{display:block;border:none;transform-origin:top left;background:#161511}
+  @media(max-width:760px){body{flex-direction:column-reverse;padding:14px;gap:16px}h1{font-size:26px}
+    nav{margin:10px 0;gap:6px}button{padding:7px;font-size:12px}i{width:21px;height:21px}
+    .brand,#intro{display:none}section{margin:9px 0}#note{min-height:0}}
+</style>
+<main>
+  <div class="brand">GridWild &nbsp; / &nbsp; Living World &nbsp; 11.1</div>
+  <h1>Heat materials</h1>
+  <p id="intro">Compare the same squares in six finishes. Use keys 1–6 to switch while you walk.</p>
+  <nav aria-label="Heat material">
+    <button data-style="current"><i></i>Current<small>1</small></button>
+    <button data-style="illuminated"><i></i>Illuminated<small>2</small></button>
+    <button data-style="glass"><i></i>Stained glass<small>3</small></button>
+    <button data-style="bloom"><i></i>Bioluminescent<small>4</small></button>
+    <button data-style="tactical"><i></i>Tactical<small>5</small></button>
+    <button data-style="wash"><i></i>Watercolor<small>6</small></button>
+  </nav>
+  <p id="note" aria-live="polite"></p>
+  <section>
+    <label>Lens<select id="lens">
+      <option value="classic">Explorer</option><option value="richness">Biodiversity</option>
+      <option value="dominantlife">Dominant Life</option><option value="seasonalpulse">Seasonal Pulse</option>
+      <option value="breadth">Breadth</option><option value="stability">Stability</option>
+    </select></label>
+    <label>Lighting<select id="sky">
+      <option value="day">Day</option><option value="sunset">Sunset</option>
+      <option value="twilight">Twilight</option><option value="night">Night</option>
+    </select></label>
+    <label>Location<select id="site">
+      <option value="central">Central Park</option><option value="rabaut">Rabaut Park</option>
+      <option value="creek">Rock Creek</option><option value="georgetown">Georgetown</option>
+      <option value="basin">Tidal Basin</option><option value="yosemite">Yosemite Valley</option>
+      <option value="largo">Key Largo</option>
+    </select></label>
+    <label>Camera<select id="camera">
+      <option value="walk">Walk</option><option value="scout">Scout</option><option value="classic">Original</option>
+    </select></label>
+  </section>
+  <p>Drag to orbit. Scroll to zoom. Walk with WASD. The finishes apply to nearby heat in WebGL.</p>
+  <div id="status" role="status">Opening the local simulator…</div>
+</main>
+<div id="phone"><iframe title="Live GridWild heat preview" width="390" height="844"></iframe></div>
+<script>
+  const byId = id => document.getElementById(id);
+  const frame = document.querySelector("iframe");
+  const buttons = [...document.querySelectorAll("[data-style]")];
+  const params = new URLSearchParams(location.search);
+  const notes = [
+    "The existing GridWild surface, with narrow gaps and fine white edges.",
+    "A soft, luminous rim frames each colored square. The corners round off up close.",
+    "Dark seams and angled highlights give each pane a cut edge.",
+    "Bright cores fade into deep, colored edges. Try this one after dark.",
+    "Thin borders and bright corner brackets leave more of the ground visible.",
+    "Soft pigment and uneven edges let the terrain show through between records."
+  ];
+  const controls = ["lens","sky","site","camera"];
+  for (const id of controls) {
+    const menu = byId(id);
+    if ([...menu.options].some(o=>o.value===params.get(id))) menu.value=params.get(id);
+  }
+  let selected = buttons.find(b=>b.dataset.style===params.get("style")) || buttons[0];
+  const view = () => frame.contentWindow;
+  function sync() {
+    const q = new URLSearchParams({style:selected.dataset.style});
+    for (const id of controls) q.set(id,byId(id).value);
+    history.replaceState(null,"","/heat?"+q);
+    buttons.forEach(b=>b.setAttribute("aria-pressed",String(b===selected)));
+    byId("note").textContent = notes[buttons.indexOf(selected)];
+  }
+  function lens() {
+    const w = view();
+    const card = w.document.querySelector('[data-lens="'+byId("lens").value+'"]');
+    if (card && w.__gwState?.activeLens !== byId("lens").value)
+      w.activateGridWildLens?.(card,false);
+  }
+  function choose(button) {
+    selected = button;
+    sync();
+    view().GridWildHeatStudy?.choose(button.dataset.style);
+  }
+  function key(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.repeat ||
+      event.target.closest?.("input,textarea,select,[contenteditable]")) return;
+    if (/^[1-6]$/.test(event.key)) choose(buttons[Number(event.key)-1]);
+  }
+  buttons.forEach(button=>button.onclick=()=>{choose(button);view().focus();});
+  addEventListener("keydown",key);
+  function load() {
+    sync();
+    byId("status").textContent = "Loading "+byId("site").selectedOptions[0].text+"…";
+    frame.src="/?"+new URLSearchParams({lw:byId("camera").value, walkSite:byId("site").value,
+      heatStudy:selected.dataset.style, sky:byId("sky").value, terrainUS:1});
+  }
+  function camera() {
+    view().document.querySelector('[data-profile="'+byId("camera").value+'"]')?.click();
+  }
+  frame.onload = () => {
+    const w = view();
+    if (!w.GridWildHeatStudy) return;
+    w.document.getElementById("walkSim").hidden = true;
+    w.addEventListener("keydown",key);
+    w.addEventListener("gridwild:lenschange",e=>{
+      const name = e.detail?.lens;
+      if ([...byId("lens").options].some(o=>o.value===name)) { byId("lens").value=name; sync(); }
+    });
+    choose(selected);
+    camera();
+    lens();
+    w.GridWildPreviewLight?.(byId("sky").value);
+    w.focus();
+  };
+  byId("site").onchange = load;
+  byId("lens").onchange = () => { sync(); lens(); };
+  byId("sky").onchange = () => { sync(); view().GridWildPreviewLight?.(byId("sky").value); };
+  byId("camera").onchange = () => { sync(); camera(); };
+  function resize() {
+    const small = innerWidth <= 760;
+    const scale = Math.min(1,(innerWidth-(small ? 32 : 440+innerWidth*.07))/390,
+      (innerHeight-(small ? 355 : 50))/844);
+    const factor = Math.max(.34,scale);
+    frame.style.transform="scale("+factor+")";
+    Object.assign(byId("phone").style,{width:390*factor+"px",height:844*factor+"px"});
+  }
+  setInterval(()=>{
+    const w = view(), world = w.GridWildHerePanel?.getVistaScene()?.world;
+    if (!world) return;
+    const gpu = w.document.querySelector("#gwHereImmersiveViewport canvas");
+    const n = world.cells.filter(c=>c.heat.heatVisible).length;
+    const text = !gpu ? "WebGL unavailable · Showing the standard SVG map" :
+      n ? "WebGL · "+n+" colored squares in the nearby grid" : "No nearby heat loaded yet";
+    if (byId("status").textContent !== text) byId("status").textContent=text;
+  },1100);
+  addEventListener("resize",resize);
+  resize();
+  load();
+</script>
+</html>

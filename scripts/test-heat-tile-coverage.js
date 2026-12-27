@@ -140,6 +140,19 @@ function hereHeatFixture() {
   return context;
 }
 
+test("ambient wildlife can read cached genus rows without starting a load", () => {
+  const ctx = hereHeatFixture();
+  const keys = [];
+  const rec = {genera:[{genus_name:"Anas",count:3}]};
+  ctx.getCachedGeneraChunkForSuperKey = key => {
+    keys.push(key);
+    return key === "-1_1" ? {squares:{cell:rec}} : null;
+  };
+  assert.equal(ctx.cachedSquareMetadata(-1,256),rec);
+  assert.equal(ctx.cachedSquareMetadata(-257,1),undefined);
+  assert.deepEqual(keys,["-1_1","-2_0"]);
+});
+
 test("3D analytical heat distinguishes missing fields from genuine zeroes", () => {
   const ctx = hereHeatFixture();
   for (const [lens, fields] of Object.entries({

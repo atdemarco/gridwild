@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GridWild · Camera study</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;color:#fff6df;background:radial-gradient(ellipse at center,#3b3326,#14130f);
+    font:15px/1.5 system-ui;display:flex;justify-content:center;align-items:center;
+    min-height:100dvh;padding:18px;gap:clamp(24px,5vw,88px)}
+  aside{width:min(326px,100%)}
+  small, a{color:#f7d58e}
+  small{font-weight:700;letter-spacing:.12em}
+  h1{margin:6px 0 16px;line-height:1.2;font-size:32px}
+  p{color:#dfd6c4}
+  button,select{color:inherit;background:#342c20;border:1px solid #776040;border-radius:12px;
+    font:inherit;padding:10px;cursor:pointer}
+  button[aria-pressed=true]{color:#231a09;background:#ffdb88;font-weight:700}
+  nav{display:flex;gap:5px;margin:14px 0}
+  #moments{display:flex;gap:5px;margin-top:12px}
+  #moments button{font-size:13px;padding:7px 3px}
+  #ambientControls:not([hidden]){display:flex;align-items:end;gap:6px}
+  #ambientControls label{flex:2}
+  #timeControls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #timeControls select{min-width:0}
+  #weatherSummary{display:block;color:#f7d58e;font-size:13px;margin-top:5px}
+  button{flex:1}
+  label{display:block;margin-top:12px;color:#eadfc9}
+  select{display:block;margin-top:4px;width:100%}
+  #phone{position:relative;flex-shrink:0}
+  iframe{background:#191711;border:0;border-radius:22px;outline:2px solid #8e7855;
+    box-shadow:0 15px 48px #0008;transform-origin:top left;display:block}
+  @media(max-width:740px){body{flex-direction:column;gap:16px}h1{font-size:24px}p{display:none}}
+</style>
+<aside>
+  <small>GRIDWILD &nbsp; / &nbsp; LIVING WORLD</small>
+  <h1>Camera study</h1>
+  <nav aria-label="Camera profile">
+    <button data-name="classic">1 Original</button>
+    <button data-name="walk">2 Walk</button>
+    <button data-name="scout">3 Scout</button>
+  </nav>
+  <p id="description" aria-live="polite"></p>
+  <label>Location
+    <select id="site">
+      <option value="rabaut">Rabaut Park</option><option value="creek">Rock Creek</option>
+      <option value="basin">Tidal Basin</option><option value="potomac">Potomac River</option>
+      <option value="canal">C&amp;O Canal</option>
+      <option value="yosemite">Yosemite Valley</option><option value="georgetown">Georgetown University</option>
+      <option value="midtown">Midtown Manhattan</option><option value="central">Central Park</option>
+      <option value="sf">San Francisco</option><option value="largo">Key Largo</option>
+      <option value="desert">Sonoran Desert</option><option value="boulder">Boulder foothills</option>
+    </select>
+  </label>
+  <div id="timeControls">
+  <label>Lighting
+    <select id="sky"><option value="day">Day</option><option value="sunset">Sunset</option>
+      <option value="twilight">Twilight</option><option value="night">Night</option></select>
+  </label>
+  <label>Month
+    <select id="month"><option value="">Current</option></select>
+  </label>
+  </div>
+  <label>Simulated weather
+    <select id="weather">
+      <option value="clear">Clear</option><option value="cloudy">Overcast</option>
+      <option value="fog">Fog</option><option value="rain">Rain</option>
+      <option value="snow">Snow</option><option value="windy">Wind</option>
+      <option value="storm">Thunderstorms</option><option value="offline">Offline</option>
+    </select>
+  </label>
+  <output id="weatherSummary">Checking the weather reading…</output>
+  <label>Display
+    <select id="size"><option>390 × 844</option><option>844 × 390</option><option>1366 × 768</option></select>
+  </label>
+  <label>Explorer
+    <select id="animal">
+      <option value="naturalist">Fox</option><option value="bug_hunter">Tree frog</option>
+      <option value="birder">Chickadee</option><option value="fungus_friend">Field mouse</option>
+      <option value="urban_ranger">Raccoon</option><option value="night_moth_seeker">Bat</option>
+    </select>
+  </label>
+  <div id="ambientControls">
+    <label>Nature motion
+      <select id="ambientDemo">
+        <option value="">Local habitat and season</option>
+        <option value="songbird" data-wildlife>Songbird</option>
+        <option value="birds">Distant birds</option>
+        <option value="butterfly">Summer butterfly</option>
+        <option value="dragonfly" data-wildlife>Dragonfly by water</option>
+        <option value="waterfowl" data-wildlife>Duck on open water</option>
+        <option value="moth" data-wildlife>Twilight moth</option>
+        <option value="leaf">Autumn leaf</option>
+        <option value="fireflies">Dusk fireflies</option>
+      </select>
+    </label>
+    <button id="replayAmbient" type="button">Replay</button>
+  </div>
+  <div id="moments" role="group" aria-label="Preview effects only">
+    <button data-effect="discovery">Discovery</button>
+    <button data-effect="observation">Photo saved</button>
+    <button data-effect="quest">Quest won</button>
+  </div>
+  <p>Preview effects without saving anything. Walk with WASD, drag to orbit and scroll to zoom.</p>
+  <p id="terrain"></p>
+  <a id="open" target="_blank" rel="noopener">Open full-size simulator ↗</a>
+</aside>
+<div id="phone"><iframe title="Interactive GridWild HUD"></iframe></div>
+<script>
+  const byId = id => document.getElementById(id);
+  const frame = document.querySelector("iframe");
+  const buttons = [...document.querySelectorAll("nav button")];
+  const notes = {
+    classic: "The original view with room for the sky and distant ridges.",
+    walk: "Default view. Zoom out to ease from Walk into Scout and see more of the grid.",
+    scout: "Look down more steeply to read nearby paths and heat squares."
+  };
+  const params = new URLSearchParams(location.search);
+  let current = Object.hasOwn(notes, params.get("lw")) ? params.get("lw") : "walk";
+  function url() {
+    return "/?" + new URLSearchParams({ lw: current, walkSite: byId("site").value,
+      sky: byId("sky").value, animal: byId("animal").value, terrainUS: 1,
+      weather: byId("weather").value,
+      ...(["off","readings"].includes(params.get("weather3d")) ? { weather3d:params.get("weather3d") } : {}),
+      ...(params.get("here3d") === "svg" ? { here3d:"svg" } : {}),
+      ...(params.get("gait3d") === "classic" ? { gait3d: "classic" } : {}),
+      ...(params.get("feedback3d") === "off" ? { feedback3d: "off" } : {}),
+      ...(params.get("tiles3d") === "classic" ? { tiles3d: "classic" } : {}),
+      ...(params.get("ambient3d") === "off" ? { ambient3d: "off" } : {}),
+      ...(params.get("wildlife3d") === "off" ? { wildlife3d: "off" } : {}),
+      ...(params.get("seasons3d") === "classic" ? { seasons3d:"classic" } : {}),
+      ...(byId("month").value ? { vegetationMonth:byId("month").value } : {}),
+      ...(byId("ambientDemo").value ? { ambientDemo:byId("ambientDemo").value } : {}),
+      ...(params.get("moments3d") === "off" ? { moments3d: "off" } : {}),
+      ...(params.get("geometry3d") === "classic" ? { geometry3d: "classic" } : {}),
+      ...(params.get("visibility3d") === "classic" ? { visibility3d: "classic" } : {}),
+      ...(params.get("horizon3d") === "gpu" ? { horizon3d: "gpu" } : {}),
+      ...(params.get("crossings3d") === "classic" ? { crossings3d: "classic" } : {}),
+      ...(params.get("grounding3d") === "classic" ? { grounding3d: "classic" } : {}),
+      ...(params.get("aerial3d") === "classic" ? { aerial3d: "classic" } : {}),
+      ...(params.get("foliage3d") === "classic" ? { foliage3d: "classic" } : {}),
+      ...(params.get("ripples3d") === "classic" ? { ripples3d: "classic" } : {}),
+      ...(params.get("streetscape3d") === "classic" ? { streetscape3d: "classic" } : {}),
+      ...(params.get("motion3d") === "classic" ? { motion3d: "classic" } : {}) });
+  }
+  function select(name) {
+    current = name;
+    byId("description").textContent = notes[name];
+    buttons.forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.name === name)));
+    byId("open").href = url();
+    history.replaceState(null, "", "/camera" + url().slice(1));
+  }
+  function resize() {
+    const [w,h] = byId("size").value.split(" × ").map(Number);
+    const available = innerWidth <= 740 ? innerWidth - 40 : innerWidth - 380 - Math.min(innerWidth * .05,88);
+    const scale = Math.min(1, available/w, (innerHeight-44)/h);
+    frame.width = w;
+    frame.height = h;
+    frame.style.transform = "scale(" + scale + ")";
+    Object.assign(byId("phone").style, { width: w*scale+"px",height:h*scale+"px" });
+  }
+  function load() {
+    select(current);
+    buttons.forEach(b=>b.disabled = true);
+    document.querySelectorAll("[data-effect]").forEach(b=>b.disabled = true);
+    byId("terrain").textContent = "Loading local simulation…";
+    frame.src = url();
+  }
+  frame.onload = () => {
+    const doc = frame.contentDocument;
+    const dock = doc.getElementById("walkSim");
+    if (!dock) return;
+    dock.hidden = true;
+    doc.querySelectorAll("#walkFraming button").forEach(b =>
+      b.addEventListener("click", () => select(b.dataset.profile)));
+    buttons.forEach(b => b.disabled = false);
+    document.querySelectorAll("[data-effect]").forEach(b => {
+      b.disabled = !frame.contentWindow.GridWildPreviewMoment;
+      b.onclick = () => {
+        frame.contentWindow.GridWildPreviewMoment?.(b.dataset.effect);
+        frame.contentWindow.focus();
+      };
+    });
+    frame.contentWindow.focus();
+  };
+  buttons.forEach(b => b.onclick = () => {
+    frame.contentDocument.querySelector('[data-profile="' + b.dataset.name + '"]').click();
+    frame.contentWindow.focus();
+  });
+  window.addEventListener("keydown", e => {
+    if (/^[123]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.tagName !== "SELECT")
+      buttons[Number(e.key)-1].click();
+  });
+  for (const [name,key] of [["site","walkSite"],["sky","sky"],["animal","animal"],["weather","weather"]]) {
+    const select = byId(name);
+    if ([...select.options].some(o=>o.value===params.get(key))) select.value=params.get(key);
+    select.onchange = load;
+  }
+  const demo = byId("ambientDemo");
+  const month = byId("month");
+  for (let i=1;i<=12;i++)
+    month.add(new Option(new Date(2000,i-1,1).toLocaleString("en-US",{month:"long"}),String(i)));
+  if ([...month.options].some(o=>o.value===params.get("vegetationMonth")))
+    month.value=params.get("vegetationMonth");
+  if (params.get("wildlife3d")==="off") {
+    demo.querySelectorAll("[data-wildlife]").forEach(o=>o.remove());
+    demo.options[0].textContent="Seasonal";
+  }
+  if ([...demo.options].some(o=>o.value===params.get("ambientDemo"))) demo.value=params.get("ambientDemo");
+  const applyDemo = () => {
+    if (demo.value) byId("sky").value = ["fireflies","moth"].includes(demo.value) ? "twilight" : "day";
+    if (demo.value) month.value=demo.value==="leaf" ? "10" : "7";
+    byId("replayAmbient").disabled = !demo.value;
+  };
+  byId("ambientControls").hidden = params.get("ambient3d") === "off";
+  applyDemo();
+  demo.onchange = () => {
+    if (["waterfowl","dragonfly"].includes(demo.value)) byId("site").value="basin";
+    else if (["moth","butterfly","leaf","fireflies"].includes(demo.value)) byId("site").value="central";
+    applyDemo(); load();
+  };
+  byId("sky").onchange = () => { demo.value=""; applyDemo(); load(); };
+  function showWeather() {
+    const app = frame.contentWindow;
+    if (!app?.GridWildHerePanel) return;
+    const summary = app.gridWildLiveWeather?.() ? app.GridWildHerePanel.weatherSummary?.() : "Live weather is off.";
+    if (summary && byId("weatherSummary").textContent !== summary) byId("weatherSummary").textContent = summary;
+  }
+  byId("weather").onchange = () => {
+    select(current);
+    frame.contentWindow?.GridWildSetPreviewWeather?.(byId("weather").value);
+    showWeather();
+  };
+  month.onchange = () => {
+    demo.value="";
+    applyDemo();
+    const change = frame.contentWindow?.GridWildPreviewMonth;
+    if (!change) return load();
+    select(current);
+    change(Number(month.value));
+  };
+  byId("replayAmbient").onclick = () =>
+    frame.contentWindow.dispatchEvent(new Event("gwNatureMotionChange"));
+  setInterval(() => {
+    showWeather();
+    const elevation = frame.contentWindow?.GridWildHerePanel?.getVistaScene()?.world?.elevation;
+    document.querySelectorAll("[data-effect]").forEach(b => {
+      b.disabled = !(elevation && frame.contentWindow.GridWildPreviewMoment);
+    });
+    if (elevation) byId("terrain").textContent = elevation.detailed
+      ? "US terrain · " + Math.round(elevation.baseM) + " m"
+      : "Standard terrain · Detailed tiles may still be loading or at the daily limit.";
+  }, 1000);
+  byId("size").onchange = resize;
+  window.addEventListener("resize", resize);
+  resize();
+  load();
+</script>
+</html>

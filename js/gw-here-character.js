@@ -7,13 +7,20 @@
       ? require("./gw-field-portrait")
       : window.GridWildFieldPortrait;
 
-  function build(player, step = 0) {
+  const gait = typeof module !== "undefined" && module.exports
+    ? require("./gw-here-gait") : window.GridWildHereGait;
+
+  function build(player, step = 0, frame = 0) {
     const { archetype, animal, colors, patch } = portrait.characterArt(
       player.archetype,
       player.color,
       player.icon
     );
     const hat = player.equipment?.hat;
+    const pose = gait?.pose(frame, archetype);
+    const rise = pose?.rise || 0;
+    // Integer offsets keep adjoining parts on the original voxel lattice.
+    let shiftX = 0, shiftY = 0, shiftZ = 0;
     const voxels = new Uint8Array(64 ** 3);
     const palette = [0];
     const ids = {};
@@ -25,7 +32,7 @@
     function box(x, y, z, w, d, h, key) {
       for (let k = z; k < z + h; k++)
         for (let j = y; j < y + d; j++) {
-          const start = index(x, j, k);
+          const start = index(x+shiftX, j+shiftY, k+shiftZ);
           voxels.fill(ids[key], start, start + w);
         }
     }
@@ -47,19 +54,36 @@
     for (const s of [-1, 1]) {
       const x = 6 * s;
       const stride = step * s;
-      const lift = stride < 0 ? 3 : 0;
-      const boot = stride * 4;
+      const foot = pose?.feet[s<0 ? 0 : 1];
+      const lift = foot ? foot.z : stride < 0 ? 3 : 0;
+      const boot = foot ? foot.y : stride * 4;
       box(x - 4, boot - 4, lift, 8, 12, 2, "d");
       box(x - 4, boot - 4, lift + 2, 8, 12, 3, "B");
       box(x - 4, boot - 4, lift + 5, 8, 9, 4, "b");
       box(x - 3, boot + 5, lift + 6, 6, 1, 1, "w");
-      box(x - 4, stride * 2 - 4, 9, 8, 8, 5, "d");
-      box(x - 4, stride * 2 - 4, 10, 8, 8, 2, "s");
+      const cuff = Math.round(boot/2)-4;
+      box(x - 4, cuff, 9, 8, 8, 5+rise, "d");
+      box(x - 4, cuff, 10+Math.round(lift/2), 8, 8, 2, "s");
+    }
+    for (const s of [-1,1]) {
+      shiftY = pose ? (s<0 ? pose.hand.y : -Math.round(pose.feet[1].y*.64)) : 0;
+      shiftZ = rise + (pose && s<0 ? pose.hand.z : 0);
+      // The sleeve stays at the shoulder as the forearm lifts the field tool.
+      if (pose && shiftZ>rise+1) {
+        shiftY = Math.round(shiftY/2);
+        shiftZ = rise;
+      }
       box(12 * s - 3, -3, 15, 6, 8, 11, "T");
       box(12 * s - 3, -2, 17, 6, 7, 8, "t");
+      if (pose && s<0) {
+        shiftY = pose.hand.y;
+        shiftZ = rise+pose.hand.z;
+      }
       box(12 * s - 3, -1, 15, 6, 7, 2, "L");
       box(12 * s - 2, 0, 12, 5, 6, 3, "w");
     }
+    shiftY = 0;
+    shiftZ = rise;
     course(12, 2, 10, 6, 2, "D");
     course(14, 10, 10, 6, 2, "T");
     course(24, 4, 10, 6, 2, "t");
@@ -79,7 +103,7 @@
         box(
           3 + i,
           -8 - Math.min(8, i) - r,
-          9 + Math.floor((i * i) / 36) - r,
+          9 + Math.floor((i * i) / 36) - r + Math.round((pose?.tail || 0)*i*i/529),
           1,
           2 * r,
           2 * r,
@@ -89,19 +113,23 @@
     }
     if (mouse)
       for (let i = 0; i < 18; i++)
-        box(4 + i, -8 - Math.min(i, 8), 8 + Math.round(Math.sin(i / 3) * 3), 2, 2, 2, "p");
-    if (bird) box(-4, -16, 9, 8, 11, 3, "a");
+        box(4 + i, -8 - Math.min(i, 8), 8 + Math.round(Math.sin(i / 3) * 3 + (pose?.tail || 0)*i/17), 2, 2, 2, "p");
+    if (bird)
+      for (let i=0;i<11;i++) box(-4,-6-i,9+Math.round((pose?.tail || 0)*i/10),8,1,3,"a");
     if (bat)
       for (const s of [-1, 1])
         for (let i = 0; i < 17; i++) {
-          const top = 26 + Math.floor(i / 2);
-          const start = 15 + Math.round(3 * Math.sin(i * 0.9));
+          const spread = Math.round((pose?.wings || 0)*i/16);
+          const top = 26 + Math.floor(i / 2) + spread;
+          const start = 15 + Math.round(3 * Math.sin(i * 0.9)) + spread;
           box(s * (8 + i), -7, start, 1, 3, top - start, i % 7 ? "v" : "a");
           box(s * (8 + i), -7, top, 1, 3, 1, "V");
         }
 
     // Field tools are held away from the coat so the silhouette still reads
     // from the trail camera. A light shaft joins each tool to the right paw.
+    shiftY = pose?.hand.y || 0;
+    shiftZ = rise + (pose?.hand.z || 0);
     box(-18, 3, 13, 6, 4, 4, "A");
     box(-21, 4, 13, 5, 2, 2, "b");
     if (fox || frog) {
@@ -154,6 +182,8 @@
       box(-22, 1, 4, 5, 9, 6, "W");
       for (const z of [2, 11]) box(-24, 1, z, 9, 9, 2, "B");
     }
+    shiftY = 0;
+    shiftZ = rise;
     if (hat === "spring_ephemeral_cape") {
       for (let z = 8; z < 28; z++) {
         const width = 21 - Math.floor((z - 8) / 3);
@@ -187,6 +217,7 @@
 
     // Sculpt the cranium, ears, cheeks and muzzle in depth using the same
     // mirrored facial markings as the Me sheet. Keep the ears thin at the tips.
+    shiftX = pose?.look || 0;
     const rows = animal.head.trim().split(/\s+/);
     rows.forEach((row, j) => {
       const z = 54 - j;
@@ -201,8 +232,9 @@
         const front = ear ? 1 : radius + (nose ? Math.min(5, 6 - edge, j - 15, 24 - j) : 0);
         const fur = j >= 22 ? "w" : j >= 20 ? "a" : j < 10 ? "H" : "A";
         for (const x of [i - 16, 15 - i]) {
-          box(x, -back, z, 1, back + front, 1, fur);
-          box(x, front - 2, z, 1, 2, 1, mark);
+          const flick = ear && x>0 ? Math.round((pose?.ears || 0)*(10-j)/10) : 0;
+          box(x, -back, z, 1, back + front, 1+flick, fur);
+          box(x, front - 2, z, 1, 2, 1+flick, mark);
           if (j > 11 && j < 19 && edge >= 13) box(x, -back, z, 1, back, 1, raccoon ? "a" : "A");
         }
       }
@@ -246,7 +278,7 @@
         box(-2, 14 * s - (s < 0 ? 1 : 0), 48, 4, 1, 4, "Y");
       }
     }
-    return { name: animal.name, voxels, palette };
+    return { name: animal.name, voxels, palette, feet:pose?.feet };
   }
 
   // Orthographic camera for the small figure. Walk the voxel grid from near
@@ -384,8 +416,7 @@
     return Math.min(1.4, Math.max(0.45, size * Math.sqrt(depthRatio)));
   }
 
-  function render(player, view, ground, large) {
-    if (!portrait?.characterArt) return "";
+  function sprite(player, yaw, pitch, step, frame) {
     const key = JSON.stringify([
       player.archetype,
       player.color,
@@ -397,6 +428,19 @@
       activeKey = key;
       poses.clear();
     }
+    const id = frame ? "g"+frame : step;
+    if (!models.has(id)) models.set(id, build(player, step, frame));
+    const model = models.get(id);
+    const pose = yaw + ":" + pitch + ":" + id;
+    if (!poses.has(pose)) {
+      if (poses.size >= 48) poses.delete(poses.keys().next().value);
+      poses.set(pose, project(model, yaw, pitch));
+    }
+    return {model, paths:poses.get(pose)};
+  }
+
+  function render(player, view, ground, large, shade) {
+    if (!portrait?.characterArt) return "";
     // Zero is a real north reading. With no compass start turned slightly
     // toward the explorer's left, then let the camera orbit normally.
     const facing = Number.isFinite(player.heading) ? player.heading : 150;
@@ -404,13 +448,8 @@
     const yaw = (((Math.round(delta / 5) * 5) % 360) + 360) % 360;
     const pitch = Math.max(5, Math.min(40, Math.round((view.pitchDeg * 0.45) / 5) * 5));
     const step = view.walk?.step || 0;
-    if (!models.has(step)) models.set(step, build(player, step));
-    const model = models.get(step);
-    const pose = yaw + ":" + pitch + ":" + step;
-    if (!poses.has(pose)) {
-      if (poses.size >= 48) poses.delete(poses.keys().next().value);
-      poses.set(pose, project(model, yaw, pitch));
-    }
+    const frame = view.walk?.gait;
+    const {model,paths} = sprite(player,yaw,pitch,step,frame);
     const scale = ((large ? 42 : 23) / 55) * zoomScale(view.zoom);
     const x = ground.x.toFixed(2),
       y = ground.y.toFixed(2);
@@ -418,9 +457,18 @@
     return `<g aria-label="Avatar in viewport" data-character="${model.name}" data-yaw="${yaw}"${stride}
         transform="translate(${x} ${y}) scale(${scale.toFixed(3)})" pointer-events="none">
       <title>${model.name} explorer</title>
-      <ellipse rx="17" ry="5" fill="#100d19" opacity="0.48"/>
-      <g transform="translate(-40 -64)" fill="none" stroke-width="1.12" shape-rendering="crispEdges">${poses.get(pose)}</g>
+      ${shade ? shade.explorer(yaw,pitch,step,model.feet) : '<ellipse rx="17" ry="5" fill="#100d19" opacity="0.48"/>'}
+      <g${frame == null ? "" : ` data-gait="${frame}" data-pitch="${pitch}"`} transform="translate(-40 -64)" fill="none" stroke-width="1.12" shape-rendering="crispEdges">${paths}</g>
     </g>`;
+  }
+
+  function gesture(host, player, frame) {
+    const body = host?.querySelector('[data-character][data-step="0"] > [data-gait]');
+    if (!body || !player || Number(body.dataset.gait)>0) return false;
+    const yaw = Number(body.parentElement.dataset.yaw);
+    body.innerHTML = sprite(player,yaw,Number(body.dataset.pitch),0,frame).paths;
+    body.dataset.gait = frame;
+    return true;
   }
 
   // Nearby explorers use small standing sprites, without evicting the walking
@@ -429,7 +477,7 @@
     if (!portrait?.characterArt) return "";
     return project(build(player), yaw, 20);
   }
-  const api = { build, render, standingSprite, zoomScale };
+  const api = { build, render, gesture, standingSprite, zoomScale };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.GridWildHereCharacter = api;
 })();

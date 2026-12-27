@@ -1132,11 +1132,16 @@ window.GridWildGrid =
       }
     }
 
+    // Synchronous, read-only. A miss here must never warm a metadata bundle.
+    function cachedSquareMetadata(ix, iy) {
+      const chunk = getCachedGeneraChunkForSuperKey(getGeneraSuperchunkKey(ix, iy));
+      return chunk?.squares?.[encodeGeneraSquareId(ix, iy)];
+    }
+
     function hereHeatMetrics(ix, iy, options = {}) {
       if (!hereNeedsMetadata())
         return getGridWildRuntimeMetricsForCell(ix, iy, options);
-      const chunk = getCachedGeneraChunkForSuperKey(getGeneraSuperchunkKey(ix, iy));
-      const rec = chunk?.squares?.[encodeGeneraSquareId(ix, iy)];
+      const rec = cachedSquareMetadata(ix, iy);
       if (rec) return metadataHeatMetrics(ix, iy, rec);
       // Never infer January or zero diversity from a count-only tile.
       // Preserve usable offline records and local contributions while loading.
@@ -1366,6 +1371,7 @@ window.GridWildGrid =
       hereOverviewKey,
       warmHereOverviewMetadata,
       hereHeatMetrics,
+      cachedSquareMetadata,
       coarseMetrics: buildMetadataFilteredCoarseMetrics,
       visitCachedHeat,
       mergedGeneraRecordForBounds,

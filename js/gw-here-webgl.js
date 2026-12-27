@@ -18,8 +18,9 @@
     uniform vec4 rotation; // sin/cos of heading and pitch
     uniform vec2 offset;   // fractional camera movement relative to retained grid
     uniform vec4 camera;   // x/y focal scales, horizon, camera distance
+    uniform vec4 air;      // haze color and inverse reach, zero when disabled
     out vec2 uv;
-    flat out vec4 fill;
+    out vec4 fill;
     flat out float selection;
     void main() {
       int i = gl_VertexID;
@@ -32,23 +33,38 @@
       float lift = forward * rotation.z + z * rotation.w;
       gl_Position = vec4(rightward * camera.x, camera.z * depth + lift * camera.y, depth-2.,depth);
       fill = rgba;
+      // Apply aerial perspective only to coarse ground, never to lens tiles.
+      // Interpolate across vertices to avoid stepping at tile boundaries.
+      if (tile.w < 0. && air.w > 0.) {
+        float haze = .93 * smoothstep(.26, 1., length(p)*air.w);
+        fill.rgb = mix(rgba.rgb, air.rgb * rgba.a, haze);
+      }
       selection = tile.w;
     }`;
 
+  // Optional local comparison. Only the walking simulator supplies materials.
+  const study = typeof window !== "undefined" && ["localhost","127.0.0.1"].includes(window.location?.hostname)
+    && window.GridWildHeatStudy;
+  const tiles = typeof window !== "undefined" && !study && window.GridWildHereIlluminated;
   const fragment = `#version 300 es
     precision highp float;
     in vec2 uv;
-    flat in vec4 fill;
+    in vec4 fill;
     flat in float selection;
     uniform float pixels;
     out vec4 color;
+    ${study?.shader || ""}
+    ${tiles?.shader || ""}
     void main() {
-      vec2 distancePx = min(uv,1.-uv)/max(fwidth(uv),vec2(0.00001));
-      float width = selection > 0. ? 1.2 : 0.35;
+      vec2 footprint = max(fwidth(uv),vec2(0.00001));
+      vec2 distancePx = min(uv,1.-uv)/footprint;
+      ${study ? "if (selection >= 2. && material > 0) {color = sampleHeat(distancePx,selection-2.); return;}" : ""}
+      float width = selection == 1. ? 1.2 : 0.35;
       float border = clamp(width * pixels + 0.5 - min(distancePx.x,distancePx.y),0.,1.);
-      vec4 ink = selection > 0. ? vec4(1.,0.906,0.639,1.) : vec4(1.,1.,1.,selection < 0. ? 0.08 : 0.14);
+      vec4 ink = selection == 1. ? vec4(1.,0.906,0.639,1.) : vec4(1.,1.,1.,selection < 0. ? 0.08 : 0.14);
       float a = border * ink.a;
       color = vec4(ink.rgb * a, a) + fill * (1.-a);
+      ${tiles ? "if (selection >= 2.) color = illuminatedHeat(color,footprint,selection-2.);" : ""}
     }`;
 
   const rgb = landscape.rgb;
@@ -56,7 +72,7 @@
   const stride = 12;
   // One 48-byte instance per quad, including all four DEM corner heights.
   // Subtract the camera anchor before converting large grid indices to float32.
-  function geometry(world) {
+  function geometry(world, shareGround = false) {
     const art = landscape.create(world.look, world.sky, 0, false, null, world.terrain, world.atmosphere);
     const { cells, groundBounds: b, cameraCell: origin, elevation, detail } = world;
     const span = Math.max(b.maxIx - b.minIx, b.maxIy - b.minIy) + 1;
@@ -68,15 +84,19 @@
       return colors.get(css);
     }
     let pos = 0;
-    function quad(x, y, size, selected, lift) {
+    function quad(x, y, size, selected, lift, left = false, previousRow = 0) {
       data[pos++] = x - origin.ix;
       data[pos++] = y - origin.iy;
       data[pos++] = size;
       data[pos++] = selected;
-      data[pos++] = elevation.zAt(x, y) + lift;
-      data[pos++] = elevation.zAt(x + size, y) + lift;
-      data[pos++] = elevation.zAt(x, y + size) + lift;
-      data[pos++] = elevation.zAt(x + size, y + size) + lift;
+      // The coarse apron is a regular lattice. Copy shared heights from
+      // adjacent instances in this upload. Inset heat squares never touch.
+      const west = pos - stride, south = pos - previousRow;
+      data[pos] = previousRow ? data[south + 2] : left ? data[west + 1] : elevation.zAt(x, y) + lift;
+      data[pos + 1] = previousRow ? data[south + 3] : elevation.zAt(x + size, y) + lift;
+      data[pos + 2] = left ? data[west + 3] : elevation.zAt(x, y + size) + lift;
+      data[pos + 3] = elevation.zAt(x + size, y + size) + lift;
+      pos += 4;
     }
     function paint([r, g, b], a) {
       data[pos++] = (r * a) / 255;
@@ -90,9 +110,11 @@
       data[pos - 2] = data[pos - 2] * (1 - a) + (b * a) / 255;
       data[pos - 1] = data[pos - 1] * (1 - a) + a;
     }
+    let previousRow = 0;
     for (let y = Math.floor(b.minIy / step - 1) * step; y < b.maxIy + 1 + step; y += step) {
+      const start = pos;
       for (let x = Math.floor(b.minIx / step - 1) * step; x < b.maxIx + 1 + step; x += step) {
-        quad(x, y, step, -1, -0.16);
+        quad(x, y, step, -1, -0.16, shareGround && pos > start, previousRow);
         const distance = detail.distanceFromCamera(x + step / 2, y + step / 2);
         const near = Math.max(0, 1 - distance / Math.max(12, span * 0.62));
         const { rgb, alpha } = art.ground(
@@ -107,11 +129,15 @@
         );
         paint(rgb, alpha);
       }
+      if (shareGround) previousRow = pos - start;
     }
     const ground = pos / stride;
     for (const item of cells) {
       const style = svg.terrainStyle(item, world);
-      quad(item.ix + 0.04, item.iy + 0.04, 0.92, style.selected ? 1 : 0, 0);
+      const finish = study || (world.illuminated && world.heatLight && !style.fogAlpha);
+      const sample = finish && item.heat.heatVisible && Number.isFinite(item.heat.fillOpacity)
+        ? 2 + item.heat.fillOpacity : 0;
+      quad(item.ix + 0.04, item.iy + 0.04, 0.92, style.selected ? 1 : sample, 0);
       paint(tint(style.fill), style.alpha);
       const m = style.elevationDeltaM;
       if (m > 25) over([255, 232, 176], Math.min(0.14, m / 1800));
@@ -137,11 +163,11 @@
     return [Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale))];
   }
 
-  function programFor(gl) {
+  function programFor(gl, vs = vertex, fs = fragment) {
     const program = gl.createProgram();
     for (const [type, source] of [
-      [gl.VERTEX_SHADER, vertex],
-      [gl.FRAGMENT_SHADER, fragment]
+      [gl.VERTEX_SHADER, vs],
+      [gl.FRAGMENT_SHADER, fs]
     ]) {
       const shader = gl.createShader(type);
       gl.shaderSource(shader, source);
@@ -180,7 +206,10 @@
     const rotation = gl.getUniformLocation(program, "rotation");
     const offset = gl.getUniformLocation(program, "offset");
     const camera = gl.getUniformLocation(program, "camera");
+    const air = gl.getUniformLocation(program, "air");
     const pixels = gl.getUniformLocation(program, "pixels");
+    const material = study && gl.getUniformLocation(program, "material");
+    const tileNight = tiles && gl.getUniformLocation(program, "tileNight");
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.useProgram(program);
     gl.enable(gl.BLEND);
@@ -190,7 +219,7 @@
       gl.enableVertexAttribArray(i);
       gl.vertexAttribDivisor(i, 1);
     }
-    let retainedElevation, retainedCells = null,
+    let horizon, retainedElevation, retainedCells = null,
       surface = null,
       lastSky = null,
       ground = 0,
@@ -204,6 +233,7 @@
       retainedCells = null;
       surface = lastSky = null;
       root.remove();
+      horizon?.dispose();
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
@@ -225,6 +255,16 @@
       const { world, view } = scene;
       const { w, h } = view;
       const layer = {};
+      if (view.gpuHorizon && world.distance && window.GridWildHereHorizon && horizon !== null) {
+        try {
+          horizon ||= window.GridWildHereHorizon.create(gl, programFor, rgb);
+          horizon.begin(world.distance.limits);
+          layer.horizon = horizon;
+        } catch (error) {
+          console.warn("Here kept SVG distance rendering", error);
+          horizon = null;
+        }
+      }
       const overlay = svg.render(world, view, layer);
       const { sinHeading, cosHeading, sinPitch, cosPitch, focal, targetScreenY, cameraDepth } =
         layer.camera;
@@ -253,8 +293,12 @@
         cameraDepth
       );
       gl.uniform1f(pixels, scale);
+      if (material) gl.uniform1i(material, study.index);
+      if (tileNight) gl.uniform1f(tileNight, tiles.night(world.sky));
+      if (layer.aerial) gl.uniform4fv(air, layer.aerial);
+      else gl.uniform4f(air, 0, 0, 0, 0);
       if (retainedCells !== world.cells || retainedElevation !== world.elevation.zAt) {
-        const mesh = geometry(world);
+        const mesh = geometry(world, view.cullOffscreen);
         ground = mesh.ground;
         gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
         if (gl.getError() !== gl.NO_ERROR) throw new Error("Here terrain upload failed");
@@ -266,11 +310,13 @@
       batch(0, ground);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       batch(ground, retainedCells.length);
+      layer.horizon?.draw(w, h, scale, program, buffer);
       if (!view.optimizeCamera || lastSky !== layer.background) {
         back.innerHTML = layer.background;
         lastSky = layer.background;
       }
       front.innerHTML = overlay;
+      if (layer.pickRoads) front.firstElementChild.gwPickRoads = layer.pickRoads;
     }
     return { draw, dispose };
   }

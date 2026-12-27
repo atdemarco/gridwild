@@ -65,12 +65,12 @@
       warmth: clamp(1 - Math.abs(altitude - 1) / 19)
     };
   }
-  function create(look, sky, heading = 0, classicBuildings = false, vegetation, terrain, atmosphere) {
+  function create(look, sky, heading = 0, classicBuildings = false, vegetation, terrain, atmosphere, view, streetMaterials) {
     const style = Object.hasOwn(styles, look) ? look : "atlas";
     const theme = styles[style];
     const atlas = style === "atlas",
       soft = style === "woodland";
-    const materials = atlas && !classicBuildings ? masonry : theme;
+    const materials = atlas && !classicBuildings ? streetMaterials || masonry : theme;
     const altitude = sky.sun.altitudeDeg;
     const { daylight, warmth } = sunlight(altitude);
     const body = altitude < -6 ? sky.moon : sky.sun;
@@ -106,13 +106,13 @@
     }
     function wall(seed, dx, dy, winding) {
       const sun = ((dy * lx - dx * ly) * winding) / Math.max(1e-6, Math.hypot(dx, dy));
-      if (materials === masonry)
-        return css(tint(masonry.walls[seed % 4], 0.87 + sun * (0.065 + daylight * 0.065)));
+      if (materials !== theme)
+        return css(tint(materials.walls[seed % materials.walls.length], 0.87 + sun * (0.065 + daylight * 0.065)));
       return css(tint(theme.walls[seed % 3], 0.78 + sun * (0.1 + daylight * 0.13)));
     }
     const roofs = materials.roofs.map(color => css(tint(color, 1.02)));
     const roof = (seed) => roofs[seed % roofs.length];
-    const facade = materials === masonry ? {
+    const facade = materials !== theme ? {
       outline: css(tint([100, 91, 80])),
       glass: css(tint([69, 81, 83])),
       stone: css(tint([247, 231, 201])),
@@ -145,7 +145,7 @@
         )
         .join("");
     }
-    function tree(p, cls, seed, obstructed, small) {
+    function tree(p, cls, seed, obstructed, small, distanceFade, shade) {
       const shape =
         cls === "scrub" ? 2 : cls === "cemetery" || (cls === "wood" && seed % 3 === 1) ? 1 : 0;
       const r = Math.max(1.35, Math.min(small ? 5.2 : 8.4, p.scale * (0.105 + (seed % 6) * 0.011)));
@@ -155,7 +155,7 @@
       const coverage = typeof obstructed === "function" ? obstructed(p, r * 1.4, r * 3.2) : 0;
       const opacity = obstructed === true ? 0.28 : coverage ? (0.91 * (1 - 0.84 * coverage)).toFixed(2) : 0.91;
       return `<g data-layer="tree" transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${r.toFixed(2)})" opacity="${opacity}">
-      ${shadow}<g transform="scale(${flip} 1)">${cluster ? '<use href="#gwCrown0" transform="translate(-.89 -.1) scale(.64)"/>' : ""}<use href="#gwCrown${shape}"/></g></g>`;
+      ${shade ? shade.tree(shape === 2) : shadow}<g transform="scale(${flip} 1)">${cluster ? '<use href="#gwCrown0" transform="translate(-.89 -.1) scale(.64)"/>' : ""}<use href="#gwCrown${shape}"/></g></g>`;
     }
     // A few static sky shapes give the horizon depth without an animation loop.
     function clouds(w, h) {
@@ -185,7 +185,7 @@
       }
       return `<g opacity="${atlas ? 0.32 : 0.1 + 0.39 * daylight}">${rows.join("")}</g>`;
     }
-    const plants = vegetation?.style({ color: rgb => css(tint(rgb)), ink, shadowX, shadowY });
+    const plants = vegetation?.style({ color: rgb => css(tint(rgb)), ink, shadowX, shadowY, view });
     return {
       clouds,
       style,

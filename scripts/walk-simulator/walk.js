@@ -9,9 +9,15 @@
   // This script runs before GridWild starts. Only this page gets a synthetic
   // geolocation provider. Normal GPS handling, follow lock and geofences run as-is.
   const sites = new Map([
+    ["rabaut", { latitude: 38.9263, longitude: -77.03704 }],
+    ["midtown", { latitude: 40.758, longitude: -73.9855 }],
+    ["central", { latitude: 40.77691, longitude: -73.97044 }],
+    ["largo", { latitude: 25.123, longitude: -80.405 }],
+    ["desert", { latitude: 32.25, longitude: -111.166 }],
     ["georgetown", { latitude: 38.907, longitude: -77.073 }],
     ["creek", { latitude: 38.9092, longitude: -77.0523 }],
     ["potomac", { latitude: 38.90164, longitude: -77.0605 }],
+    ["basin", { latitude: 38.88208, longitude: -77.03655 }],
     ["canal", { latitude: 38.9043, longitude: -77.06275 }],
     ["yosemite", { latitude: 37.7156, longitude: -119.6772 }],
     ["sf", { latitude: 37.801, longitude: -122.418 }],
@@ -20,8 +26,15 @@
     ["adak", { latitude: 51.88, longitude: -176.65 }]
   ]);
   const params = new URL(location.href).searchParams;
-  const start = sites.get(params.get("walkSite")) ||
-    { latitude: 38.9263, longitude: -77.03704 };
+  const start = sites.get(params.get("walkSite")) || sites.get("rabaut");
+  const study = window.GridWildCameraStudy;
+  let profile = params.get("lw");
+  const compare = study && Object.hasOwn(study.profiles, profile);
+  if (compare) window.GridWildPreviewCamera = () => profile;
+  if (compare && ["birds","butterfly","leaf","fireflies","songbird","dragonfly","waterfowl","moth"].includes(params.get("ambientDemo")))
+    window.GridWildPreviewAmbient = params.get("ambientDemo");
+  if (compare && ["naturalist","bug_hunter","birder","fungus_friend","urban_ranger","night_moth_seeker"]
+    .includes(params.get("animal"))) window.GridWildPreviewAnimal = params.get("animal");
   const point = { ...start, accuracy: 5 };
   // Optional synthetic terrain for this tab only. Never seed the real DEM cache.
   const national = params.get("terrainUS") === "1";
@@ -30,10 +43,41 @@
   if (pilot) window.GridWildPreviewTerrain = true;
   const hills = !national && !pilot && params.get("hills") === "1";
   // Local visual comparisons only. Leave the system clock and GPS unchanged.
-  const previewSky = params.get("sky");
+  const conditions = {
+    clear: [0, 22, 5, 0, 0, 6, 30000], cloudy: [3, 16, 98, 0, 0, 12, 16000],
+    fog: [45, 9, 100, 0, 0, 2, 200], rain: [63, 13, 96, 1.2, 0, 20, 3500],
+    snow: [73, -3, 100, 1, .7, 14, 900], windy: [2, 19, 45, 0, 0, 48, 20000],
+    storm: [95, 18, 100, 5, 0, 42, 1400], offline: null
+  };
+  let previewWeather;
+  function chooseWeather(name) {
+    const values = Object.hasOwn(conditions, name) ? conditions[name] : conditions.clear;
+    const [code, tempC, cloud, precipMm, snowCm, windKmh, visibilityM] = values || [];
+    previewWeather = { data: values && { time: Date.now(), code, tempC, cloud, precipMm, snowCm,
+      windKmh, windDeg: 235, visibilityM } };
+  }
+  chooseWeather(params.get("weather"));
+  window.GridWildPreviewWeather = () => previewWeather;
+  window.GridWildSetPreviewWeather = name => {
+    chooseWeather(name);
+    window.dispatchEvent(new CustomEvent("gwWeatherChange"));
+  };
+  let previewSky = params.get("sky");
   const skies = new Map([["day", 35], ["sunset", 1], ["twilight", -8], ["night", -25]]);
   if (skies.has(previewSky)) {
+    let month;
+    if (compare) window.GridWildPreviewMonth = value => {
+      month = value || new Date().getMonth()+1;
+      delete window.GridWildPreviewAmbient;
+      window.GridWildHerePanel?.refresh();
+    };
+    if (compare && params.has("heatStudy")) window.GridWildPreviewLight = name => {
+      if (!skies.has(name)) return;
+      previewSky = name;
+      window.GridWildHerePanel?.refresh();
+    };
     window.GridWildPreviewSky = state => {
+      if (month) state.month = month;
       state.sun = { altitudeDeg: skies.get(previewSky), azimuthDeg: 22 };
       state.moon = { altitudeDeg: skies.get(previewSky) <= -8 ? 30 : -28, azimuthDeg: 340 };
       state.moonPhase = 0.68;
@@ -141,6 +185,37 @@
       panel = byId("walkPanel"),
       place = byId("walkPlace");
     const coords = byId("walkCoords");
+    if (compare) {
+      const controls = document.createElement("div");
+      controls.id = "walkFraming";
+      controls.setAttribute("role", "group");
+      controls.setAttribute("aria-label", "3D camera comparison");
+      const choices = Object.entries(study.profiles);
+      for (const [name, label] of choices) {
+        const button = document.createElement("button");
+        button.textContent = label;
+        button.dataset.profile = name;
+        button.setAttribute("aria-pressed", String(name === profile));
+        button.onclick = () => {
+          if (profile === name) return;
+          profile = name;
+          const url = new URL(location.href);
+          url.searchParams.set("lw", name);
+          history.replaceState(null, "", url);
+          for (const item of controls.children)
+            item.setAttribute("aria-pressed", String(item === button));
+          if (window.GridWildHerePanel?.isImmersed()) window.GridWildHerePanel.refresh();
+        };
+        controls.append(button);
+      }
+      toggle.after(controls);
+      window.addEventListener("keydown", event => {
+        if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            params.has("heatStudy") || !/^[123]$/.test(event.key) || event.target.closest?.("input,select,textarea,[contenteditable]") ||
+            !window.GridWildHerePanel?.isImmersed()) return;
+        controls.children[Number(event.key) - 1].click();
+      });
+    }
     const surface = map.getContainer();
     function renderPoint() {
       coords.textContent = point.latitude.toFixed(5) + ", " + point.longitude.toFixed(5);
@@ -434,7 +509,7 @@
         if (!panel.hidden && !document.hidden) showElevation();
       }, 1000);
     }
-    if (pilot || national) {
+    if (pilot || national || compare) {
       window.addEventListener("load", async () => {
         const panel = await window.ensureGridWildHerePanelLoaded();
         if (panel && !panel.isImmersed()) document.getElementById("gwHudViewSwitch")?.click();

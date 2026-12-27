@@ -107,20 +107,43 @@ async function ensureGridWildHerePanelLoaded() {
   if (window.GridWildHerePanel) return window.GridWildHerePanel;
   // The loader sets async=false, so downloads overlap and execution stays in order.
   await Promise.all([
+    new URLSearchParams(window.location.search).get("weather3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-weather.js").catch(() => null),
+    ["off", "readings"].includes(new URLSearchParams(window.location.search).get("weather3d"))
+      ? null : loadGridWildScript("js/gw-here-weather-art.js").catch(() => null),
     loadGridWildScript("js/gw-here-world.js"),
     loadGridWildScript("js/gw-here-landscape.js"),
     new URLSearchParams(window.location.search).get("vegetation3d") === "off"
       ? null : loadGridWildScript("js/gw-here-vegetation.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("seasons3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-seasons.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("foliage3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-foliage.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("ambient3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-ambient.js").catch(() => null),
+    ["ambient3d","wildlife3d"].some(key => new URLSearchParams(window.location.search).get(key) === "off")
+      ? null : loadGridWildScript("js/gw-here-wildlife.js").catch(() => null),
     new URLSearchParams(window.location.search).get("water3d") === "off"
       ? null : loadGridWildScript("js/gw-here-water.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("ripples3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-ripples.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("streetscape3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-streetscape.js").catch(() => null),
     new URLSearchParams(window.location.search).get("terrain3d") === "off"
       ? null : loadGridWildScript("js/gw-here-terrain.js").catch(() => null),
     new URLSearchParams(window.location.search).get("relief3d") === "off"
       ? null : loadGridWildScript("js/gw-here-relief.js").catch(() => null),
     new URLSearchParams(window.location.search).get("atmosphere3d") === "off"
       ? null : loadGridWildScript("js/gw-here-atmosphere.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("aerial3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-aerial.js").catch(() => null),
     loadGridWildScript("js/gw-here-walk.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("grounding3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-grounding.js").catch(() => null),
+    loadGridWildScript("js/gw-here-framing.js").catch(() => null),
     loadGridWildScript("js/gw-here-distance.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("horizon3d") === "gpu"
+      ? loadGridWildScript("js/gw-here-horizon.js").catch(() => null) : null,
     new URLSearchParams(window.location.search).get("roads3d") === "off"
       ? null : loadGridWildScript("js/gw-here-roads.js").catch(() => null),
     loadGridWildScript("js/gw-here-navigation.js").catch(() => null),
@@ -128,6 +151,10 @@ async function ensureGridWildHerePanelLoaded() {
       ? null : loadGridWildScript("js/gw-here-obstructions.js").catch(() => null),
     new URLSearchParams(window.location.search).get("discovery3d") === "off"
       ? null : loadGridWildScript("js/gw-here-discovery.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("feedback3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-feedback.js").catch(() => null),
+    new URLSearchParams(window.location.search).get("moments3d") === "off"
+      ? null : loadGridWildScript("js/gw-here-moments.js").catch(() => null),
     loadGridWildScript("js/gw-here-interactions.js").catch(() => null),
     new URLSearchParams(window.location.search).get("layers3d") === "off"
       ? null : loadGridWildScript("js/gw-here-layers.js").catch(() => null),
@@ -137,11 +164,15 @@ async function ensureGridWildHerePanelLoaded() {
     new URLSearchParams(window.location.search).get("fieldmap3d") === "off"
       ? null : loadGridWildScript("js/gw-here-field-map.js").catch(() => null),
     // The character is optional. Here can still use its original marker offline.
+    new URLSearchParams(window.location.search).get("gait3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-gait.js").catch(() => null),
     loadGridWildScript("js/gw-here-character.js").catch(() => null),
     new URLSearchParams(window.location.search).get("presence3d") === "off"
       ? null : loadGridWildScript("js/gw-here-presence.js").catch(() => null),
     new URLSearchParams(window.location.search).get("labels3d") === "classic"
       ? null : loadGridWildScript("js/gw-here-labels.js").catch(() => null),
+    window.GridWildHeatStudy || new URLSearchParams(window.location.search).get("tiles3d") === "classic"
+      ? null : loadGridWildScript("js/gw-here-illuminated.js").catch(() => null),
     loadGridWildScript("js/gw-here-svg.js"),
     new URLSearchParams(window.location.search).get("here3d") !== "svg"
       ? loadGridWildScript("js/gw-here-webgl.js").catch(() => null)

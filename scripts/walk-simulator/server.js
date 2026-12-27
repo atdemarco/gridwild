@@ -57,7 +57,7 @@ function html(source) {
     .replace("<title>GridWild</title>", "<title>Simulated GPS · GridWild</title>")
     .replace(
       "</head>",
-      '<link rel="stylesheet" href="/walk.css"><script src="/walk.js"></script></head>'
+      '<link rel="stylesheet" href="/walk.css"><script src="/framing.js"></script><script src="/walk.js"></script></head>'
     )
     .replace(
       /<script src="js\/gw-(?:achievements|presence|observation-outbox|draft-backup|party-live|walk-prompt)\.js"><\/script>/g,
@@ -119,7 +119,7 @@ async function respond(req, res) {
     (req.headers.origin && req.headers.origin !== "http://" + host)
   )
     return res.writeHead(403).end();
-  const { pathname } = new URL(req.url, "http://" + host);
+  const { pathname, searchParams } = new URL(req.url, "http://" + host);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
   if (pathname.startsWith("/.netlify/functions/")) {
@@ -134,18 +134,25 @@ async function respond(req, res) {
   }
   if (!["GET", "HEAD"].includes(req.method)) return res.writeHead(405).end();
   if (pathname.startsWith("/map-data/")) return asset(req, res, pathname.slice("/map-data".length));
-  if (pathname === "/" || pathname === "/index.html") {
+  if (pathname === "/camera" || pathname === "/heat" || pathname === "/" || pathname === "/index.html") {
+    const ancestors = pathname === "/" && searchParams.has("lw") ? "'self'" : "'none'";
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+      "default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors " + ancestors + "; form-action 'none'; base-uri 'none'"
     );
     res.setHeader("Permissions-Policy", "geolocation=(), camera=(), microphone=()");
+    if (pathname === "/camera" || pathname === "/heat")
+      return res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+        .end(await fs.readFile(path.join(__dirname, pathname.slice(1) + ".html"), "utf8"));
+    let page = html(await fs.readFile(path.join(root, "index.html"), "utf8"));
+    if (searchParams.has("lw") && searchParams.has("heatStudy"))
+      page = page.replace("</head>", '<script src="/heat-study.js"></script></head>');
     return res
       .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-      .end(html(await fs.readFile(path.join(root, "index.html"), "utf8")));
+      .end(page);
   }
   const type = types[path.extname(pathname)];
-  const tool = pathname === "/walk.js" || pathname === "/walk.css";
+  const tool = ["/walk.js", "/walk.css", "/framing.js", "/heat-study.js"].includes(pathname);
   if (
     !type ||
     pathname.includes("..") ||
@@ -171,16 +178,18 @@ function createServer() {
 
 if (require.main === module) {
   const server = createServer();
+  const heat = process.argv.includes("--heat");
+  const port = heat ? 8893 : process.argv.includes("--camera") ? 8892 : 8891;
   server.on("error", (error) => {
     console.error(
       error.code === "EADDRINUSE"
-        ? "Port 8891 is already in use. Check the existing simulator."
+        ? "Port " + port + " is already in use. Check the existing simulator."
         : error.message
     );
     process.exitCode = 1;
   });
-  server.listen(8891, "127.0.0.1", () =>
-    console.log("GridWild walking simulator at http://localhost:8891/")
+  server.listen(port, "127.0.0.1", () =>
+    console.log("GridWild walking simulator at http://localhost:" + port + "/" + (heat ? "heat" : port === 8892 ? "camera" : ""))
   );
 }
 module.exports = { createServer };
