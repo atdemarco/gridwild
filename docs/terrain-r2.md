@@ -1,6 +1,14 @@
 # U.S. elevation for GridWild 3D
 
-Both the [one-metre pilot](https://assets.gridwild.com/terrain/pilot-m1-v1/coverage.json) and the original PNG pilot are in `gridwild-assets`. The nationwide release is pending. The planner is read-only, and the separate uploader cannot publish the national coverage index. No Worker or new Netlify function is needed.
+Both the [one-metre pilot](https://assets.gridwild.com/terrain/pilot-m1-v1/coverage.json) and the original PNG pilot are in `gridwild-assets`. The grouped nationwide upload passed R2 inventory verification on December 27, 2026. It contains 2,853,126 tiles in 715,147 groups totaling 17,795,008,385 bytes. The [national coverage index](https://assets.gridwild.com/terrain/us-m1-g2-v1/coverage.json) is published and verified through the CDN. The planner is read-only, and the separate uploader cannot publish the national coverage index. No Worker or new Netlify function is needed.
+
+Run `node scripts/test-terrain-pilot-browser.js --national` to sample the published release and check offline reuse. Run `node scripts/test-here-3d-browser.js --webgl --relief-tiles --groups --dem-us` for the integrated 3D views.
+
+## Local nationwide inspection
+
+Run `node scripts/walk-simulator/server.js` and open [Yosemite](http://localhost:8891/?terrainUS=1&sky=day&walkSite=yosemite), [Rock Creek](http://localhost:8891/?terrainUS=1&sky=day&walkSite=creek) or [San Francisco](http://localhost:8891/?terrainUS=1&sky=day&walkSite=sf). The simulator generates the index in memory from the national inventory and proxies read-only requests for covered groups to the existing CDN. No publication or account credentials are required.
+
+Expand **Sim. GPS · US** in full-screen 3D to check the elevation at the camera focus. Compare by switching **Detailed 3D terrain** off and on in Layer Controls. The preview uses a separate local cache and the same 12-group daily download limit. The three starting views together used ten groups in testing. Uncached sites may fall back to standard terrain after the limit. The `sky=day` option only changes lighting.
 
 ## National 2×2 layout
 

@@ -9,17 +9,28 @@
   // This script runs before GridWild starts. Only this page gets a synthetic
   // geolocation provider. Normal GPS handling, follow lock and geofences run as-is.
   const sites = new Map([
+    ["georgetown", { latitude: 38.907, longitude: -77.073 }],
     ["creek", { latitude: 38.9092, longitude: -77.0523 }],
     ["potomac", { latitude: 38.90164, longitude: -77.0605 }],
-    ["canal", { latitude: 38.9043, longitude: -77.06275 }]
+    ["canal", { latitude: 38.9043, longitude: -77.06275 }],
+    ["yosemite", { latitude: 37.7156, longitude: -119.6772 }],
+    ["sf", { latitude: 37.801, longitude: -122.418 }],
+    ["boulder", { latitude: 40, longitude: -105.3 }],
+    ["hawaii", { latitude: 19.82, longitude: -155.47 }],
+    ["adak", { latitude: 51.88, longitude: -176.65 }]
   ]);
-  const start = sites.get(new URL(location.href).searchParams.get("walkSite")) ||
+  const params = new URL(location.href).searchParams;
+  const start = sites.get(params.get("walkSite")) ||
     { latitude: 38.9263, longitude: -77.03704 };
   const point = { ...start, accuracy: 5 };
   // Optional synthetic terrain for this tab only. Never seed the real DEM cache.
-  const hills = new URL(location.href).searchParams.get("hills") === "1";
+  const national = params.get("terrainUS") === "1";
+  const pilot = !national && params.get("terrainPilot") === "1";
+  if (national) window.GridWildPreviewTerrain = "us";
+  if (pilot) window.GridWildPreviewTerrain = true;
+  const hills = !national && !pilot && params.get("hills") === "1";
   // Local visual comparisons only. Leave the system clock and GPS unchanged.
-  const previewSky = new URL(location.href).searchParams.get("sky");
+  const previewSky = params.get("sky");
   const skies = new Map([["day", 35], ["sunset", 1], ["twilight", -8], ["night", -25]]);
   if (skies.has(previewSky)) {
     window.GridWildPreviewSky = state => {
@@ -93,7 +104,7 @@
     dock.setAttribute("aria-label", "Walking simulator");
     dock.innerHTML = `
       <button id="walkToggle" aria-expanded="false" aria-controls="walkPanel">
-        <span class="walk-dot"></span>${hills ? "Sim. GPS + hills" : "Simulated GPS"}<span class="walk-caret" aria-hidden="true">⌃</span>
+        <span class="walk-dot"></span>${national ? "Sim. GPS · US" : pilot ? "Sim. GPS · DC pilot" : hills ? "Sim. GPS + hills" : "Simulated GPS"}<span class="walk-caret" aria-hidden="true">⌃</span>
       </button>
       <div id="walkPanel" hidden>
         <output id="walkCoords" aria-live="off"></output>
@@ -121,7 +132,7 @@
       </div>
       <div class="walk-row">
         <span id="walkHint">WASD · Arrows</span>
-        <button id="walkReset" hidden>Rabaut start</button>
+        <button id="walkReset" hidden>Back to start</button>
         <button id="walkPlace" aria-pressed="false" title="Place avatar on map">Place</button>
       </div>`;
     document.body.append(dock);
@@ -284,9 +295,10 @@
       }
     }
 
-    function assumesKeyboardFocus(target) {
+    function assumesKeyboardFocus(target, key) {
       return (
-        target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox],.gw-tool-wheel") ||
+        target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox]") ||
+        (target?.closest?.(".gw-tool-wheel") && !Object.hasOwn(directions, key)) ||
         document.querySelector(
           ".gw-sheet.is-open,.gw-quest-modal-backdrop,[aria-modal=true]:not([hidden])"
         )
@@ -301,16 +313,16 @@
           expand(false);
           return;
         }
+        const key = event.key.toLowerCase();
         if (
           event.ctrlKey ||
           event.altKey ||
           event.metaKey ||
           event.shiftKey ||
           event.isComposing ||
-          assumesKeyboardFocus(event.target)
+          assumesKeyboardFocus(event.target, key)
         )
           return;
-        const key = event.key.toLowerCase();
         const dir = arrows[key] || key;
         if (!Object.hasOwn(directions, dir)) return;
         event.preventDefault();
@@ -359,6 +371,17 @@
       button.oncontextmenu = (event) => event.preventDefault();
     }
 
+    // Panning to find a site releases GPS lock. Start following the placed
+    // explorer again so a switch to 3D doesn't leave the camera behind.
+    function followPoint(zoom) {
+      map.stop();
+      map.setView([point.latitude, point.longitude], zoom, { animate: false });
+      window.enableLocationLock?.({ zoom, recenterNow: false });
+      // The lock checkbox restores the usual walking zoom when re-enabled.
+      if (window.__gwState?.lockToLocation) window.__gwState.lockZoom = zoom;
+      emit();
+    }
+
     place.onclick = () => {
       release();
       setPlacement(!placing);
@@ -373,7 +396,7 @@
         point.latitude = target.lat;
         point.longitude = target.lng;
         setPlacement(false);
-        emit();
+        followPoint(map.getZoom());
       },
       true
     );
@@ -385,11 +408,7 @@
       Object.assign(point, start);
       point.accuracy = 5;
       byId("walkAccuracy").value = "5";
-      map.stop();
-      map.setView([point.latitude, point.longitude], 19, { animate: false });
-      window.enableLocationLock?.({ zoom: 19, recenterNow: false });
-      emit();
-      renderPoint();
+      followPoint(19);
     };
     byId("walkReset").onclick = reset;
     for (const id of ["btnCamera", "btnCommunity", "cameraInput"]) {
@@ -400,5 +419,26 @@
       }
     }
     reset();
+    if (national) {
+      const status = document.createElement("output");
+      coords.after(status);
+      const showElevation = () => {
+        const elevation = window.GridWildHerePanel?.getVistaScene()?.world?.elevation;
+        const message = elevation?.detailed && Number.isFinite(elevation.baseM)
+          ? "US terrain · " + Math.round(elevation.baseM) + " m"
+          : "Standard terrain";
+        if (status.textContent !== message) status.textContent = message;
+      };
+      toggle.addEventListener("click", showElevation);
+      window.setInterval(() => {
+        if (!panel.hidden && !document.hidden) showElevation();
+      }, 1000);
+    }
+    if (pilot || national) {
+      window.addEventListener("load", async () => {
+        const panel = await window.ensureGridWildHerePanelLoaded();
+        if (panel && !panel.isImmersed()) document.getElementById("gwHudViewSwitch")?.click();
+      }, { once: true });
+    }
   }
 })();

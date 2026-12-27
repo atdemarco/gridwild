@@ -6,9 +6,10 @@ const { chromium } = require("playwright-core");
 const { sites, CDN } = require("./terrain-release");
 const { plan, groupAddress } = require("../js/gw-here-relief");
 async function main() {
-  const grouped = process.argv.includes("--groups");
+  const national = process.argv.includes("--national");
+  const grouped = national || process.argv.includes("--groups");
   const metres = grouped || process.argv.includes("--metres");
-  const prefix = grouped
+  const prefix = national ? "terrain/us-m1-g2-v1/" : grouped
     ? "terrain/pilot-m1-g2-v1/"
     : metres
       ? "terrain/pilot-m1-v1/"
@@ -28,7 +29,10 @@ async function main() {
     headless: true
   });
   try {
-    for (const [name, lat, lon] of sites) {
+    const locations = national
+      ? [...sites, ["Yosemite", 37.7156, -119.6772], ["San Francisco", 37.801, -122.418]]
+      : sites;
+    for (const [name, lat, lon] of locations) {
       const context = await browser.newContext({
         isMobile: true,
         viewport: { width: 390, height: 844 }

@@ -8,9 +8,11 @@ module.exports = async function checkTiles(page) {
   const metres = grouped || process.argv.includes("--metres");
   const version = grouped ? "-m1-g2-v1" : metres ? "-m1-v1" : "-v1";
   const cacheName = "gw-relief" + version;
-  const cdn = "https://assets.gridwild.com/terrain/pilot" + version + "/";
+  const national = process.argv.includes("--dem-us");
+  if (national) assert(grouped, "Use --groups with --dem-us");
+  const cdn = "https://assets.gridwild.com/terrain/" + (national ? "us" : "pilot") + version + "/";
   const pilot = process.argv.includes("--dem-pilot");
-  const real = pilot || process.argv.includes("--dem-sample");
+  const real = national || pilot || process.argv.includes("--dem-sample");
   const png = Buffer.from(
     await page.evaluate(() => {
       const canvas = document.createElement("canvas");
@@ -35,7 +37,7 @@ module.exports = async function checkTiles(page) {
     const file = new URL(r.request().url()).pathname.split("/us" + version + "/")[1];
     if (file === "coverage.json") {
       indices++;
-      if (pilot && !missing) {
+      if ((national || pilot) && !missing) {
         const index = await fetch(cdn + "coverage.json");
         assert.ok(index.ok);
         return r.fulfill({ json: await index.json() });
@@ -53,9 +55,9 @@ module.exports = async function checkTiles(page) {
     requests++;
     let body = png;
     if (real) {
-      assert(!metres || pilot);
+      assert(!metres || pilot || national);
       const res = await fetch(
-        (pilot ? cdn : "https://s3.amazonaws.com/elevation-tiles-prod/") + file
+        (national || pilot ? cdn : "https://s3.amazonaws.com/elevation-tiles-prod/") + file
       );
       assert.ok(res.ok);
       body = Buffer.from(await res.arrayBuffer());
@@ -133,5 +135,5 @@ module.exports = async function checkTiles(page) {
   assert.equal(indices, 2);
   assert.equal(requests, previous);
   assert.equal(await page.evaluate(() => window.lastRelief.detailed), false);
-  console.log({ real, pilot, base, requests, offlineReload: true, missingRelease: true });
+  console.log({ real, pilot, national, base, requests, offlineReload: true, missingRelease: true });
 };

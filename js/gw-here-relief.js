@@ -9,9 +9,13 @@
     new URLSearchParams(window.location.search).get("relief3d") !== "png";
   const grouped =
     packed && new URLSearchParams(window.location.search).get("relief3d") !== "single";
-  const BASE =
-    "https://assets.gridwild.com/terrain/" +
-    (grouped ? "us-m1-g2-v1/" : packed ? "us-m1-v1/" : "us-v1/");
+  const preview = grouped && ["localhost", "127.0.0.1"].includes(window.location.hostname)
+    ? window.GridWildPreviewTerrain : null;
+  const pilot = preview === true;
+  const BASE = preview === "us"
+    ? window.location.origin + "/map-data/terrain/preview-us-m1-g2-v1/"
+    : "https://assets.gridwild.com/terrain/" +
+      (pilot ? "pilot-m1-g2-v1/" : grouped ? "us-m1-g2-v1/" : packed ? "us-m1-v1/" : "us-v1/");
   const INDEX = BASE + "coverage.json";
   function covered(rows, key) {
     const [z, x, y] = key.split("/").map(Number);
@@ -19,8 +23,9 @@
     for (let i = 0; i < spans.length; i += 2) if (x >= spans[i] && x <= spans[i + 1]) return true;
     return false;
   }
-  const CACHE = grouped ? "gw-relief-m1-g2-v1" : packed ? "gw-relief-m1-v1" : "gw-relief-v1",
-    KEY = "gw_relief_budget_v1";
+  const CACHE = preview === "us" ? "gw-relief-us-preview-m1-g2-v1"
+    : pilot ? "gw-relief-dc-pilot-m1-g2-v1" : grouped ? "gw-relief-m1-g2-v1" : packed ? "gw-relief-m1-v1" : "gw-relief-v1",
+    KEY = preview === "us" ? "gw_relief_us_preview_budget_v1" : "gw_relief_budget_v1";
   const MAX_BYTES = 256 * 1024,
     MAX_DAILY = 12;
   const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));

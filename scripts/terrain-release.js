@@ -103,6 +103,15 @@ function pilotIndex(release) {
         ? "terrain/pilot-m1-v1/"
         : "terrain/pilot-v1/"
   );
+  return indexBytes(release);
+}
+// Both local and public clients use the verified national inventory. The
+// pilot uploader remains restricted to pilot prefixes.
+function nationalCoverage() {
+  const release = inventory(true, true, true);
+  return { index: indexBytes(release, true), groups: release.groups };
+}
+function indexBytes(release, national = false) {
   return Buffer.from(
     JSON.stringify({
       version: 1,
@@ -111,7 +120,8 @@ function pilotIndex(release) {
       rows: release.rows,
       source: "Mapzen Terrain Tiles, AWS Open Data",
       attribution:
-        "USGS 3DEP, GMTED2010 and SRTM. NOAA ETOPO1. ArcticDEM from DigitalGlobe imagery with NSF support under awards 1043681, 1559691 and 1542736.",
+        "USGS 3DEP, GMTED2010 and SRTM. NOAA ETOPO1. ArcticDEM from DigitalGlobe imagery with NSF support under awards 1043681, 1559691 and 1542736." +
+        (national ? " Canadian data under the Open Government Licence – Canada. Mexico: INEGI, Continental relief, 2016. GridWild groups tiles and rounds elevations to the nearest metre." : ""),
       credits: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
     })
   );
@@ -222,6 +232,7 @@ module.exports = {
   inventory,
   tiles,
   pilotIndex,
+  nationalCoverage,
   validatePNG,
   heights,
   encodeHeights,

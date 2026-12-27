@@ -82,7 +82,30 @@ module.exports = async function checkHudSwitch(page, webgl) {
   await button.tap();
   await checkMap(false);
   await page.setViewportSize({ width: 320, height: 620 });
+  // A placement hundreds of metres from an unlocked map center must follow
+  // the new fix, even when the 3D camera can see only a fraction of that map.
+  await page.evaluate(() => {
+    window.pauseGridWildFollow();
+    window.map.setZoom(15, { animate: false });
+  });
+  await page.locator("#walkPlace").tap();
+  await page.touchscreen.tap(260, 225);
+  await page.waitForFunction(() => window.__gwState.lockToLocation &&
+    window.map.distance(window.map.getCenter(), window.__gwLastUserLocation) < 1);
+  assert.equal(await page.evaluate(() => window.__gwState.lockZoom), 15);
   await button.tap();
+  await checkMap(true);
+  await button.focus();
+  const start = await page.evaluate(() => window.GridWildHerePanel.getVistaScene().view.walk.point.ix);
+  await page.keyboard.down("d");
+  try {
+    await page.waitForFunction(ix => {
+      const { walk } = window.GridWildHerePanel.getVistaScene().view;
+      return walk.following && walk.point.ix > ix + 0.2 && walk.point.ix === walk.focus.ix;
+    }, start);
+  } finally {
+    await page.keyboard.up("d");
+  }
   await checkMap(true);
   await button.tap();
   await checkMap(false);

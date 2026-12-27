@@ -39,6 +39,17 @@ test("walk preview is isolated from the regular app and has no live account or w
     assert.equal((await get("/.netlify/functions/" + name, post)).status, 403, name);
   }
   assert.equal((await get("/map-data/previews/anything", post)).status, 405);
+  const preview = "/map-data/terrain/preview-us-m1-g2-v1/";
+  assert.equal((await get(preview + "coverage.json", post)).status, 405);
+  const coverage = await get(preview + "coverage.json");
+  assert.equal(coverage.status, 200);
+  assert.equal(coverage.headers.get("cache-control"), "no-store");
+  const terrain = await coverage.json();
+  assert.equal(terrain.format, "GWH1");
+  assert.equal(terrain.unitsPerMetre, 1);
+  assert.equal(terrain.groupSize, 2);
+  const { count } = require("../plan-terrain-r2");
+  assert.equal(count(terrain.rows[11]) + count(terrain.rows[13]), 2853126);
   for (const url of [
     "/.env",
     "/.git/config",
@@ -47,6 +58,11 @@ test("walk preview is isolated from the regular app and has no live account or w
     "/server.js",
     "/map-data/https://example.com",
     "/map-data/private/photos.jpg",
+    "/map-data/terrain/us-m1-g2-v1/coverage.json",
+    preview + "groups/13/0/0.bin",
+    preview + "groups/14/686/1584.bin",
+    preview + "private.json",
+    "/map-data/terrain/pilot-m1-g2-v1/private.json",
     "/map-data/previews/../../server.js"
   ])
     assert.equal((await get(url)).status, 404, url);

@@ -1637,7 +1637,10 @@
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = "Mapzen terrain sources and credits";
-      dialog.querySelector("p").append(" ", link);
+      const credits = document.createElement("p");
+      credits.textContent = "Elevations rounded to the nearest meter. USGS 3DEP, GMTED2010 and SRTM. NOAA ETOPO1. ArcticDEM from DigitalGlobe imagery with NSF support under awards 1043681, 1559691 and 1542736. Canadian data under the Open Government Licence – Canada. Mexican terrain from INEGI, Continental relief, 2016. ";
+      credits.append(link);
+      dialog.querySelector("p").after(credits);
     }
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
     document.body.appendChild(dialog);

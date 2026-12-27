@@ -65,10 +65,23 @@ function html(source) {
     );
 }
 
+let national;
 // The CDN's browser CORS list is limited to known ports. Read only public map
 // assets, keeping PMTiles byte ranges. Never proxy functions, cookies or credentials.
 async function asset(req, res, pathname) {
-  if (!/^\/(?:osm\/protomaps|previews)\/[\w./-]+$/.test(pathname) || pathname.includes(".."))
+  const pilot = /^\/terrain\/pilot-m1-g2-v1\/(?:coverage\.json|groups\/(?:11|13)\/\d+\/\d+\.bin)$/.test(pathname);
+  const preview = /^\/terrain\/preview-us-m1-g2-v1\/(?:coverage\.json|groups\/((?:11|13)\/\d{1,4}\/\d{1,4})\.bin)$/.exec(pathname);
+  if (preview) {
+    // Never request or publish the national index on the CDN during preview.
+    national ||= require("../terrain-release").nationalCoverage();
+    if (!preview[1]) {
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": national.index.length });
+      return res.end(national.index);
+    }
+    if (!require("../../js/gw-here-relief").covered(national.groups, preview[1]))
+      return res.writeHead(404).end();
+    pathname = "/terrain/us-m1-g2-v1/groups/" + preview[1] + ".bin";
+  } else if (!pilot && (!/^\/(?:osm\/protomaps|previews)\/[\w./-]+$/.test(pathname) || pathname.includes("..")))
     return res.writeHead(404).end();
   const headers = { "accept-encoding": "identity" };
   for (const key of ["range", "if-match", "if-none-match"]) {
