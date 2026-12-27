@@ -217,7 +217,16 @@ async function test() {
             world.cells.some((c) => c.selected || c.fog)
           )
             throw Error("Private geometry in thumbnail");
+          // Exercise both centerlines through the real SVG image decoder.
+          // The offline map has no tunnel or highlighted path of its own.
+          const roads = window.GridWildHereRoads.prepare(5)(p => ({ x: p.ix, y: p.iy }), "", 1);
+          const parts = [{ a: { ix: 5, iy: 10 }, b: { ix: 50, iy: 10 } }];
+          roads.add({ cls: "street", isTunnel: true }, "", parts, "M5 10L50 10", 0, false);
+          roads.add({ cls: "trail" }, "", parts, "M5 10L50 10", 0, true);
+          const markup = roads.render();
+          if (markup.match(/data-center/g)?.length !== 2) throw Error("Missing road centerlines");
           window.checkedVistaPreview = true;
+          return original(world, view, layer).replace("</svg>", markup + "</svg>");
         }
         return original(world, view, layer);
       };

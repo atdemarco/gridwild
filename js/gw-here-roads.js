@@ -161,7 +161,7 @@
       function add(feature, ref, parts, center, lift, highlight) {
         const group = '<g data-layer="osm-' + feature.cls + '"' + ref + '>';
         if (feature.isTunnel) {
-          tunnels += group + '<path data-center d="' + center +
+          tunnels += group + '<path data-center="" d="' + center +
             '" fill="none" stroke="#594c43" stroke-width="2.4" stroke-dasharray="3 2"/></g>';
         } else {
           const { type, width, fill: base } = style(feature, refine);
@@ -189,7 +189,7 @@
         }
         if (highlight) {
           hints += '<g data-layer="osm-' + feature.cls + '"' + ref + ' data-path-hint="" fill="none">' +
-            '<path data-center d="' + center + '" stroke="#162925" stroke-width="3"/>' +
+            '<path data-center="" d="' + center + '" stroke="#162925" stroke-width="3"/>' +
             '<path d="' + center + '" stroke="#ffedaa" stroke-width="1.5"/></g>';
         }
       }
