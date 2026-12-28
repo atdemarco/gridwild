@@ -40,7 +40,9 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void handleOnBackPressed() {
                 bridge.getWebView().evaluateJavascript(
-                    "(() => { const panel = document.querySelector('#gwAlertPreferences[open]'); " +
+                    "(() => { const detail = document.querySelector('#gwTripReplay .gw-trip-detail[open]'); " +
+                    "if (detail) { detail.querySelector('button').click(); return true; } " +
+                    "const panel = document.querySelector('#gwAlertPreferences[open],#gwTripReplay[open]'); " +
                     "if (panel) {panel.close(); return true;} const sheets = window.GridWildSheets; " +
                     "if (!sheets?.getOpen()) return false; sheets.closeAll(); return true; })()",
                     result -> {

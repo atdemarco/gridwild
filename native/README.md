@@ -1,7 +1,7 @@
 # GridWild for Android · Native 7B
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.7.2. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.7.3. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
 
 ## Native 7B field check

@@ -61,9 +61,10 @@
     }
     const p = points[a],
       q = points[a + 1];
-    if (t < p.time || !q || q.broken) return { ...p, gap: t !== p.time };
+    if (t < p.time || !q || q.broken) return { ...p, index: a, gap: t !== p.time };
     const f = clamp((t - p.time) / Math.max(1, q.time - p.time), 0, 1);
     return {
+      index: a,
       lat: p.lat + (q.lat - p.lat) * f,
       lng: p.lng + (q.lng - p.lng) * f,
       heading: p.heading + (((q.heading - p.heading + 540) % 360) - 180) * f
@@ -143,13 +144,14 @@
       if (renderer) {
         try {
           renderer.draw(host, { world, view });
-          return;
+          return { world, view };
         } catch {
           renderer.dispose();
           renderer = null;
         }
       }
       host.innerHTML = window.GridWildHereSvg.render(world, view);
+      return { world, view };
     }
     function ground() {
       if (!world || closed) return;
@@ -177,9 +179,9 @@
     root.innerHTML = `
       <header><strong>▶ REPLAY</strong><select aria-label="Follow walker" data-walker></select>
         <button data-view>2D</button><button data-close aria-label="Close replay">✕</button></header>
-      <main><div data-stage></div><div data-info><b></b><span></span></div></main>
+      <main><div data-stage></div><div data-trail></div><div data-info><b></b><span></span></div></main>
       <footer>
-        <div data-caption></div><div data-film></div>
+        <button data-caption disabled></button><div data-film></div>
         <div class="gw-trip-time"><time></time><input type="range" min="0" step="1" aria-label="Replay time"></div>
         <nav><button data-prev aria-label="Previous find">◀│</button><button data-play>▶ Play</button>
         <button data-next aria-label="Next find">│▶</button><select data-rate aria-label="Speed">
@@ -194,6 +196,7 @@
       bar = get("input"),
       play = get("[data-play]");
     const stage = get("[data-stage]");
+    const overlay = window.GridWildTripOverlay.create(root, pause);
     bar.max = end - start;
     let track,
       time = start,
@@ -203,7 +206,6 @@
       mode = "3d",
       scene,
       map,
-      marker,
       active = -2,
       closed = false;
     for (const id of tracks.keys()) {
@@ -221,6 +223,8 @@
       film.replaceChildren();
       const images = track.pictures;
       function picture(i, url) {
+        images[i].photo_medium_url = url;
+        overlay.photo(i, url);
         const img = new Image();
         img.loading = "lazy";
         img.alt = "";
@@ -234,13 +238,15 @@
         btn.title = clock.format(o.time) + " · " + (o.taxon || "Find");
         btn.onclick = () => seek(o.time, i);
         film.appendChild(btn);
-        if (o.photo_medium_url) picture(i, o.photo_medium_url);
+        const src = o.photo_medium_url || o.photo_square_url || o.photo_url;
+        if (src) picture(i, src);
       });
       finds.hydrate(images, picture, () => !closed && track.pictures === images);
       film.hidden = !images.length;
       reset();
     }
     function reset() {
+      overlay.clear();
       scene?.close();
       scene = null;
       map?.remove();
@@ -274,23 +280,6 @@
             flavor: "light"
           }) || options.baseLayer?.();
         base?.addTo(map);
-        const segments = [];
-        let segment;
-        for (const point of track.points) {
-          if (point.broken || !segment) {
-            segment = [];
-            segments.push(segment);
-          }
-          segment.push([point.lat, point.lng]);
-        }
-        window.L.polyline(segments, { color: "#99531a", weight: 5, opacity: 0.78 }).addTo(map);
-        marker = window.L.circleMarker([p.lat, p.lng], {
-          radius: 9,
-          color: "#332010",
-          weight: 3,
-          fillColor: "#ffda72",
-          fillOpacity: 1
-        }).addTo(map);
       }
       get("[data-view]").textContent = mode === "3d" ? "2D" : "3D";
       render();
@@ -310,12 +299,12 @@
             .slice(1, 3)
             .join(" · ") || Math.round(sample.tempC) + " °C"
         : "Weather unavailable";
+      let camera;
       if (map) {
         map.setView(loc, 17, { animate: false });
-        marker.setLatLng(loc);
       } else {
         try {
-          scene?.draw(loc, p.heading, time, sample, playing);
+          camera = scene?.draw(loc, p.heading, time, sample, playing);
         } catch (e) {
           console.warn("Replay switched to 2D", e);
           mode = "2d";
@@ -323,6 +312,7 @@
           return;
         }
       }
+      if (map || camera) overlay.draw(track, time, p, map, camera);
       bar.value = time - start;
       get("time").textContent = clock.format(time);
       const list = track.pictures;
@@ -331,6 +321,7 @@
         film.children[active]?.removeAttribute("aria-current");
         active = i;
         const item = film.children[i];
+        get("[data-caption]").disabled = !item;
         get("[data-caption]").textContent = item
           ? i +
             1 +
@@ -339,7 +330,8 @@
             " · " +
             (list[i].taxon || "Find") +
             " · " +
-            clock.format(list[i].time)
+            clock.format(list[i].time) +
+            "  ›"
           : list.length + " recorded finds";
         if (item) {
           item.setAttribute("aria-current", "true");
@@ -382,6 +374,9 @@
       frame = requestAnimationFrame(tick);
     };
     bar.oninput = () => seek(start + Number(bar.value));
+    get("[data-caption]").onclick = () => {
+      if (track.pictures[active]) overlay.inspect(track.pictures[active]);
+    };
     get("[data-prev]").onclick = () => {
       const i = active - (time === track.pictures[active]?.time ? 1 : 0);
       if (i >= 0) seek(track.pictures[i].time, i);
@@ -407,6 +402,7 @@
     root.onclose = () => {
       closed = true;
       pause();
+      overlay.clear();
       resize.disconnect();
       scene?.close();
       map?.remove();

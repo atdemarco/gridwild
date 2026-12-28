@@ -2,6 +2,8 @@ package com.gridwild.app;
 
 import android.content.Intent;
 import android.net.Uri;
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsIntent;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -24,6 +26,30 @@ public class GridWildLinks extends Plugin {
         data.put("url", intent.getDataString());
         intent.setData(null);
         notifyListeners("opened", data, true);
+    }
+
+    // Keep third-party pages in the browser process, outside Capacitor's WebView.
+    @PluginMethod public void openObservation(PluginCall call) {
+        String id = call.getString("id", "");
+        if (!id.matches("[1-9][0-9]{0,18}")) {
+            call.reject("Invalid observation ID.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                String browser = CustomTabsClient.getPackageName(getActivity(), null);
+                if (browser == null) {
+                    call.reject("No browser tab available.");
+                    return;
+                }
+                CustomTabsIntent tab = new CustomTabsIntent.Builder().setShowTitle(true).build();
+                tab.intent.setPackage(browser);
+                tab.launchUrl(getActivity(), Uri.parse("https://www.inaturalist.org/observations/" + id));
+                call.resolve();
+            } catch (RuntimeException e) {
+                call.reject("Could not open this observation.");
+            }
+        });
     }
 
     @PluginMethod public void share(PluginCall call) {

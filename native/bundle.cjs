@@ -9,7 +9,7 @@ const adapters = ["regions.js","uploads.js","backups.js","push.js","notification
 function publicFiles() {
   const paths = execFileSync("git", ["ls-files", "-z", "--", "js", "css", "vendor",
     "assets/genuscodex", "assets/offline-id/v1"], { cwd: root, encoding: "utf8" });
-  const files = new Set(["index.html", "js/gw-trip-finds.js", "js/gw-trip-replay.js", "js/gw-location-repair.js", ...adapters, "manifest.webmanifest", "favicon.ico",
+  const files = new Set(["index.html", "js/gw-trip-finds.js", "js/gw-trip-replay.js", "js/gw-trip-overlay.js", "js/gw-location-repair.js", ...adapters, "manifest.webmanifest", "favicon.ico",
     "assets/gridwild-icon.svg", "assets/playable_taxonomy/playable_taxon_profiles.json",
     "assets/playable_taxonomy/generated_playable_taxa_manifest.json",
     "assets/playable_taxonomy/scored_playable_taxa_manifest.json"]);
