@@ -23,6 +23,11 @@ public final class WalkService extends Service implements LocationListener {
     // of Android intents, notifications, snapshots and persistent storage.
     private static String pendingSession;
     private static boolean pendingMarker;
+    private static String pendingOwner, pendingSource;
+
+    static boolean pendingParty(String owner, String source) {
+        return pending != null && owner.equals(pendingOwner) && source.equals(pendingSource);
+    }
     static WalkService running;
     static Runnable onChange;
     static volatile boolean paused = true;
@@ -60,6 +65,8 @@ public final class WalkService extends Service implements LocationListener {
         pending = UUID.randomUUID().toString();
         pendingSession = "party".equals(kind) ? session : "";
         pendingMarker = marker;
+        pendingOwner = owner;
+        pendingSource = "party".equals(kind) ? source : null;
         try {
             ContextCompat.startForegroundService(context, new Intent(context, WalkService.class)
                 .putExtra("id",pending).putExtra("owner",owner).putExtra("kind",kind)

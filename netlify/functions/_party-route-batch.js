@@ -26,14 +26,19 @@ async function saveBatch(db, body, now = Date.now(), account = false) {
     if (error) throw error;
     return { closed: true };
   }
-  if (!player || !partyId || !Array.isArray(points) || !points.length || points.length > 100)
+  // The HUD can drain its whole bounded outbox. Keep locked-phone transfers
+  // small, including their receipts, and never publish a HUD replay as live.
+  const hud = body.hud_batch === true && !walk;
+  const limit = hud ? 1200 : 100;
+  if (!player || !partyId || !Array.isArray(points) || !points.length || points.length > limit)
     throw httpError(400, "Invalid route batch.");
   const times = new Set();
   for (const p of points) {
     if (!Number.isSafeInteger(p?.time) || p.time <= 0 || p.time > now + 60000 ||
         times.has(p.time) || !Number.isFinite(p.lat) || Math.abs(p.lat) > 90 ||
         !Number.isFinite(p.lng) || Math.abs(p.lng) > 180 ||
-        !Number.isFinite(p.accuracy) || p.accuracy <= 0 || p.accuracy > 60)
+        (!(hud && p.accuracy === null) &&
+          (!Number.isFinite(p.accuracy) || p.accuracy <= 0 || p.accuracy > 60)))
       throw httpError(400, "Invalid route point.");
     times.add(p.time);
   }

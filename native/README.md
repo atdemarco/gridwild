@@ -1,7 +1,7 @@
 # GridWild for Android · Native 6
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.6.1. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.6.2. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
 
 ## Install and check
@@ -165,6 +165,26 @@ Without new samples or internet, local tracking can continue to its deadline.
 There is no stationary status poll. Check a hidden player, a blocked viewer
 and a quest-only walk separately. To roll back markers, omit the party ID
 from the nearby query and leave the batch endpoint in place.
+
+## Native 6D · Finish and recover a route
+
+The HUD can send up to 1,200 queued fixes for one party in a single write.
+Android continues to transfer up to 100 at a time with the screen locked.
+Historical phone fixes still require a membership and time check before
+upload. Ending or leaving a party is a separate server operation.
+
+1. Take a walk with two accounts. Lock one phone and finish on it immediately
+   after unlocking. Check the final turn in the recap and the sync status in
+   Party. Finish only stops the matching party walk.
+2. As host, lose connectivity before finishing. Check Party for pending work.
+   Reconnect and verify automatic recovery or tap Retry. An acknowledged point
+   should appear only once, even when the response to the first write was lost.
+3. As a member, Leave tries the final save once. If the save fails but Leave
+   succeeds, the warning is retained on this phone. Lost membership prevents
+   retry. If Leave itself fails, try Leave again after reconnecting.
+
+Finish status is local to the signed-in player on this device. It tracks the
+route and party end queues separately from observation and photo uploads.
 
 ## Local alert field test
 

@@ -186,10 +186,21 @@ async function phone(browser, me, oldEnd = false) {
     assert.ok(members.has("cain"));
     await c.evaluate(() => {
       window.approve = true;
+      localStorage.setItem("gw_party_route_outbox_v1",JSON.stringify([{
+        id:"tail",party_id:"walk",route_owner:"cain",from_hud:true,
+        lat:38,lng:-77,created_at:new Date().toISOString(),accuracy_meters:8
+      }]));
+      window.failedWrites=0;
+      GridWildAPI.syncBackgroundPartyRoute=async()=>{window.failedWrites++;throw Error("lost signal");};
       document.querySelector("#gwActivePartyEndBtn").click();
     });
     await c.waitForSelector('[data-party-panel="live"] .gw-party-join-btn');
     assert.equal(active.cain, null);
+    assert.equal(await c.evaluate(()=>window.failedWrites),1);
+    assert.match(await c.textContent(".gw-party-toast"),/points may have been lost/);
+    assert.match(await c.textContent("#gwLegacyPartyUI [data-route-status]"),/points may have been lost/);
+    assert.equal(await c.locator("[data-route-retry]").count(),0);
+    assert.equal(await c.evaluate(()=>GridWildParty.partyRouteSyncStatus("walk").pending),0);
     assert.ok(!members.has("cain"));
     await a.evaluate(() => poll());
     assert.equal(await a.textContent("#gwPartyCoverMemberCount"), "1 joined");
@@ -228,6 +239,29 @@ async function phone(browser, me, oldEnd = false) {
     await a.evaluate(() => GridWildPartyLive.loadParty({ forceNearby: true, forceHistory: true }));
     await a.waitForSelector(action, { state: "detached" });
     assert.equal(active.adam, null);
+    await a.evaluate(() => {
+      localStorage.setItem("gw_party_route_outbox_v1",JSON.stringify([{
+        id:"host-tail",party_id:"walk",route_owner:"adam",from_hud:true,
+        lat:38,lng:-77,created_at:new Date().toISOString(),accuracy_meters:8
+      }]));
+      GridWildParty.rememberPartySnapshot({
+        party:{id:"walk",created_by:"adam",status:"ended",name:"Test walk",created_at:new Date().toISOString()},
+        route:[]
+      });
+      GridWildAPI.syncBackgroundPartyRoute=async(owner,id,points)=>({
+        processed:points.length,through:points.at(-1).time,
+        accepted:points.map(p=>({time:p.time,id:"confirmed"}))
+      });
+      GridWildPartyLive.refreshPartySheet();
+      GridWildParty.openPartyRecap("walk");
+    });
+    const recap=a.locator(".gw-party-recap [data-route-status]");
+    assert.match(await recap.textContent(), /1 route point pending/);
+    await recap.locator("[data-route-retry]").tap();
+    await a.waitForFunction(()=>document.querySelector(".gw-party-recap [data-route-status]")?.textContent.includes("Route synced"));
+    assert.match(await a.textContent("#gwLegacyPartyUI [data-route-status]"),/Route synced/);
+    assert.equal(await a.evaluate(()=>GridWildParty.loadPartyRoutes().walk.length),1);
+    console.log("Leave with a failed save, Party status, recap retry and route recovery passed.");
     assert.deepEqual(errors, []);
     console.log(
       "Older rejected End cleared, existing membership recovered and ended party dropped."

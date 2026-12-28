@@ -97,6 +97,20 @@ public final class WalkPlugin extends Plugin {
 
     @PluginMethod public void stop(PluginCall call) {
         getActivity().runOnUiThread(() -> {
+            // A party finish must not interrupt a quest or another player's walk.
+            String source = call.getString("source","");
+            if (!source.isEmpty()) {
+                String owner = call.getString("owner","");
+                WalkService running = WalkService.running;
+                boolean matching = running != null && "party".equals(running.kind) &&
+                    owner.equals(running.owner) && source.equals(running.source);
+                boolean requesting = starting != null && "party".equals(starting.getString("kind")) &&
+                    owner.equals(starting.getString("owner")) && source.equals(starting.getString("source"));
+                if (!matching && !requesting && !WalkService.pendingParty(owner,source)) {
+                    call.resolve();
+                    return;
+                }
+            }
             PluginCall pending = starting;
             starting = null;
             if (pending != null) pending.reject("Walk canceled.");

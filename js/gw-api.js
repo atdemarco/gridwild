@@ -643,7 +643,7 @@ window.GridWildAPI = {
   async syncBackgroundPartyRoute(owner, partyId, points) {
     if (!owner || owner !== this.getPlayerId()) throw Error("The active player changed.");
     return postFunction("add-party-route-point", {
-      player_id: owner, party_id: partyId, background_points: points
+      player_id: owner, party_id: partyId, background_points: points, hud_batch: true
     });
   },
 

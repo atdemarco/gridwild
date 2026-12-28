@@ -26,9 +26,9 @@
   const PARTY_ROUTE_OUTBOX_KEY = "gw_party_route_outbox_v1";
   const PARTY_ROUTE_OUTBOX_LIMIT = 1200;
   const PARTY_ROUTE_RETRY_MS = 15000;
-  const PARTY_ROUTE_FLUSH_BATCH = 80;
   const PARTY_END_OUTBOX_KEY = "gw_party_end_outbox_v1";
   const PARTY_END_RETRY_MS = 20000;
+  const finishInProgress = new Set();
 
   let partyLayer = null;
   let partyMapLayers = null;
@@ -361,7 +361,7 @@
   async function exitParty(id) {
     if (leadsParty(id)) return endParty(id);
     const confirm = window.GridWildQuests?.openQuestConfirmDialog;
-    const message = "You’ll leave this party. Everyone else can keep exploring together.";
+    const message = "Everyone else can keep exploring. If the last route save fails, you’ll still leave and unsaved points may be lost.";
     const ok = confirm
       ? await confirm({
           title: "Leave Party?",
@@ -1175,7 +1175,7 @@
 
   function recordPartyPosition(lat, lng, accuracyMeters, options = {}) {
     const partyId = options.partyId || getActivePartyId();
-    if (!partyId) return;
+    if (!partyId || finishInProgress.has(partyId) || window.__gwState?.partyEndingById?.[partyId]) return;
 
     const latNum = Number(lat);
     const lngNum = Number(lng);
@@ -1228,6 +1228,8 @@
     const createdAt = new Date(now).toISOString();
     const queued = enqueuePartyRoutePoint({
       party_id: partyId,
+      route_owner: window.GridWildAPI?.getPlayerId?.() || null,
+      from_hud: true,
       lat: latNum,
       lng: lngNum,
       accuracy_meters: Number.isFinite(acc) ? acc : null,
@@ -1555,14 +1557,10 @@
       if (!ok) return false;
     }
 
+    if (actor !== window.GridWildAPI.getPlayerId() || !leadsParty(id) || partyIsEnding(id)) return false;
+    if (getActivePartyId() === id) recordLatestPartyRoutePoint(id);
     setPartyEnding(id, true);
-    recordLatestPartyRoutePoint(id);
-    const pendingBefore = partyRouteSyncStatus(id).pending;
-    if (pendingBefore) toast("Saving party route...");
-
-    await flushPartyRouteOutbox({ partyId: id }).catch((err) => {
-      console.warn("Could not flush party route before ending:", err);
-    });
+    const saved = await finishRoute(id, actor);
 
     if (actor !== window.GridWildAPI.getPlayerId() || !leadsParty(id)) {
       setPartyEnding(id, false);
@@ -1571,6 +1569,7 @@
     try {
       await window.GridWildAPI.endParty(id);
     } catch (err) {
+      if (actor !== window.GridWildAPI.getPlayerId()) return false;
       console.error("DB end failed:", err);
       if (rejectPartyEnd(id, err)) return false;
       queuePartyEnd(id, err);
@@ -1582,7 +1581,8 @@
       toast("Party end queued; will retry");
       return true;
     }
-    await finishEndedPartyLocally(id, "Online party ended", { openRecap: true });
+    if (actor !== window.GridWildAPI.getPlayerId()) return true;
+    await finishEndedPartyLocally(id, saved ? "Party ended" : "Party ended. Check route sync in the recap.", { openRecap: true });
     return true;
   }
 
@@ -1901,7 +1901,8 @@
     return {
       id: String(row.id || `route_outbox_${partyId}_${shortRouteId()}`),
       route_owner: row.route_owner || null,
-      native_batch: row.native_batch === true,
+      // Ownerless entries from older releases were recorded in the HUD.
+      from_hud: row.from_hud === true || !row.route_owner,
       party_id: partyId,
       lat,
       lng,
@@ -1985,7 +1986,6 @@
           id,
           party_id: source,
           route_owner: player,
-          native_batch: fix.route === "pending",
           lat,
           lng,
           accuracy_meters: accuracy,
@@ -2008,7 +2008,9 @@
       window.__gwState.partyRoute = mergeRouteRowsWithOutbox(window.__gwState.partyRoute, current);
       refreshMapBeacon();
     }
-    schedulePartyRouteOutboxFlush(0);
+    // Give Android's consecutive 200-fix imports a chance to share one write.
+    // End and Leave still flush synchronously without waiting for this timer.
+    schedulePartyRouteOutboxFlush(350);
     return true;
   }
 
@@ -2026,7 +2028,7 @@
 
   function partyRouteSyncLabel(partyId) {
     const status = partyRouteSyncStatus(partyId);
-    if (status.syncing && status.pending) return `Saving route (${status.pending} queued)`;
+    if (status.syncing && status.pending) return `Saving route (${status.pending} point${status.pending === 1 ? "" : "s"})`;
     if (status.pending && status.lastError) return `Route retrying (${status.pending} queued)`;
     if (status.pending) return `Route queued (${status.pending})`;
     return "Route saved";
@@ -2039,11 +2041,6 @@
     rows.push(normalized);
     savePartyRouteOutbox(rows);
     return normalized;
-  }
-
-  function removePartyRouteOutboxRow(id) {
-    if (!id) return;
-    savePartyRouteOutbox(loadPartyRouteOutbox().filter((row) => row.id !== id));
   }
 
   function updatePartyRouteOutboxRow(id, patch = {}) {
@@ -2096,152 +2093,121 @@
     );
   }
 
-  function replaceQueuedPartyRoutePoint(outboxRow, point) {
-    if (!outboxRow || !point) return;
-    window.__gwState = window.__gwState || {};
-    const route = Array.isArray(window.__gwState.partyRoute) ? window.__gwState.partyRoute : [];
-    window.__gwState.partyRoute = route;
-
-    const idx = route.findIndex(
-      (row) =>
-        row?._route_outbox_id === outboxRow.id ||
-        (outboxRow.optimistic_id && row?.id === outboxRow.optimistic_id)
-    );
-    const nextPoint = {
-      ...point,
-      cell_key: point.cell_key || outboxRow.cell_key || null,
-      uncertain_gap_after: outboxRow.uncertain_gap_after === true,
-      uncertain_gap_reason: outboxRow.uncertain_gap_reason || null,
-      uncertain_gap_distance_m: outboxRow.uncertain_gap_distance_m || null,
-      _optimistic: false
-    };
-
-    if (idx >= 0) {
-      route[idx] = nextPoint;
-    } else if (
-      String(window.__gwState.partyRoutePartyId || "") === String(outboxRow.party_id) &&
-      !route.some((row) => row?.id && point?.id && row.id === point.id)
-    ) {
-      route.push(nextPoint);
-    }
-  }
-
-  async function recoverNativeBatch(row, candidates, checkedParties) {
-    const pending = new Set(partyRouteOutboxRows(row.party_id).map(p => p.id));
-    const batch = candidates.filter(p => p.native_batch && p.route_owner === row.route_owner &&
-      p.party_id === row.party_id && pending.has(p.id));
-    let receipt = { accepted: [] };
-    try {
-      // Keep the existing HUD preflight for points recorded during an outage.
-      if (!checkedParties.has(row.party_id))
-        checkedParties.set(row.party_id, await window.GridWildAPI.getParty(row.party_id));
-      const { party, members } = checkedParties.get(row.party_id);
-      if (party?.id !== row.party_id) throw Error("Party unavailable");
-      const end = Date.parse(party.ended_at);
-      if (party.status === "ended" && !Number.isFinite(end)) throw Error("Waiting for party end time");
-      const member = members?.find(m => m.player_id === row.route_owner && m.party_id === row.party_id);
-      const start = Math.max(Date.parse(party.starts_at || party.created_at) || 0, Date.parse(member?.joined_at) || 0);
-      const points = batch.map(p => ({
-        lat: p.lat, lng: p.lng, accuracy: p.accuracy_meters, time: Date.parse(p.created_at)
-      })).filter(p => p.time >= start && (!Number.isFinite(end) || p.time <= end));
-      if (points.length && (!Array.isArray(members) || member)) {
-        receipt = await window.GridWildAPI.syncBackgroundPartyRoute(row.route_owner, row.party_id, points);
-        if (receipt?.processed !== points.length || receipt.through !== points[points.length-1].time ||
-            !Array.isArray(receipt.accepted)) throw Error("Waiting for party sync confirmation");
-      }
-    } catch (error) {
-      // A departed member cannot send more points. Keep transient failures queued.
-      if (error.status !== 403 || !/Join this party/i.test(error.message)) throw error;
-      receipt = { accepted: [] };
-    }
+  // The HTTP receipt identifies committed fixes by capture millisecond. Merge
+  // in one pass so a long offline walk doesn't repeatedly redraw the route.
+  function applyRouteReceipt(owner, partyId, batch, accepted) {
     const ids = new Set(batch.map(p => p.id));
     savePartyRouteOutbox(loadPartyRouteOutbox().filter(p => !ids.has(p.id)));
     const state = window.__gwState;
-    if (row.route_owner === window.GridWildAPI.getPlayerId() && state?.partyRoutePartyId === row.party_id) {
-      const accepted = new Map(receipt.accepted.map(p => [p.time, p.id]));
-      state.partyRoute = (state.partyRoute || []).filter(p => !ids.has(p._route_outbox_id));
-      for (const p of batch) {
-        const id = accepted.get(Date.parse(p.created_at));
-        if (id) replaceQueuedPartyRoutePoint(p, { id, party_id: p.party_id, player_id: p.route_owner,
-          lat: p.lat, lng: p.lng, accuracy_meters: p.accuracy_meters, created_at: p.created_at });
-      }
-      state.partyRoute.sort((a,b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    if (owner !== window.GridWildAPI.getPlayerId()) return;
+    if (!accepted) noteFinish(partyId, "lost");
+    const snapshot = state?.partySnapshotsById?.[partyId];
+    if (!snapshot && state?.partyRoutePartyId !== partyId) return;
+    const optimistic = new Set(batch.map(p => p.optimistic_id).filter(Boolean));
+    const live = state.partyRoutePartyId === partyId;
+    const route = ((live ? state.partyRoute : snapshot.route) || []).filter(p =>
+      !ids.has(p._route_outbox_id) && !optimistic.has(p.id));
+    const existing = new Set(route.map(p => p.id));
+    for (const p of batch) {
+      const id = accepted?.get(Date.parse(p.created_at));
+      if (!id || existing.has(id)) continue;
+      existing.add(id);
+      route.push({
+        id, party_id: partyId, player_id: owner,
+        lat: p.lat, lng: p.lng, accuracy_meters: p.accuracy_meters, created_at: p.created_at,
+        cell_key: p.cell_key, uncertain_gap_after: p.uncertain_gap_after,
+        uncertain_gap_reason: p.uncertain_gap_reason, uncertain_gap_distance_m: p.uncertain_gap_distance_m,
+        _optimistic: false
+      });
     }
-    return ids;
+    route.sort((a,b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    if (live) state.partyRoute = route;
+    if (snapshot) snapshot.route = route;
+    const map = document.getElementById?.("gwPartyRecapMap_" + partyId);
+    if (map) {
+      const distance = map.closest(".gw-party-recap")?.querySelector("[data-route-distance]");
+      if (distance) distance.textContent = formatDistance(getRouteDistanceMeters(loadPartyRoutes()[partyId] || []));
+      drawPartyRecapMap(partyId);
+    }
+  }
+
+  async function sendQueuedRoute(owner, partyId, batch) {
+    let start = 0, end = Infinity;
+    const accepted = new Map();
+    try {
+      // Recheck historical phone fixes before sending any coordinates. Normal
+      // foreground points only need the membership check in the write itself.
+      if (batch.some(p => !p.from_hud)) {
+        const { party, members } = await window.GridWildAPI.getParty(partyId);
+        if (party?.id !== partyId || !Array.isArray(members)) throw Error("Party unavailable");
+        const member = members.find(m => m.player_id === owner && m.party_id === partyId);
+        if (!member) return null;
+        start = Math.max(Date.parse(party.starts_at || party.created_at) || 0, Date.parse(member.joined_at) || 0);
+        if (party.ended_at) end = Date.parse(party.ended_at);
+        if (party.status === "ended" && !Number.isFinite(end)) throw Error("Waiting for party end time");
+      }
+      const byTime = new Map();
+      for (const p of batch) {
+        const time = Date.parse(p.created_at);
+        if (time < start || time > end || byTime.has(time)) continue;
+        byTime.set(time, {time, lat: p.lat, lng: p.lng, accuracy: p.accuracy_meters || null});
+      }
+      if (byTime.size) {
+        if (owner !== window.GridWildAPI.getPlayerId()) throw Error("The active player changed.");
+        const points = Array.from(byTime.values());
+        const receipt = await window.GridWildAPI.syncBackgroundPartyRoute(owner, partyId, points);
+        if (receipt?.processed !== points.length || receipt.through !== points[points.length-1].time ||
+            !Array.isArray(receipt.accepted)) throw Error("Waiting for party sync confirmation");
+        for (const item of receipt.accepted) {
+          if (!item?.id || !byTime.has(item.time) || accepted.has(item.time))
+            throw Error("Invalid party route receipt");
+          accepted.set(item.time, item.id);
+        }
+      }
+    } catch (error) {
+      // Membership loss is terminal. Keep uncertain or transient failures queued.
+      if (error.status !== 403 || !/Join this party/i.test(error.message)) throw error;
+      return null;
+    }
+    return accepted;
   }
 
   async function flushPartyRouteOutbox(options = {}) {
-    if (partyRouteFlushPromise) return partyRouteFlushPromise;
+    const partyId = options.partyId ? String(options.partyId) : "";
+    const owner = window.GridWildAPI?.getPlayerId?.();
+    if (partyRouteFlushPromise) {
+      const result = await partyRouteFlushPromise;
+      // End/Leave can capture the final point while a previous write is in flight.
+      if (partyId && !result.failed && owner === window.GridWildAPI?.getPlayerId?.() &&
+          partyRouteOutboxRows(partyId).length) return flushPartyRouteOutbox(options);
+      return result;
+    }
 
     partyRouteFlushPromise = (async () => {
-      const partyId = options.partyId ? String(options.partyId) : "";
-      if (!window.GridWildAPI?.addPartyRoutePoint) {
+      if (!owner || !window.GridWildAPI?.syncBackgroundPartyRoute)
         return { synced: 0, failed: 0, pending: partyRouteOutboxRows(partyId).length };
+
+      let synced = 0, failed = 0;
+      const groups = new Map();
+      for (const row of partyRouteOutboxRows(partyId)) {
+        if (!groups.has(row.party_id)) groups.set(row.party_id, []);
+        groups.get(row.party_id).push(row);
       }
-
-      let synced = 0;
-      let failed = 0;
-      const candidates = partyRouteOutboxRows(partyId).slice(0, PARTY_ROUTE_FLUSH_BATCH);
-      const checkedParties = new Map();
-      const recovered = new Set();
-
-      for (const row of candidates) {
-        if (recovered.has(row.id)) continue;
-        if (row.route_owner && row.route_owner !== window.GridWildAPI.getPlayerId()) break;
-        if (!loadPartyRouteOutbox().some((candidate) => candidate.id === row.id)) continue;
-        updatePartyRouteOutboxRow(row.id, {
-          attempts: row.attempts + 1,
-          last_attempt_at: nowISO()
-        });
-
+      for (const [id, batch] of groups) {
+        if (owner !== window.GridWildAPI.getPlayerId()) break;
         try {
-          if (row.native_batch && row.route_owner) {
-            const processed = await recoverNativeBatch(row, candidates, checkedParties);
-            processed.forEach(id => recovered.add(id));
-            synced += processed.size;
-            continue;
-          }
-          // A host may have ended the party while this phone was asleep.
-          // Check once per batch before transmitting any historical coordinates.
-          if (row.route_owner) {
-            if (!checkedParties.has(row.party_id)) {
-              checkedParties.set(row.party_id, await window.GridWildAPI.getParty(row.party_id));
-            }
-            if (window.GridWildAPI.getPlayerId() !== row.route_owner) break;
-            const { party } = checkedParties.get(row.party_id);
-            if (party?.id !== row.party_id) throw Error("Party unavailable");
-            const end = Date.parse(party.ended_at);
-            if (party.status === "ended" && !Number.isFinite(end))
-              throw Error("Waiting for party end time");
-            if (Date.parse(row.created_at) > end) {
-              removePartyRouteOutboxRow(row.id);
-              const state = window.__gwState;
-              if (state?.partyRoutePartyId === row.party_id)
-                state.partyRoute = (state.partyRoute || []).filter(
-                  (p) => p._route_outbox_id !== row.id
-                );
-              continue;
-            }
-          }
-          const result = await window.GridWildAPI.addPartyRoutePoint(
-            row.party_id,
-            row.lat,
-            row.lng,
-            row.accuracy_meters,
-            row.created_at
-          );
-          removePartyRouteOutboxRow(row.id);
-          if (!row.route_owner || row.route_owner === window.GridWildAPI.getPlayerId())
-            replaceQueuedPartyRoutePoint(row, result?.point);
-          synced++;
+          const accepted = await sendQueuedRoute(owner, id, batch);
+          applyRouteReceipt(owner, id, batch, accepted);
+          synced += batch.length;
         } catch (err) {
-          failed++;
-          updatePartyRouteOutboxRow(row.id, {
-            attempts: row.attempts + 1,
-            last_attempt_at: nowISO(),
-            last_error: err?.message || String(err || "Route sync failed")
-          });
-          console.warn("Could not sync queued party route point:", err);
+          failed += batch.length;
+          const ids = new Set(batch.map(p => p.id));
+          const time = nowISO();
+          savePartyRouteOutbox(loadPartyRouteOutbox().map(row => ids.has(row.id) ? {
+            ...row, attempts: row.attempts + 1, last_attempt_at: time,
+            last_error: err?.message || "Route sync failed"
+          } : row));
+          console.warn("Could not sync queued party route:", err);
           break;
         }
       }
@@ -2249,9 +2215,7 @@
       if (synced) {
         window.GridWildWalk?.queueDrained();
         refreshMapBeacon();
-        scheduleActivePartyHudRender();
       }
-
       const pending = partyRouteOutboxRows(partyId).length;
       if (pending && !options.noRetry) schedulePartyRouteOutboxFlush(PARTY_ROUTE_RETRY_MS);
       return { synced, failed, pending };
@@ -2274,6 +2238,99 @@
       Math.max(0, Number(delayMs) || 0)
     );
   }
+
+  // Only small per-player finish receipts live here. Coordinates, retry
+  // schedules and acknowledgements stay in the existing durable queues.
+  const finishKey = () => "gw_party_finishes_v1_" + window.GridWildAPI?.getPlayerId?.();
+  const retrying = new Set();
+
+  function noteFinish(id, problem = "") {
+    const key = finishKey();
+    const notes = readStoredArray(key).filter(n => n?.id && n.id !== id);
+    writeStoredArray(key, [{ id, problem, title: getParty(id)?.title || "Party walk" }, ...notes].slice(0,12));
+    scheduleActivePartyHudRender();
+  }
+
+  async function finishRoute(id, actor, retry = false) {
+    let imported = true;
+    try {
+      if (window.GridWildWalk?.finishParty)
+        imported = !!(await window.GridWildWalk.finishParty(id, !retry));
+    } catch {
+      imported = false;
+    }
+    if (actor !== window.GridWildAPI.getPlayerId()) return false;
+    const hasRoute = partyRouteSyncStatus(id).pending || window.__gwState?.partyRoute?.some(
+      row => row.party_id === id && row.player_id === actor
+    );
+    if (hasRoute || !imported || retry) noteFinish(id, imported ? "" : "phone");
+    // The final write replaces the scheduled send for this party.
+    if (!partyRouteOutboxRows().some(row => row.party_id !== id))
+      window.clearTimeout(partyRouteFlushTimer);
+    await flushPartyRouteOutbox({ partyId: id }).catch(() => null);
+    if (actor !== window.GridWildAPI.getPlayerId()) return false;
+    return imported && !partyRouteSyncStatus(id).pending &&
+      !readStoredArray(finishKey()).some(n => n.id === id && n.problem === "lost");
+  }
+
+  function finishStatusHtml(id) {
+    const owner = window.GridWildAPI?.getPlayerId?.();
+    if (!owner) return "";
+    const notes = readStoredArray(finishKey());
+    const ends = loadPartyEndOutbox().filter(row => row.player_id === owner);
+    const rows = partyRouteOutboxRows(id);
+    const pending = new Map();
+    for (const row of rows) pending.set(row.party_id, (pending.get(row.party_id) || 0) + 1);
+    const ids = id ? [id] : [...new Set([...ends.map(e => e.party_id), ...pending.keys(),
+      ...notes.filter(n => n.problem === "phone").map(n => n.id), notes[0]?.id].filter(Boolean))];
+    return ids.map(key => {
+      const note = notes.find(n => n.id === key);
+      const count = pending.get(key) || 0;
+      const ending = ends.some(row => row.party_id === key);
+      const phone = note?.problem === "phone";
+      if (!note && !count && !ending) return "";
+      const busy = retrying.has(key) || finishInProgress.has(key) ||
+        window.__gwState?.partyEndingById?.[key] || (partyRouteFlushPromise && count);
+      const label = busy ? "Saving…" : count ? count + (count === 1 ? " route point pending" : " route points pending")
+        : phone ? "Phone data still pending" : note?.problem === "lost" ? "Some points may have been lost"
+        : ending ? "Waiting to end party" : "Route synced";
+      const retry = !busy && (count || phone || ending);
+      const title = id ? "Your walk" : getParty(key)?.title || note?.title || "Party walk";
+      return `<div class="gw-route-receipt"><span><strong>${esc(title)}</strong> · ${label}</span>
+        ${retry ? `<button type="button" class="gw-mini-btn" data-route-retry="${esc(key)}">Retry</button>` : ""}
+      </div>`;
+    }).join("");
+  }
+
+  function finishStatus(id = "") {
+    return `<div data-route-status="${esc(id)}" role="status">${finishStatusHtml(id)}</div>`;
+  }
+
+  function refreshFinishStatus() {
+    document.querySelectorAll("[data-route-status]").forEach(el => {
+      const html = finishStatusHtml(el.dataset.routeStatus);
+      if (el._gwStatus !== html) {
+        el.innerHTML = html;
+        el._gwStatus = html;
+      }
+    });
+  }
+
+  document.addEventListener("click", async event => {
+    const id = event.target.closest?.("[data-route-retry]")?.dataset.routeRetry;
+    const actor = window.GridWildAPI?.getPlayerId?.();
+    if (!id || !actor || retrying.has(id)) return;
+    retrying.add(id);
+    refreshFinishStatus();
+    try {
+      if (!(await finishRoute(id, actor, true))) return;
+      if (loadPartyEndOutbox().some(row => row.party_id === id && row.player_id === actor))
+        await flushPartyEndOutbox({ partyId: id });
+    } finally {
+      retrying.delete(id);
+      refreshFinishStatus();
+    }
+  });
 
   function normalizePartyEndRow(row = {}) {
     const id = String(row.party_id || row.id || "").trim();
@@ -2518,7 +2575,7 @@
   }
 
   async function leaveParty(id) {
-    if (!id || leadsParty(id)) return false;
+    if (!id || leadsParty(id) || finishInProgress.has(id)) return false;
 
     if (!window.GridWildAPI?.leaveParty) {
       toast("Party service unavailable");
@@ -2526,17 +2583,27 @@
     }
 
     const me = window.GridWildAPI.getPlayerId();
-    if (getActivePartyId() === id) {
-      await flushPartyRouteOutbox({ partyId: id }).catch(() => null);
-    }
-    if (me !== window.GridWildAPI.getPlayerId()) return false;
+    if (!me) return false;
+    finishInProgress.add(id);
+    let saved;
     try {
+      saved = await finishRoute(id, me);
+      if (me !== window.GridWildAPI.getPlayerId()) return false;
       await window.GridWildAPI.leaveParty(id);
     } catch (err) {
-      toast(err.message || "Could not leave online party");
+      toast("Could not leave. You’re still a member. Try Leave again when connected.");
       return false;
+    } finally {
+      finishInProgress.delete(id);
     }
     if (me !== window.GridWildAPI.getPlayerId()) return true;
+    if (!saved) {
+      // Membership is gone. Never retry these coordinates after a later rejoin.
+      const ids = new Set(partyRouteOutboxRows(id).map(row => row.id));
+      savePartyRouteOutbox(loadPartyRouteOutbox().filter(row => !ids.has(row.id)));
+      noteFinish(id, "lost");
+    }
+    toast(saved ? "Left party" : "Left party. Some route points may have been lost.");
     removeQueuedPartyEnd(id);
     delete window.__gwState?.partySnapshotsById?.[id];
     if (getActivePartyId() === id) await window.GridWildPartyLive.setActivePartyId(null);
@@ -2545,7 +2612,6 @@
     window.GridWildPartyLive?.refreshPartySheet?.();
     refreshMapBeacon();
     scheduleActivePartyHudRender();
-    toast("Left party");
     return true;
   }
 
@@ -2779,6 +2845,7 @@
     return `
       <div class="gw-card gw-party-hero-card">
         <div class="gw-card-title">Party</div>
+        ${finishStatus()}
 
         <div class="gw-party-launch-grid">
           <button class="gw-mini-btn gw-party-launch-btn gw-party-start-main" id="gwStartPartyBtn">
@@ -3011,7 +3078,7 @@
 
         <div class="gw-party-stat">
           <div class="gw-party-stat-k">Route</div>
-          <div class="gw-party-stat-v">${formatDistance(distance)}</div>
+          <div class="gw-party-stat-v" data-route-distance>${formatDistance(distance)}</div>
         </div>
 
         <div class="gw-party-stat">
@@ -3027,6 +3094,7 @@
         </div>
       </div>
 
+      ${finishStatus(id)}
       <div class="gw-party-recap-map" id="gwPartyRecapMap_${esc(id)}">
         ${route.length ? "" : `<div class="gw-muted">No route points recorded for this party yet.</div>`}
       </div>
@@ -3936,6 +4004,7 @@
         </div>
 
         ${renderPartyCoverMetersHtml()}
+        ${isParticipant ? finishStatus(id) : ""}
 
         <div id="gwPartyCoverChat"></div>
 
@@ -4639,6 +4708,7 @@
 
   function renderActivePartyHud() {
     injectStyles();
+    refreshFinishStatus();
 
     const existing = document.getElementById("gwActivePartyHud");
     const party = getActiveParty();
@@ -4736,6 +4806,21 @@
     const style = document.createElement("style");
     style.id = "gwPartyStyles";
     style.textContent = `
+      .gw-route-receipt {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        background: #241b14;
+        border: 1px solid #d6b27055;
+        border-radius: 12px;
+        color: #f7e9cf;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .gw-route-receipt strong { color: #f3d28b; }
+      .gw-route-receipt button { flex: none; min-height: 38px; }
       #sheetCommunity .gw-sheet-card {
         height: min(78vh, 760px);
         height: min(78dvh, 760px);

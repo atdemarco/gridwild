@@ -62,6 +62,7 @@
     } while (!document.hidden && who === player());
     if (changed) window.GridWildFogCanvas?.scheduleRender?.();
     if (reached && who === player()) toast("You passed through the quest area. Check Quest Status for evidence.");
+    return !waitingForRoom && !document.hidden && who === player();
   }
 
   function refresh() {
@@ -180,7 +181,23 @@
     party.openPartyCreateModal("live",{privateWalk:true});
   }
 
-  window.GridWildWalk = { controls, partyAction, queueDrained(){ if (waitingForRoom) refresh(); } };
+  async function finishParty(source, stopTracking = true) {
+    const who = player();
+    if (!who) return false;
+    if (stopTracking) {
+      if (requestedParty?.id === source) requestedParty = null;
+      if (offer?.kind === "party" && offer.source === source) offer.controller.abort();
+      await bridge.stop({ owner: who, source });
+    }
+    // A snapshot started before Stop may miss SQLite writes still in flight.
+    // Read again after it settles, behind those writes on WalkStore's executor.
+    while (sync) await sync;
+    if (who !== player() || document.hidden) return false;
+    waitingForRoom = false;
+    return refresh();
+  }
+
+  window.GridWildWalk = { controls, partyAction, finishParty, queueDrained(){ if (waitingForRoom) refresh(); } };
   document.addEventListener("click", event => {
     if (event.target.closest("#gwWalkToggle")) toggle().catch(() => toast("Couldn’t open Field Party."));
   });

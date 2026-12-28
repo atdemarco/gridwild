@@ -35,7 +35,9 @@ const origin = "https://www.gridwild.com";
           state.active = data;
           changed();
         },
-        async stop(){
+        async stop(options){
+          if(options?.source && (state.active?.kind!=="party" || state.active.owner!==options.owner ||
+            state.active.source!==options.source)) return;
           state.active = null;
           changed();
         },
@@ -216,18 +218,29 @@ const origin = "https://www.gridwild.com";
       document.dispatchEvent(new Event("visibilitychange"));
       return {key,time,done:getCellKeyForLatLng(38.9267,-77.03705)};
     });
-    await page.waitForFunction(()=>testWalk.acks.length && testWalk.sent.length);
+    await page.waitForFunction(()=>testWalk.acks.length && testWalk.batches.length);
     assert.equal(await page.evaluate(k=>JSON.parse(localStorage.gw_fog_cells_v1)[k].visited_at,expected.key),expected.time);
-    assert.deepEqual(await page.evaluate(()=>testWalk.sent),[["p1",38.9263,-77.03704,7,new Date(expected.time).toISOString()]]);
-    await page.waitForFunction(()=>testWalk.batches.length);
+    assert.deepEqual(await page.evaluate(()=>testWalk.sent),[]);
     const batches = await page.evaluate(()=>testWalk.batches);
     assert.equal(batches.length,1);
     assert.equal(batches[0].owner,"player1");
     assert.equal(batches[0].party,"p1");
-    assert.deepEqual(batches[0].points.map(p=>p.time),[expected.time+3000,expected.time+7000]);
+    assert.deepEqual(batches[0].points[0],{lat:38.9263,lng:-77.03704,accuracy:7,time:expected.time});
+    assert.deepEqual(batches[0].points.map(p=>p.time),[expected.time,expected.time+3000,expected.time+7000]);
     assert.equal(await page.evaluate(k=>JSON.parse(localStorage.gw_fog_cells_v1)[k].visited_at,expected.done),expected.time+1000);
     console.log("Previously uploaded fixes updated fog only. Pending fixes recovered in one batch.");
     console.log("Precise capture time, coordinates, accuracy and fog recovery passed");
+    await page.evaluate(async()=>{
+      testWalk.fixes.push({lat:38.9267,lng:-77.03705,accuracy:8,time:testWalk.batches[0].points[0].time+9000,
+        kind:"party",source:"p1",route:"pending"});
+      await GridWildWalk.finishParty("another-party");
+    });
+    assert.equal(await page.evaluate(()=>testWalk.active?.source),"p1");
+    assert.equal(await page.evaluate(()=>GridWildWalk.finishParty("p1")),true);
+    await page.evaluate(()=>GridWildParty.flushPartyRouteOutbox({partyId:"p1"}));
+    assert.equal(await page.evaluate(()=>testWalk.active),null);
+    assert.equal(await page.evaluate(()=>testWalk.batches.length),2);
+    console.log("Scoped Android stop and final snapshot handoff passed");
     await page.evaluate(()=>{
       GridWildSheets.closeAll();
       window.__gwState.activePartyId=null;
@@ -255,12 +268,13 @@ const origin = "https://www.gridwild.com";
       GridWildQuestLayer.activeTargetStatus = () => {testWalk.checked=true; return {inside:true};};
       window.Capacitor.Plugins.GridWildWalk.stop();
     });
-    await page.waitForFunction(()=>testWalk.checked && testWalk.acks.length===2);
+    await page.waitForFunction(()=>testWalk.checked && testWalk.acks.length===3);
     assert.deepEqual(await page.evaluate(()=>testWalk.starts.map(s=>s.kind)),["party","quest"]);
     assert.equal(await page.evaluate(()=>testWalk.starts[1].session),undefined);
     assert.equal(await page.evaluate(()=>testWalk.starts[1].partyMarker),undefined);
     await page.evaluate(()=>{GridWildAPI.getPlayerSessionToken=testWalk.originalToken;});
-    assert.equal(await page.evaluate(()=>testWalk.sent.length),1);
+    assert.equal(await page.evaluate(()=>testWalk.sent.length),0);
+    assert.equal(await page.evaluate(()=>testWalk.batches.length),2);
     assert.equal(await page.evaluate(()=>fixtureQuest.id),"q1");
     console.log("Walking quests only, target reconciliation and independent GPS stop passed");
     await page.evaluate(()=>{GridWildSheets.open("legend");testWalk.deny=true;});

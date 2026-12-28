@@ -1,6 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { saveBatch } = require("../netlify/functions/_party-route-batch");
+const vm = require("node:vm");
+const fs = require("node:fs");
 
 const now = Date.now(), iso = time => new Date(time).toISOString();
 function fixture() {
@@ -120,4 +122,98 @@ test("a remote switch or rejoin stops old services before saving",async () => {
   assert.equal(r.ended,true);
   assert.equal(r.accepted.length,1);
   assert.equal(db.markers.length,0);
+});
+
+// Run the real HUD queue against the server's batch writer with isolated storage.
+function hud() {
+  const db=fixture();
+  const calls=[];
+  const key="gw_party_route_outbox_v1";
+  const storage=new Map();
+  const state={partyRoutePartyId:"park",partyRoute:[],bootstrapReady:true};
+  const window={__gwState:state,addEventListener(){},setTimeout(){},clearTimeout(){}};
+  vm.runInNewContext(fs.readFileSync("js/gw-api.js","utf8"),{
+    window,AbortController:globalThis.AbortController,
+    async fetch(url,options) {
+      assert.equal(url,"/.netlify/functions/add-party-route-point");
+      const payload=JSON.parse(options.body);
+      assert.equal(payload.session_token,"test-session");
+      calls.push(payload.background_points.length);
+      const receipt=await saveBatch(db,payload,now);
+      return {ok:true,json:async()=>receipt};
+    }
+  });
+  const api=window.GridWildAPI;
+  api.getPlayerId=()=>"a";
+  api.getPlayerSessionToken=()=>"test-session";
+  vm.runInNewContext(fs.readFileSync("js/gw-party.js","utf8"),{
+    window,document:{addEventListener(){},readyState:"loading"},console:{warn(){}},
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}
+  });
+  const rows=()=>JSON.parse(storage.get(key)||"[]");
+  const append=(idx,extra={})=>{
+    const item={id:"row"+idx,party_id:"park",lat:38,lng:-77,accuracy_meters:5,
+      created_at:iso(now-10000+idx),...extra};
+    storage.set(key,JSON.stringify([...rows(),item]));
+  };
+  const flush=()=>window.GridWildParty.flushPartyRouteOutbox({partyId:"park",noRetry:true});
+  return {db,calls,api,state,append,rows,flush,fill(items){storage.set(key,JSON.stringify(items));}};
+}
+
+test("a full HUD queue takes one route request and one database insert",async()=>{
+  const h=hud();
+  h.fill(Array.from({length:1200},(_,i)=>({id:"p"+i,party_id:"park",lat:38,lng:-77,
+    accuracy_meters:i===0?null:6,created_at:iso(now-150000+i*100),uncertain_gap_after:i===1})));
+  assert.equal((await h.flush()).synced,1200);
+  assert.deepEqual(h.calls,[1200]);
+  assert.equal(h.db.calls,1);
+  assert.equal(h.rows().length,0);
+  assert.equal(h.state.partyRoute.length,1200);
+  assert.equal(h.state.partyRoute[1].uncertain_gap_after,true);
+  assert.equal(h.state.partyRoute[0].accuracy_meters,null);
+  assert.equal(h.db.markers.length,0);
+  await assert.rejects(saveBatch(h.db,{player_id:"a",party_id:"park",hud_batch:true,
+    background_points:Array.from({length:1201},(_,i)=>fix(-i))},now),{statusCode:400});
+});
+
+test("mixed imports preflight once, merge same-time samples and survive a lost receipt",async()=>{
+  const h=hud();
+  let reads=0;
+  h.api.getParty=async()=>{reads++;return {party:h.db.party,members:[h.db.member]};};
+  h.append(1);
+  h.append(2,{route_owner:"a",native_batch:false});
+  h.append(3,{route_owner:"a",native_batch:true});
+  h.append(4,{created_at:iso(now-9997)});
+  h.append(5,{route_owner:"another-player"});
+  h.append(6,{party_id:"different-party"});
+  h.db.lostReply=true;
+  assert.equal((await h.flush()).pending,4);
+  assert.equal(reads,1);
+  assert.equal(h.rows().length,6);
+  h.db.lostReply=false;
+  assert.equal((await h.flush()).pending,0);
+  assert.deepEqual(h.calls,[3,3]);
+  assert.equal(h.db.saved.size,3);
+  assert.equal(h.state.partyRoute.length,3);
+  assert.equal(h.rows().length,2);
+});
+
+test("End waits for the final point queued during an earlier save",async()=>{
+  const h=hud();
+  h.append(1);
+  const first=h.flush();
+  h.append(2);
+  await Promise.all([first,h.flush()]);
+  assert.deepEqual(h.calls,[1,1]);
+  assert.equal(h.rows().length,0);
+  assert.equal(h.db.saved.size,2);
+});
+
+test("a malformed receipt keeps all queued points for retry",async()=>{
+  const h=hud();
+  h.append(1);
+  h.append(2);
+  h.api.syncBackgroundPartyRoute=async()=>({processed:2,through:now-9998,accepted:[{time:now,id:"bad"}]});
+  assert.equal((await h.flush()).pending,2);
+  assert.equal(h.state.partyRoute.length,0);
 });
