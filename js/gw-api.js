@@ -640,6 +640,13 @@ window.GridWildAPI = {
     });
   },
 
+  async syncBackgroundPartyRoute(owner, partyId, points) {
+    if (!owner || owner !== this.getPlayerId()) throw Error("The active player changed.");
+    return postFunction("add-party-route-point", {
+      player_id: owner, party_id: partyId, background_points: points
+    });
+  },
+
   async addPartyRoutePoint(partyId, lat, lng, accuracyMeters = null, createdAt = null) {
     return postFunction("add-party-route-point", {
       player_id: this.getPlayerId(),
@@ -665,6 +672,7 @@ window.GridWildAPI = {
 
   async getNearbyPlayerPresence(lat, lng, options = {}) {
     return postFunction("get-nearby-player-presence", {
+      party_id: window.GridWildPartyLive?.getActivePartyId?.() || null,
       player_id: this.getPlayerId(),
       session_token: this.getPlayerSessionToken(),
       lat,

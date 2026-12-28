@@ -16,7 +16,7 @@
       <button class="gw-mini-btn" type="button" id="gwWalkToggle" style="flex:1;min-height:40px">
         ${active ? "Stop tracking" : "Start Walk"}
       </button>
-      ${help("Background GPS", "Keep GPS on when the screen locks. A solo walk uses a private Field Party. Party routes sync when you return. A quest alone records visited squares. Stop here or from the Android notification. GPS lock only controls the camera.")}
+      ${help("Background GPS", "Keep GPS on when the screen locks. A solo walk uses a private Field Party. Party routes sync in batches over Wi-Fi or mobile data, less often in Battery Saver. Offline points catch up when connected. A quest alone records visited squares. Stop here or from the Android notification. GPS lock only controls the camera.")}
     </div>${window.GridWildAlerts?.controls(help) || ""}${window.GridWildUploadOptions?.controls() || ""}`;
   }
 
@@ -50,7 +50,7 @@
       });
       if (!fog.flushSave()) throw Error("Free up space to save the remaining GPS points.");
       changed = true;
-      const points = fixes.filter(fix => fix.kind === "party");
+      const points = fixes.filter(fix => fix.kind === "party" && fix.route !== "done");
       if (points.length) {
         const party = window.GridWildParty || await window.ensureGridWildPartyLoaded();
         if (who !== player()) return;
@@ -105,8 +105,20 @@
       await refresh();
       if (controller.signal.aborted || who !== player() || document.hidden) return;
       if (active && (active.kind === "party" || !isParty)) return;
+      // Only offer background transfer when the server advertises it for this party.
+      const party = window.__gwState?.party;
+      const canSync = isParty && party?.id === source && party.route_batch === true &&
+        !!window.GridWildAPI.getPlayerSessionToken?.();
+      const showMarker = () => canSync && !!window.GridWildAPI.getSessionToken?.() &&
+        !!window.GridWildPresence?.isPublishingVisible?.();
+      const markerOffered = showMarker();
       const message = isParty
-        ? "Continue recording your precise route when GridWild is minimized or locked? Points sync to this party when you return and follow its sharing settings. Tracking stops with the party or after four hours."
+        ? "Record your precise route while GridWild is minimized or locked? " +
+          (canSync ? "It syncs to this party in batches over Wi-Fi or mobile data" :
+            "It syncs to this party when you return") +
+          ", following the party’s sharing settings. " +
+          (markerOffered ? "With HUD visibility on, only your active party sees your last background position on the map. " : "") +
+          "Tracking checks for party changes at sync and on return. Four hours maximum."
         : "Keep GPS on when GridWild is minimized or locked? Visited squares update when you return. No route is shared. Tracking stops with this quest or after four hours.";
       const accepted = await window.GridWildQuests.openQuestConfirmDialog({
         title:isParty ? "Track this party walk?" : "Track this quest?",
@@ -123,7 +135,10 @@
       if (active) await stop();
       if (controller.signal.aborted || who !== player() || !eligible(tracking)) return;
       offer.starting = true;
-      await bridge.start({owner:who,kind,source,until});
+      const options = {owner:who,kind,source,until};
+      if (canSync) options.session = window.GridWildAPI.getPlayerSessionToken?.() || "";
+      if (markerOffered && showMarker()) options.partyMarker = true;
+      await bridge.start(options);
     } catch (e) { toast(e.message || "Couldn’t start GPS."); }
     finally { offer = null; }
   }
@@ -189,7 +204,15 @@
     render();
     stop();
   });
-  window.addEventListener("gwBootstrapReady", () => { owner = player(); refresh(); });
+  // Reuse the normal wake/bootstrap read of player_state and the party roster.
+  // An offline resume has no authoritative membership change.
+  window.addEventListener("gwBootstrapReady", () => {
+    owner = player();
+    refresh().then(() => { if (active?.kind === "party") schedule(); });
+  });
+  window.addEventListener("gwHudVisibilityChanged", event => {
+    if (!event.detail?.visible) bridge.hideMarker?.().catch(() => toast("Check your HUD visibility settings."));
+  });
   bridge.addListener("changed", () => { if (!document.hidden) refresh(); });
   document.addEventListener("DOMContentLoaded",refresh);
 })();

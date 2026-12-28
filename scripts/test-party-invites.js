@@ -32,6 +32,8 @@ function fixture() {
     player_blocks: [],
     party_events: [],
     party_evidence: [],
+    party_route_points: [],
+    player_presence: [], player_equipment: [], player_state: [],
     gridwild_player_inat_accounts: [],
     gridwild_verified_observations: [],
     gridwild_party_links: [],
@@ -78,6 +80,10 @@ function fixture() {
         limit() {
           return this;
         },
+        neq(k,v) { tests.push(r => r[k] !== v); return this; },
+        gte(k,v) { tests.push(r => r[k] >= v); return this; },
+        lte(k,v) { tests.push(r => r[k] <= v); return this; },
+        or() { return this; },
         eq(k, v) {
           tests.push((r) => r[k] === v);
           return this;
@@ -117,6 +123,9 @@ function fixture() {
       };
     },
     async rpc(name, args) {
+      if (name === "gw_walk_nearby") {
+        return { data: args.p_viewer === viewer && args.p_party === party.id ? remote.markers : [] };
+      }
       if (name === "party_invite_candidates") return { data: remote.rows };
       assert.equal(name, "reserve_party_message");
       assert.equal(args.link_token, tables.gridwild_party_links[0].token);
@@ -213,6 +222,47 @@ function fixture() {
     run("party-social", { ...params, action }, player);
   return { run, social, viewer, member, guest, party, tables, calls, remote };
 }
+
+test("HUD integrates a fresh private marker once and retains all nearby restrictions", async () => {
+  const { run, tables, remote, party, member, viewer } = fixture();
+  const request = (extra = {}) => run("get-nearby-player-presence", {lat:38,lng:-77,radius_m:500,...extra});
+  const row = {player_id:member,lat:38,lng:-77,last_seen_at:new Date(Date.now()-185000).toISOString()};
+  remote.markers=[row];
+  tables.player_state.push({player_id:member,active_party_id:party.id});
+  assert.equal((await request({session_token:"bad"})).status,401);
+  assert.equal((await request({party_id:null})).presences.length,0);
+  assert.equal((await request({lat:39})).presences.length,0);
+  const {presences}=await request();
+  assert.equal(presences.length,1);
+  assert.equal(presences[0].walk_party_id,party.id);
+  assert.equal(presences[0].last_seen_at,row.last_seen_at);
+  tables.player_blocks.push({blocker_player_id:member,blocked_player_id:viewer});
+  assert.equal((await request()).presences.length,0);
+  tables.player_blocks.length=0;
+  tables.player_presence.push({...row,last_seen_at:new Date().toISOString(),visibility:"visible",status:"online"});
+  const fresh=await request();
+  assert.equal(fresh.presences.length,1);
+  assert.equal(fresh.presences[0].walk_party_id,undefined);
+});
+
+test("background routes require a valid player session and membership, including guests", async () => {
+  const { run, tables, guest, party, member } = fixture();
+  const name = "add-party-route-point";
+  const time = Date.now();
+  const payload = {background_points:[{lat:38,lng:-77,time,accuracy:8}]};
+  assert.equal((await run(name,{ ...payload,session_token:"wrong" },member)).status,401);
+  assert.equal((await run(name,payload,guest)).status,403);
+  assert.equal(tables.party_route_points.length,0);
+  tables.party_members.push({party_id:party.id,player_id:guest,joined_at:new Date(time).toISOString()});
+  const receipt = await run(name,payload,guest);
+  assert.equal(receipt.status,200);
+  assert.equal(receipt.processed,1);
+  assert.equal(tables.party_route_points[0].player_id,guest);
+  assert.equal(tables.party_route_points[0].id,receipt.accepted[0].id);
+  const foreground = await run(name,{lat:38,lng:-77,accuracy_meters:10},member);
+  assert.equal(foreground.status,200);
+  assert.equal(foreground.point.player_id,member);
+});
 
 test("regular party evidence requires both creation and observation at or after the start", async () => {
   const { run, party, tables, member } = fixture();

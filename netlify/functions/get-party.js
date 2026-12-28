@@ -103,7 +103,7 @@ exports.handler = async function (event) {
     return {
       statusCode: 200,
       body: JSON.stringify({
-        party,
+        party: party ? { ...party, route_batch: true } : null,
         members: members || [],
         events: events || [],
         evidence: evidence || [],

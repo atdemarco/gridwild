@@ -27,7 +27,7 @@ async function requirePartyAccess(supabase, options = {}) {
 
   const { data: membership, error: memberError } = await supabase
     .from("party_members")
-    .select("party_id, player_id, role")
+    .select("party_id, player_id, role, joined_at")
     .eq("party_id", partyId)
     .eq("player_id", playerId)
     .maybeSingle();

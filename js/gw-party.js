@@ -1901,6 +1901,7 @@
     return {
       id: String(row.id || `route_outbox_${partyId}_${shortRouteId()}`),
       route_owner: row.route_owner || null,
+      native_batch: row.native_batch === true,
       party_id: partyId,
       lat,
       lng,
@@ -1957,6 +1958,7 @@
       const { source, lat, lng, accuracy, time } = fix;
       if (
         fix.kind !== "party" ||
+        fix.route === "done" ||
         !source ||
         !Number.isFinite(time) ||
         !Number.isFinite(lat) ||
@@ -1969,9 +1971,13 @@
       const point = { lat, lng, accuracyMeters: accuracy, t: new Date(time).toISOString() };
       const last = previous.get(source);
       const key = getPartyRouteCellKey(lat, lng);
-      if (last && last.key === key && time - last.time < PARTY_ROUTE_THROTTLE_MS) continue;
-      if (last && !assessPartyRouteCandidate(source, point, { now: time, previous: last }).accept)
-        continue;
+      // Native 6 filters the track at capture, including across batch boundaries.
+      // Keep the old filter for fixes saved by earlier versions.
+      if (fix.route !== "pending") {
+        if (last && last.key === key && time - last.time < PARTY_ROUTE_THROTTLE_MS) continue;
+        if (last && !assessPartyRouteCandidate(source, point, { now: time, previous: last }).accept)
+          continue;
+      }
       previous.set(source, { ...point, key, time });
       ids.add(id);
       added.push(
@@ -1979,6 +1985,7 @@
           id,
           party_id: source,
           route_owner: player,
+          native_batch: fix.route === "pending",
           lat,
           lng,
           accuracy_meters: accuracy,
@@ -2119,6 +2126,50 @@
     }
   }
 
+  async function recoverNativeBatch(row, candidates, checkedParties) {
+    const pending = new Set(partyRouteOutboxRows(row.party_id).map(p => p.id));
+    const batch = candidates.filter(p => p.native_batch && p.route_owner === row.route_owner &&
+      p.party_id === row.party_id && pending.has(p.id));
+    let receipt = { accepted: [] };
+    try {
+      // Keep the existing HUD preflight for points recorded during an outage.
+      if (!checkedParties.has(row.party_id))
+        checkedParties.set(row.party_id, await window.GridWildAPI.getParty(row.party_id));
+      const { party, members } = checkedParties.get(row.party_id);
+      if (party?.id !== row.party_id) throw Error("Party unavailable");
+      const end = Date.parse(party.ended_at);
+      if (party.status === "ended" && !Number.isFinite(end)) throw Error("Waiting for party end time");
+      const member = members?.find(m => m.player_id === row.route_owner && m.party_id === row.party_id);
+      const start = Math.max(Date.parse(party.starts_at || party.created_at) || 0, Date.parse(member?.joined_at) || 0);
+      const points = batch.map(p => ({
+        lat: p.lat, lng: p.lng, accuracy: p.accuracy_meters, time: Date.parse(p.created_at)
+      })).filter(p => p.time >= start && (!Number.isFinite(end) || p.time <= end));
+      if (points.length && (!Array.isArray(members) || member)) {
+        receipt = await window.GridWildAPI.syncBackgroundPartyRoute(row.route_owner, row.party_id, points);
+        if (receipt?.processed !== points.length || receipt.through !== points[points.length-1].time ||
+            !Array.isArray(receipt.accepted)) throw Error("Waiting for party sync confirmation");
+      }
+    } catch (error) {
+      // A departed member cannot send more points. Keep transient failures queued.
+      if (error.status !== 403 || !/Join this party/i.test(error.message)) throw error;
+      receipt = { accepted: [] };
+    }
+    const ids = new Set(batch.map(p => p.id));
+    savePartyRouteOutbox(loadPartyRouteOutbox().filter(p => !ids.has(p.id)));
+    const state = window.__gwState;
+    if (row.route_owner === window.GridWildAPI.getPlayerId() && state?.partyRoutePartyId === row.party_id) {
+      const accepted = new Map(receipt.accepted.map(p => [p.time, p.id]));
+      state.partyRoute = (state.partyRoute || []).filter(p => !ids.has(p._route_outbox_id));
+      for (const p of batch) {
+        const id = accepted.get(Date.parse(p.created_at));
+        if (id) replaceQueuedPartyRoutePoint(p, { id, party_id: p.party_id, player_id: p.route_owner,
+          lat: p.lat, lng: p.lng, accuracy_meters: p.accuracy_meters, created_at: p.created_at });
+      }
+      state.partyRoute.sort((a,b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    }
+    return ids;
+  }
+
   async function flushPartyRouteOutbox(options = {}) {
     if (partyRouteFlushPromise) return partyRouteFlushPromise;
 
@@ -2132,8 +2183,10 @@
       let failed = 0;
       const candidates = partyRouteOutboxRows(partyId).slice(0, PARTY_ROUTE_FLUSH_BATCH);
       const checkedParties = new Map();
+      const recovered = new Set();
 
       for (const row of candidates) {
+        if (recovered.has(row.id)) continue;
         if (row.route_owner && row.route_owner !== window.GridWildAPI.getPlayerId()) break;
         if (!loadPartyRouteOutbox().some((candidate) => candidate.id === row.id)) continue;
         updatePartyRouteOutboxRow(row.id, {
@@ -2142,16 +2195,21 @@
         });
 
         try {
+          if (row.native_batch && row.route_owner) {
+            const processed = await recoverNativeBatch(row, candidates, checkedParties);
+            processed.forEach(id => recovered.add(id));
+            synced += processed.size;
+            continue;
+          }
           // A host may have ended the party while this phone was asleep.
           // Check once per batch before transmitting any historical coordinates.
           if (row.route_owner) {
             if (!checkedParties.has(row.party_id)) {
-              const { party } = await window.GridWildAPI.getParty(row.party_id);
-              if (party?.id !== row.party_id) throw Error("Party unavailable");
-              checkedParties.set(row.party_id, party);
+              checkedParties.set(row.party_id, await window.GridWildAPI.getParty(row.party_id));
             }
             if (window.GridWildAPI.getPlayerId() !== row.route_owner) break;
-            const party = checkedParties.get(row.party_id);
+            const { party } = checkedParties.get(row.party_id);
+            if (party?.id !== row.party_id) throw Error("Party unavailable");
             const end = Date.parse(party.ended_at);
             if (party.status === "ended" && !Number.isFinite(end))
               throw Error("Waiting for party end time");

@@ -31,14 +31,35 @@
   let generation = 0;
   let nearby = [];
   let viewerId = null;
+  let walkExpiry;
+  function currentMarker(row) {
+    return !row.walk_party_id || (row.walk_party_id === window.GridWildPartyLive?.getActivePartyId?.() &&
+      Date.parse(row.last_seen_at) + 240000 > Date.now());
+  }
+  function walkTime(row) {
+    return row.walk_party_id ? new Date(row.last_seen_at).toLocaleTimeString([], {
+      hour: "numeric", minute: "2-digit"
+    }) : "";
+  }
+  function pruneMarkers() {
+    if (!nearby.some(row => row.walk_party_id)) return;
+    updateNearby(getNearby());
+    renderLayer(nearby);
+  }
+  window.addEventListener("gwActivePartyChanged", pruneMarkers);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pruneMarkers(); });
 
   function getNearby() {
     return viewerId && viewerId === window.GridWildAPI?.getPlayerId?.() &&
-      !authBlocked && isOnlineGameplayReady() && isSignedIn() ? nearby : [];
+      !authBlocked && isOnlineGameplayReady() && isSignedIn() ? nearby.filter(currentMarker) : [];
   }
 
   function updateNearby(rows) {
-    nearby = rows;
+    clearTimeout(walkExpiry);
+    nearby = rows.filter(currentMarker);
+    const expires = Math.min(...nearby.filter(r => r.walk_party_id)
+      .map(r => Date.parse(r.last_seen_at) + 240000));
+    if (Number.isFinite(expires)) walkExpiry = setTimeout(pruneMarkers, Math.max(1, expires - Date.now()));
     viewerId = window.GridWildAPI?.getPlayerId?.();
     window.dispatchEvent(new CustomEvent("gwNearbyPresenceChanged"));
   }
@@ -241,7 +262,7 @@
       <div class="gw-presence-marker-wrap">
         ${status === "online" ? `<div class="gw-presence-pulse"></div>` : ""}
         ${avatarHtml}
-        <div class="gw-presence-label">${esc(name)}</div>
+        <div class="gw-presence-label">${presence.walk_party_id ? esc(walkTime(presence)) + " · " : ""}${esc(name)}</div>
       </div>
     `;
   }
@@ -249,7 +270,7 @@
   function tooltipText(presence) {
     const name = presence?.player?.display_name || "Explorer";
     const status = presence?.status === "offline" ? "signed off" : "online";
-    return `${esc(name)}<br>${esc(status)}`;
+    return `${esc(name)}<br>${esc(presence.walk_party_id ? "Last update " + walkTime(presence) : status)}`;
   }
 
   function openPresencePlayer(presence) {
@@ -540,6 +561,7 @@
 
   async function setVisibility(visible) {
     publishVisibility = visible ? "visible" : "hidden";
+    window.dispatchEvent(new CustomEvent("gwHudVisibilityChanged", { detail: { visible } }));
     localStorage.setItem(VISIBILITY_KEY, publishVisibility);
     refreshSettingsStatus();
 
@@ -570,6 +592,7 @@
   }
 
   function handleBootstrap(event) {
+    pruneMarkers();
     const presence = event?.detail?.playerPresence || window.__gwState?.playerPresence || null;
     const stored = localStorage.getItem(VISIBILITY_KEY);
 
@@ -623,6 +646,7 @@
   });
 
   window.GridWildPresence = {
+    walkTime,
     bindSettings,
     clearLayer,
     getNearby,

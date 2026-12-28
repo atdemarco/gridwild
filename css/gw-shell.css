@@ -2082,6 +2082,10 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   text-overflow: ellipsis;
   overflow: hidden;
 }
+#gwHereExplorers span.is-walk {
+  max-width: 110px;
+  font-size: 11px;
+}
 #gwHereExplorers b {
   right: 0;
   top: calc(48px - 48px * var(--explorer-scale, 1));

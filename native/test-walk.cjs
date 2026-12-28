@@ -27,6 +27,7 @@ const origin = "https://www.gridwild.com";
       let changed;
       const state = window.testWalk = {starts:[],fixes:[],acks:[]};
       const plugin = {
+        async hideMarker(){ state.hidden = true; },
         addListener(_,fn){ changed = fn; },
         async start(data) {
           if (state.deny) throw Error("Denied");
@@ -168,25 +169,64 @@ const origin = "https://www.gridwild.com";
     assert.ok(await page.evaluate(()=>testAlerts.parties.some(p=>p.id==="p1" && p.end > Date.now())));
     await page.evaluate(()=>GridWildSheets.open("legend"));
     await button.click();
+    assert.match(await page.locator("#gwQuestConfirmOkBtn").evaluate(el=>el.parentElement.parentElement.textContent), /when you return/);
+    await reject.click();
+    await page.evaluate(()=>{
+      window.__gwState.party.route_batch=true;
+      testWalk.originalToken = GridWildAPI.getPlayerSessionToken;
+      GridWildAPI.getPlayerSessionToken=()=>"test-route-session";
+      GridWildAPI.getSessionToken=()=>"test-account";
+      testWalk.originalVisibility = GridWildPresence.isPublishingVisible;
+      GridWildPresence.isPublishingVisible=()=>true;
+    });
+    await button.click();
+    await page.waitForFunction(()=>document.body.innerText.includes("in batches over Wi-Fi"));
     await accept.click();
     await waitButton("Stop tracking");
+    assert.equal(await page.evaluate(()=>testWalk.starts[0].session),"test-route-session");
+    assert.equal(await page.evaluate(()=>testWalk.starts[0].partyMarker),true);
+    await page.evaluate(()=> {
+      GridWildAPI.getSessionToken=testAlerts.session;
+      GridWildPresence.isPublishingVisible=testWalk.originalVisibility;
+      dispatchEvent(new CustomEvent("gwHudVisibilityChanged",{detail:{visible:false}}));
+    });
+    assert.equal(await page.evaluate(()=>testWalk.hidden),true);
     const expected = await page.evaluate(() => {
       const key = getCellKeyForLatLng(38.9263,-77.03704);
       const time = Date.now()-60000;
       testWalk.fixes.push({lat:38.9263,lng:-77.03704,accuracy:7,time,kind:"party",source:"p1"});
       testWalk.fixes.push({lat:38.9265,lng:-77.03705,accuracy:6,time:time+20000,kind:"party",source:"p1"});
+      testWalk.fixes.push({lat:38.9267,lng:-77.03705,accuracy:6,time:time+1000,kind:"party",source:"p1",route:"done"});
+      for (const offset of [3000,7000,22000]) testWalk.fixes.push({
+        lat:38.9269,lng:-77.03705,accuracy:6,time:time+offset,kind:"party",source:"p1",route:"pending"
+      });
+      testWalk.batches=[];
+      GridWildAPI.syncBackgroundPartyRoute = async (owner,party,points) => {
+        testWalk.batches.push({owner,party,points});
+        return {processed:points.length,through:points.at(-1).time,
+          accepted:points.map(p=>({time:p.time,id:"receipt-"+p.time}))};
+      };
       testWalk.sent=[];
-      GridWildAPI.getParty = async id => ({party:{id,status:"ended",ended_at:new Date(time+10000).toISOString()}});
+      GridWildAPI.getParty = async id => ({party:{id,status:"ended",ended_at:new Date(time+10000).toISOString()},
+        members:[{party_id:id,player_id:"player1",joined_at:new Date(time-5000).toISOString()}]});
       GridWildAPI.addPartyRoutePoint = async (...args) => {
         testWalk.sent.push(args);
         return {point:{id:"test",party_id:"p1",lat:args[1],lng:args[2],created_at:args[4]}};
       };
       document.dispatchEvent(new Event("visibilitychange"));
-      return {key,time};
+      return {key,time,done:getCellKeyForLatLng(38.9267,-77.03705)};
     });
     await page.waitForFunction(()=>testWalk.acks.length && testWalk.sent.length);
     assert.equal(await page.evaluate(k=>JSON.parse(localStorage.gw_fog_cells_v1)[k].visited_at,expected.key),expected.time);
     assert.deepEqual(await page.evaluate(()=>testWalk.sent),[["p1",38.9263,-77.03704,7,new Date(expected.time).toISOString()]]);
+    await page.waitForFunction(()=>testWalk.batches.length);
+    const batches = await page.evaluate(()=>testWalk.batches);
+    assert.equal(batches.length,1);
+    assert.equal(batches[0].owner,"player1");
+    assert.equal(batches[0].party,"p1");
+    assert.deepEqual(batches[0].points.map(p=>p.time),[expected.time+3000,expected.time+7000]);
+    assert.equal(await page.evaluate(k=>JSON.parse(localStorage.gw_fog_cells_v1)[k].visited_at,expected.done),expected.time+1000);
+    console.log("Previously uploaded fixes updated fog only. Pending fixes recovered in one batch.");
     console.log("Precise capture time, coordinates, accuracy and fog recovery passed");
     await page.evaluate(()=>{
       GridWildSheets.closeAll();
@@ -217,6 +257,9 @@ const origin = "https://www.gridwild.com";
     });
     await page.waitForFunction(()=>testWalk.checked && testWalk.acks.length===2);
     assert.deepEqual(await page.evaluate(()=>testWalk.starts.map(s=>s.kind)),["party","quest"]);
+    assert.equal(await page.evaluate(()=>testWalk.starts[1].session),undefined);
+    assert.equal(await page.evaluate(()=>testWalk.starts[1].partyMarker),undefined);
+    await page.evaluate(()=>{GridWildAPI.getPlayerSessionToken=testWalk.originalToken;});
     assert.equal(await page.evaluate(()=>testWalk.sent.length),1);
     assert.equal(await page.evaluate(()=>fixtureQuest.id),"q1");
     console.log("Walking quests only, target reconciliation and independent GPS stop passed");

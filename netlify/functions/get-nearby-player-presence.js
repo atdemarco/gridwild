@@ -60,7 +60,7 @@ exports.handler = async function (event) {
     const onlineSince = new Date(nowMs - ONLINE_TIMEOUT_MS).toISOString();
     const offlineSince = new Date(nowMs - OFFLINE_GRACE_MS).toISOString();
 
-    const presenceResult = await supabase
+    const [presenceResult, markers] = await Promise.all([supabase
       .from(PRESENCE_TABLE)
       .select("*")
       .eq("visibility", "visible")
@@ -70,11 +70,25 @@ exports.handler = async function (event) {
       .gte("lng", lng - lngDelta)
       .lte("lng", lng + lngDelta)
       .or(`last_seen_at.gte.${onlineSince},last_logout_at.gte.${offlineSince}`)
-      .limit(80);
+      .limit(80),
+      body.party_id ? Promise.resolve(supabase.rpc("gw_walk_nearby", {
+        p_viewer: playerId, p_party: body.party_id
+      })).catch(() => null) : null
+    ]);
 
     if (presenceResult.error) throw presenceResult.error;
 
-    let rows = (presenceResult.data || [])
+    const visible = new Map();
+    for (const row of markers?.data || []) {
+      visible.set(row.player_id, { ...row, visibility: "visible", status: "online",
+        heading: null, walk_party_id: body.party_id });
+    }
+    for (const row of presenceResult.data || []) {
+      const marker = visible.get(row.player_id);
+      if (!marker || Date.parse(row.last_seen_at) >= Date.parse(marker.last_seen_at))
+        visible.set(row.player_id, row);
+    }
+    let rows = [...visible.values()]
       .filter((row) => {
         const rowLat = Number(row.lat);
         const rowLng = Number(row.lng);
@@ -85,7 +99,7 @@ exports.handler = async function (event) {
         const isOnline =
           row.status === "online" &&
           Number.isFinite(lastSeenMs) &&
-          nowMs - lastSeenMs <= ONLINE_TIMEOUT_MS;
+          nowMs - lastSeenMs <= (row.walk_party_id ? 240000 : ONLINE_TIMEOUT_MS);
         const isOffline =
           row.status === "offline" &&
           Number.isFinite(lastLogoutMs) &&
@@ -169,7 +183,8 @@ exports.handler = async function (event) {
       }
     }
 
-    const presences = rows.map((row) => {
+    const presences = rows.filter(row => !row.walk_party_id ||
+      activePartyByPlayerId.get(row.player_id)?.id === row.walk_party_id).map((row) => {
       const player = playersById.get(row.player_id) || {};
       const equipment = equipmentByPlayerId.get(row.player_id) || null;
 
@@ -182,6 +197,7 @@ exports.handler = async function (event) {
         visibility: row.visibility,
         status: row.status === "offline" ? "offline" : "online",
         last_seen_at: row.last_seen_at,
+        walk_party_id: row.walk_party_id,
         last_logout_at: row.last_logout_at,
         player,
         equipment,

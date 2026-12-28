@@ -19,9 +19,15 @@ public final class WalkService extends Service implements LocationListener {
     private static final String STOP = "com.gridwild.app.END_WALK";
     // Main thread only. Do not restart a walk after Android kills the app.
     static String pending;
+    // Only the in-process service start may consume this token. Keep it out
+    // of Android intents, notifications, snapshots and persistent storage.
+    private static String pendingSession;
+    private static boolean pendingMarker;
     static WalkService running;
     static Runnable onChange;
-    static boolean paused = true;
+    static volatile boolean paused = true;
+    private RouteSync route;
+    private RouteSamples samples;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable timeout = this::expire;
     private LocationManager gps;
@@ -48,22 +54,37 @@ public final class WalkService extends Service implements LocationListener {
         return null;
     }
 
-    static void launch(Context context, String owner, String kind, String source, long until) {
+    static void launch(Context context, String owner, String kind, String source, long until, String session,
+                       boolean marker) {
         if (running != null || pending != null) throw new IllegalStateException("A walk is already running.");
         pending = UUID.randomUUID().toString();
+        pendingSession = "party".equals(kind) ? session : "";
+        pendingMarker = marker;
         try {
             ContextCompat.startForegroundService(context, new Intent(context, WalkService.class)
                 .putExtra("id",pending).putExtra("owner",owner).putExtra("kind",kind)
                 .putExtra("source",source).putExtra("until",until));
         } catch (RuntimeException e) {
             pending = null;
+            pendingSession = null;
             throw e;
         }
     }
 
+    static void hideMarker() {
+        pendingMarker = false;
+        if (running != null && running.route != null) running.route.hideMarker();
+    }
+
     static void stopWalk() {
         pending = null;
+        pendingSession = null;
         if (running != null) running.finish(null);
+    }
+
+    static void resumeHud() {
+        paused = false;
+        if (running != null && running.route != null) running.route.resumeHud();
     }
 
     private Notification notification(String kind) {
@@ -102,6 +123,8 @@ public final class WalkService extends Service implements LocationListener {
             return START_NOT_STICKY;
         }
         pending = null;
+        String session = pendingSession;
+        pendingSession = null;
         started = System.currentTimeMillis();
         elapsedStart = SystemClock.elapsedRealtime();
         deadline = Math.min(intent.getLongExtra("until",0),started + LIMIT_MS);
@@ -118,6 +141,18 @@ public final class WalkService extends Service implements LocationListener {
             running = this;
             startForeground(NOTIFICATION, notification(kind));
             store = WalkStore.get(this);
+            if ("party".equals(kind) && session != null && !session.isEmpty()) {
+                samples = new RouteSamples();
+                route = new RouteSync(this,owner,source,id,session,started,deadline,pendingMarker,result -> {
+                    if (running != this || !token.equals(id)) return;
+                    android.content.SharedPreferences prefs = FieldAlerts.prefs(this);
+                    if (owner.equals(prefs.getString("owner","")) && source.equals(prefs.getString("party",""))) {
+                        if (result == RouteSync.Result.ENDED) PartyAlarm.complete(this,source);
+                        else if (result == RouteSync.Result.STOP) PartyAlarm.cancel(this);
+                    }
+                    finish(result == RouteSync.Result.REAUTH ? "Tracking stopped. Sign in again." : null);
+                });
+            }
             gps = getSystemService(LocationManager.class);
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 4000, 4, this, Looper.getMainLooper());
             main.postDelayed(timeout, deadline-started);
@@ -149,7 +184,13 @@ public final class WalkService extends Service implements LocationListener {
         lastSample = fixElapsed;
         FieldAlerts.location(this,owner,fix);
         long time = now - (elapsed-fixElapsed);
-        write(() -> store.visit(owner,kind,source,fix,time));
+        RouteSync sender = route;
+        boolean accepted = sender != null && samples.accept(fix.getLatitude(),fix.getLongitude(),fix.getAccuracy(),time);
+        String player = owner, type = kind, destination = source, walk = id;
+        write(() -> {
+            store.visit(player,type,destination,fix,time,walk,sender == null ? null : accepted ? "pending" : "done");
+            if (accepted) main.post(sender::added);
+        });
     }
 
     @Override public void onProviderDisabled(String provider) { finish("Walk ended because GPS was turned off."); }
@@ -173,6 +214,9 @@ public final class WalkService extends Service implements LocationListener {
 
     private void cleanup() {
         main.removeCallbacks(timeout);
+        if (route != null) route.close();
+        route = null;
+        samples = null;
         if (gps != null) gps.removeUpdates(this);
         if (running == this) {
             running = null;

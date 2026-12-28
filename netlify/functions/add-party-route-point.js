@@ -2,13 +2,18 @@ const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { applyPartyTiming } = require("./_party-duration");
 const { requirePartyAccess } = require("./_party-access");
+const { saveBatch } = require("./_party-route-batch");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 exports.handler = async function (event) {
   try {
-    await authorizePlayerRequest(supabase, event);
+    const auth = await authorizePlayerRequest(supabase, event);
     const body = JSON.parse(event.body || "{}");
+    if (body.background_points !== undefined || body.close_walk === true) {
+      const receipt = await saveBatch(supabase, body, Date.now(), auth.type === "account");
+      return { statusCode: 200, body: JSON.stringify(receipt) };
+    }
     const { player_id, party_id, lat, lng, accuracy_meters, created_at } = body;
 
     if (!player_id) throw new Error("player_id is required");

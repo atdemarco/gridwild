@@ -4,13 +4,14 @@
 (function () {
   const LIMIT = 8;
   const ONLINE_MS = 120000; // get-nearby-player-presence
+  const expiresAt = row => Date.parse(row.last_seen_at) + (row.walk_party_id ? 240000 : ONLINE_MS);
   const events = ["gwNearbyPresenceChanged", "gwActivePartyChanged", "gwPartiesChanged",
     "offline", "pagehide", "gwChatCuesChanged"];
   function eligible(rows, self, now) {
     if (!self) return [];
     return rows.filter(row => row?.player_id && row.player_id !== self &&
       row.visibility === "visible" && row.status === "online" &&
-      Date.parse(row.last_seen_at) + ONLINE_MS > now &&
+      expiresAt(row) > now &&
       Number.isFinite(row.lat) && Math.abs(row.lat) <= 90 &&
       Number.isFinite(row.lng) && Math.abs(row.lng) <= 180);
   }
@@ -183,10 +184,12 @@
           } else queuePaint();
         }
         const n = p.members.length;
-        if (m.group?.name !== p.name || m.group?.party !== p.party || m.group?.members.length !== n) {
+        if (m.group?.name !== p.name || m.group?.time !== p.time || m.group?.party !== p.party || m.group?.members.length !== n) {
           m.el.classList.toggle("is-party", p.party);
           m.el.setAttribute("aria-label", n > 1 ? n + " nearby explorers" : "View " + p.name);
-          m.label.textContent = p.party ? p.name : "";
+          m.label.classList.toggle("is-walk", !!p.time);
+          m.label.textContent = p.party ? (p.time ? p.time + " · " : "") + p.name : "";
+          if (p.time) m.el.setAttribute("aria-label", p.name + ", last update " + p.time);
           m.count.textContent = n > 1 ? "+" + (n - 1) : "";
         }
         m.group = p;
@@ -211,18 +214,20 @@
         ? (state.partyMembers || []).filter(m => m.party_id === active).map(m => m.player_id) : []);
       people = [];
       for (const row of rows) {
+        if (row.walk_party_id && row.walk_party_id !== active) continue;
         const point = toGrid(row, scene.world.gridSizeM);
         if (!point) continue;
         const player = { archetype: row.player?.archetype, color: row.player?.color,
           icon: row.player?.icon, equipment: { hat: row.equipment?.hat } };
         people.push({ id: row.player_id, point, player, outfit: JSON.stringify(player),
+          time: window.GridWildPresence?.walkTime?.(row),
           name: row.player?.display_name || "Explorer", heading: row.heading,
           party: members.has(row.player_id) || !!(active && row.active_party?.id === active &&
             row.active_party.status !== "ended") });
       }
       if (rows.length) {
-        const until = Math.min(...rows.map(row => Date.parse(row.last_seen_at) + ONLINE_MS));
-        expiry = setTimeout(refresh, Math.min(ONLINE_MS, Math.max(1, until - Date.now())));
+        const until = Math.min(...rows.map(expiresAt));
+        expiry = setTimeout(refresh, Math.max(1, until - Date.now()));
       } else sprites.clear();
       // A routine poll shouldn't dismiss the picker while someone is reading.
       if (choices.some(c => !people.some(p =>

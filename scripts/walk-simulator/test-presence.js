@@ -60,6 +60,30 @@ module.exports = async function checkPresence(page, webgl) {
   await page.waitForFunction(() => document.querySelectorAll("#gwHereExplorers button svg path").length > 20,
     null, { timeout: 5000 });
   assert.deepEqual(await figures.locator("span").allTextContents(), ["Willow", ""]);
+  const stamp = await page.evaluate(async () => {
+    window.originalRows = window.mockRows;
+    const marker = {...window.partyRow,walk_party_id:"test",
+      last_seen_at:new Date(Date.now()-185000).toISOString()};
+    await window.refreshRows([marker]);
+    return window.GridWildPresence.walkTime(marker);
+  });
+  assert.ok(stamp);
+  assert.equal(await figures.locator("span").textContent(),stamp+" · Willow");
+  assert.equal(await page.locator(".gw-presence-label").first().textContent(),stamp+" · Willow");
+  await page.evaluate(() => {
+    window.testParty = null;
+    window.dispatchEvent(new CustomEvent("gwActivePartyChanged"));
+  });
+  assert.equal(await figures.count(),0);
+  assert.equal(await page.locator(".gw-presence-label").count(),0);
+  await page.evaluate(async () => {
+    window.testParty = "test";
+    await window.refreshRows([{...window.partyRow,walk_party_id:"test",
+      last_seen_at:new Date(Date.now()-241000).toISOString()}]);
+  });
+  assert.equal(await figures.count(),0);
+  await page.evaluate(()=>window.refreshRows(window.originalRows));
+  console.log("Timed party markers on both HUDs, expiry and departure passed");
   await page.evaluate(async () => {
     const unread = (room_type, room_id, sender_player_id) =>
       ({room_type,room_id,sender_player_id,message_id:room_id,sender_name:sender_player_id});
@@ -110,7 +134,8 @@ module.exports = async function checkPresence(page, webgl) {
     document.querySelector("#gwHereExplorers button.is-party svg")?.getBoundingClientRect().width > 58);
   const boxes = await figures.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
   assert.ok(Math.abs(boxes[0].x - boxes[1].x) >= 54);
-  assert.equal(await page.evaluate(() => window.polls), 1);
+  // Initial load and three explicit fixture changes. No zoom or marker polling.
+  assert.equal(await page.evaluate(() => window.polls), 4);
   const touch = box => page.touchscreen.tap(box.x + 26, box.y + 26);
   await touch(boxes[1]);
   await profile.waitFor({timeout: 4000});

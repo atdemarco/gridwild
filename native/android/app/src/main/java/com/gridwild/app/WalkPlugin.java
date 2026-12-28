@@ -24,7 +24,7 @@ public final class WalkPlugin extends Plugin {
 
     @Override protected void handleOnPause() { WalkService.paused = true; }
     @Override protected void handleOnResume() {
-        WalkService.paused = false;
+        WalkService.resumeHud();
         if (WalkService.running != null && WalkService.unavailable(getContext()) != null)
             WalkService.stopWalk();
         changed.run();
@@ -80,11 +80,19 @@ public final class WalkPlugin extends Plugin {
         try {
             String reason = WalkService.unavailable(getContext());
             if (reason != null) { call.reject(reason); return; }
-            WalkService.launch(getContext(),owner,kind,source,until);
+            WalkService.launch(getContext(),owner,kind,source,until,call.getString("session",""),
+                call.getBoolean("partyMarker",false));
             call.resolve();
         } catch (RuntimeException e) {
             call.reject("Couldn’t start tracking. Open GridWild and check GPS permissions.");
         }
+    }
+
+    @PluginMethod public void hideMarker(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            WalkService.hideMarker();
+            call.resolve();
+        });
     }
 
     @PluginMethod public void stop(PluginCall call) {

@@ -1,7 +1,7 @@
-# GridWild for Android · Native 5
+# GridWild for Android · Native 6
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.5.1. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.6.1. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
 
 ## Install and check
@@ -78,7 +78,7 @@ or sign-in return links.
    Reopen GridWild and check Me for the completed upload. For a batch, check
    that the uploaded count advances without restarting and that the submit
    button disappears when no drafts are selectable. Private draft backups
-   and party route sync continue through the open app.
+   still run through the open app.
 6. If a write loses its response, Android checks for the observation or photo
    by UUID. If it cannot confirm delivery, review the record on iNaturalist
    before authorizing another attempt. An explicit retry can duplicate a
@@ -108,15 +108,63 @@ receipts with the saved draft on return. The browser keeps its existing outbox.
 5. Check that sign-out, leaving a party, and removing the app from Recents
    stop tracking. Test with notifications denied and check that no walk starts.
 
+## Native 6A · Background party route sync
+
 The foreground location service starts from a visible app after confirmation.
-Android collects timestamped fixes while the activity is paused. They wait
-in app-private SQLite for the HUD to resume. Visited squares go to fog and
-party points go to the existing signed-in or guest player's route queue.
-The queue checks the party end time before sending background points.
+Android stores timestamped fixes while the activity is paused. Party walks
+use the existing player session (including guests) in memory. Quest-only walks
+send no route. Route uploads never update general player presence.
+
+The server advertises batch support on create-party and get-party. Before
+that deployment, the prompt says points sync on return. To roll back, turn
+off those capability flags and leave add-party-route-point batch handling
+available for in-progress walks and pending retries.
+
+1. Install the APK as an update. Start a party and join from a second phone.
+   On the walking phone, confirm the prompt mentions batches, then lock it.
+2. Walk for five minutes with a turn. Check the party route on the second
+   phone before unlocking the first. Allow for the viewer's normal party refresh.
+3. Repeat in Battery Saver. Compare the battery use over similar routes and
+   durations with the same screen-off time, signal and GPS conditions.
+4. Disable data for part of a walk, then restore it with the phone locked.
+   Verify the gap fills. Unlock and check for a continuous route without
+   repeated points, and verify visited squares under Fog of war.
+5. End the party from the other phone during a data outage. Only samples
+   taken within the membership and party window should appear after recovery.
+   Try Stop tracking from the notification, sign-out and a quest-only walk.
+
+The service uses the existing GPS feed. The first queued point schedules one
+transfer after about 90 seconds, or 180 seconds in Battery Saver. Sleep may
+delay delivery. No new wake locks, periodic network polls or GPS listeners.
+Offline recovery waits for a validated connection and drains up to 100 samples
+per request. Temporary failures back off to 12 minutes. The server derives
+each route ID from the player, party and capture millisecond so retries and
+simultaneous HUD recovery can safely overlap.
+
+Acknowledged fixes remain available for fog on return. The existing local
+party outbox takes over unsent points, including the tail of a stopped walk.
 The native buffer deletes processed fixes after acknowledgment and prunes
 unprocessed fixes older than seven days on the next read. Remote changes
 are learned on reconnect. The local limit is the scheduled party end or
 four hours, whichever is earlier. No automatic restart after process death.
+
+## Native 6B and 6C · Party markers and remote changes
+
+Apply `20261230000000_party_walk_markers.sql` before enabling the new feed.
+Start Walk with a signed-in account and HUD visibility enabled. Only members
+currently in that same active party can see a background marker, subject to
+blocks and the normal nearby radius. Both HUDs show the local capture time.
+Markers expire four minutes after the fix. Turning visibility off disables
+the marker for the remainder of that walk. Stop tracking attempts to clear
+the marker immediately. The existing party route and history are separate.
+
+While locked, each route upload checks membership and active party state.
+End the party or leave from another device and verify tracking stops on the
+next batch or online return. Only an actual end should trigger a recap alert.
+Without new samples or internet, local tracking can continue to its deadline.
+There is no stationary status poll. Check a hidden player, a blocked viewer
+and a quest-only walk separately. To roll back markers, omit the party ID
+from the nearby query and leave the batch endpoint in place.
 
 ## Local alert field test
 
