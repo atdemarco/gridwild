@@ -5,6 +5,16 @@
 node_modules
 node_modules
 .npm-cache/
+/native/www/
+/native/artifacts/
+/native/android/local.properties
+/native/android/.gradle/
+/native/android/**/build/
+/native/android/app/src/main/assets/
+/native/android/capacitor-cordova-android-plugins/
+/native/android/.idea/
+/native/**/*.keystore
+/native/**/*.jks
 
 # Local research artifacts unrelated to the Gridwild application.
 /RSA_Codex/

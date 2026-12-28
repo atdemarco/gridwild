@@ -1,0 +1,217 @@
+# GridWild for Android · Native 4
+
+The test package is `native/artifacts/GridWild-debug.apk`. It installs as
+`com.gridwild.app`, version 0.4.2. Use a phone with an up-to-date Android
+System WebView. The minimum Android API level is 24 and the target is 36.
+
+## Install and check
+
+1. Copy the APK to the test phone by USB, open it in Files and choose Install.
+   For an existing installation, choose Update and keep the app's storage.
+2. Open GridWild. Grant precise location while using the app. Check that
+   the explorer, inset and map agree with your actual location.
+3. Sign in to the existing GridWild account. The app has its own storage.
+   Chrome's local drafts, login and downloaded areas stay in Chrome.
+4. Switch to 3D. Try a distant Vista, return to GPS and check the inset.
+5. Take a test photo, save a draft and reopen it. In airplane mode try
+   Details & notes → Suggest ID. The built-in model needs no download.
+   Below 60%, check that the top group and score appear with a warning
+   and leave your selection alone. Account actions, backups and submissions
+   use production services. Avoid submitting a test sighting.
+6. Test GPS recovery and the opt-in screen-off behavior below.
+7. Save an offline area before testing airplane mode. The bundled interface
+   and identification files are local. New areas and account sync need data.
+
+This is a debug build for private testing. Keep the local signing key private
+and use the same key for updates. Removing the app clears its local data.
+Back up or submit drafts before removing it. Website releases do not update
+the packaged interface. Install a new APK to pick up interface changes.
+
+## Background upload field test
+
+1. Update in place. While online, open Me → Accounts and confirm the linked
+   iNaturalist account on this phone. Check any submissions left from 0.3.2
+   against iNaturalist before tapping Retry to move them to Android.
+2. In Layer Controls, choose **Wi-Fi only for iNaturalist uploads** if desired.
+   The default allows mobile data too. This preference applies to this device.
+3. In airplane mode, take two photos of one real sighting. Save a draft and
+   check that saving alone leaves it private. Choose Submit to iNaturalist
+   when ready to publish. Wait for the queued status before leaving GridWild.
+4. Minimize the app and restore connectivity with the phone locked. For a
+   Wi-Fi-only test, restore cellular first and confirm the upload waits.
+   Android schedules the work and may delay it. Avoid Force stop.
+5. Check iNaturalist from another device for one observation with both photos.
+   Reopen GridWild and check Me for the completed upload. For a batch, check
+   that the uploaded count advances without restarting and that the submit
+   button disappears when no drafts are selectable. Private draft backups
+   and party route sync continue through the open app.
+6. If a write loses its response, Android checks for the observation or photo
+   by UUID. If it cannot confirm delivery, review the record on iNaturalist
+   before authorizing another attempt. An explicit retry can duplicate a
+   submission if iNaturalist still hasn't returned its receipt.
+
+The Android outbox stages photos in private storage until completion or removal.
+It protects the queued GridWild session with Android Keystore and obtains the
+iNaturalist API token in memory for the linked account. The HUD reconciles
+receipts with the saved draft on return. The browser keeps its existing outbox.
+
+## Walk field test
+
+1. Open Layer Controls → Start Walk. With no active quest or party, this
+   opens the usual Field Party creator with Private selected. Start a solo
+   party online. Confirm the separate GPS prompt and allow notifications
+   and precise location while using the app. Check for the timer and Stop
+   tracking action in Android notifications before leaving the app.
+2. Walk outdoors along a short route with a turn. Minimize GridWild, lock
+   the phone for several minutes, then return. Look for the turn in the
+   existing party route after sync. Check visited squares with Fog of war.
+3. Use Stop tracking from the notification. It stops background recording
+   only. Foreground party tracking continues. End the party to save its recap.
+4. Start a walking quest and decline tracking. Confirm no notification.
+   Enable it from Layer Controls, lock and unlock, then leave the quest.
+   Quest-only tracking updates visits and checks the target on return.
+   Observation evidence is still required. No quest-only route is uploaded.
+5. Check that sign-out, leaving a party, and removing the app from Recents
+   stop tracking. Test with notifications denied and check that no walk starts.
+
+The foreground location service starts from a visible app after confirmation.
+Android collects timestamped fixes while the activity is paused. They wait
+in app-private SQLite for the HUD to resume. Visited squares go to fog and
+party points go to the existing signed-in or guest player's route queue.
+The queue checks the party end time before sending background points.
+The native buffer deletes processed fixes after acknowledgment and prunes
+unprocessed fixes older than seven days on the next read. Remote changes
+are learned on reconnect. The local limit is the scheduled party end or
+four hours, whichever is earlier. No automatic restart after process death.
+
+## Local alert field test
+
+1. In Layer Controls, tap Enable field alerts and allow notifications.
+   If already authorized, open Notification preferences for Android's channel controls.
+2. Start a walking quest outside its target and accept Start Walk. Lock the
+   screen and enter the target. Tap the arrival alert to open Quest Status.
+   Check that leaving and reentering produces no second alert. Also test
+   with a different quest in the visible HUD. Screen-off arrivals need active
+   background GPS. No location is sent to a push service.
+3. Start a private party and decline tracking. Check the five-minute reminder
+   and end alert. Tap them for the party cover and recap. Android can delay
+   inexact alarms. A late warning uses the remaining time, and a warning
+   delivered after the deadline is skipped. Leaving cancels pending timers.
+4. During a separate tracked walk, disable location services. Tap the
+   interruption alert to return to Layer Controls. A voluntary stop should
+   stay quiet. Force-stopping Android apps prevents reliable alerts.
+5. Only uploads that transition into Needs attention should notify. Tap to
+   open Me at the affected draft. Success, paused uploads and automatic
+   retries stay quiet.
+
+The Android module adds `alerts.js`, a private alarm receiver and four
+notification channels. Only the current active party is scheduled. Remote
+changes are learned when party data refreshes. After a phone reboot, reopen
+GridWild to restore party timers. Notification tap destinations are tied
+to the active player. Arrival deduplication stays local to this installation.
+
+## Two-phone party test
+
+Use two different accounts. Create a public party on the first phone and accept
+an invite on the second. Check End on the leader's banner and Leave on the
+member's. With the leader's party open, leave on the second phone. On the
+next foreground refresh, check that the count drops and that chat and Activity
+name the departing explorer. Rejoin from Live nearby. Private parties should
+stay out of that list. If an older app dismissed a public party after a rejected
+End, use Live nearby → View → Leave Party while the party is still active.
+
+## Social push field test
+
+1. Install the latest update, sign in to GridWild and open Layer Controls.
+   Choose Enable social alerts and allow notifications if asked. Tap Test.
+   The test uses the real Firebase connection and opens the GridWild inbox.
+   Allow one minute between tests.
+2. With the screen locked, have another player invite you to a party, then
+   join it and try party chat. Test a direct message, friend request and a
+   shared Vista. The system shows a generic description. Open it to see
+   the content inside the app. Tapping an invitation never accepts it.
+3. Edit a joined survey from a different owner's account to test updates.
+   Copying a survey link has no named recipient and sends no push.
+4. Tap Social alerts • On to stop receiving these alerts. GPS, party
+   timers and quest arrival alerts operate independently. Sign-out clears
+   the local binding. Push requires connectivity and Google Play services.
+5. Handle a request in GridWild without tapping the Android notification.
+   Check that its notification leaves the shade and any unrelated alerts
+   remain. Read the latest chat in one room and check that only that room's
+   alert clears. Launcher badges depend on the remaining notifications.
+
+## Notification preferences
+
+1. In Layer Controls → Notification preferences, set individual field and
+   social categories to Alert, Silent or Off. Use Sound & vibration in Android
+   to change system channel behavior. Android can further restrict delivery.
+   Settings are saved per player on this installation. Social alerts still
+   require a separate opt-in.
+2. Quiet hours are off by default. Choose a window that includes the current
+   local time and tap Save. Use Test next to Social alerts. Check that a
+   notification appears silently. Try again outside the window after the
+   one-minute test cooldown. Quiet hours cover every category, including GPS
+   interruptions. The active tracking notice and Stop control remain available.
+3. The lock screen defaults to the alert type. Generic mode also redacts the
+   tray. Hidden mode requests no lock-screen notification. Changing privacy
+   clears previously posted notices and refreshes an active walk notice.
+4. Set Party chat to Off. Check that a message still appears in the party.
+   The phone filters incoming pushes locally. In-game messages, existing
+   sharing links, and other installations are unaffected. Copying a link
+   by itself does not address a player or trigger a push.
+
+## Messaging setup
+
+The Android build uses the ignored `android/app/google-services.json` for
+`com.gridwild.app` in Firebase project `gridwild-field-alerts`. Download it
+from Firebase project settings on a fresh checkout before building for push.
+The sender credential belongs only in the Supabase secret `GW_PUSH_SENDER`
+(base64 service-account JSON with cloudmessaging.messages.create).
+Do not bundle a sender credential. FCM auto-initialization is disabled.
+
+The migration `20261228000000_android_social_alerts.sql` checks recipient
+sessions, blocks and membership, then queues a one-use ticket via pg_net.
+The `field-push` Edge Function uses GridWild account sessions and database
+tickets. Deploy with --no-verify-jwt, since GridWild sessions are opaque.
+Push is best effort. Existing inbox and chat refresh behavior remains.
+To pause all outbound database notifications, disable the three gw_push
+triggers on player_interactions, chat_messages and surveys. To retest the
+database rules, run native/test/push.sql inside BEGIN and ROLLBACK only.
+
+## Rebuild
+
+From the repository root, use a current Node.js version supported by
+Capacitor 8, Git, JDK 21, Android SDK Platform 36 and Build Tools 35.0.0.
+On a new checkout set `JAVA_HOME` and `ANDROID_HOME` for the local toolchain.
+This Windows checkout can also reuse the tools and debug key in the ignored
+`.netlify/native-tools` directory. Keep its `android-user/debug.keystore`
+when cleaning the download cache.
+
+```sh
+npm --prefix native ci
+npm --prefix native run android
+```
+
+The build copies only approved client assets to `native/www`, synchronizes
+Capacitor, tests the bundle and runs the Android upload unit tests in Gradle.
+Run `node --test scripts/test-observation-outbox.js` for shared outbox checks.
+New client files need to be
+tracked by Git for inclusion. Generated files and the APK stay out of Git.
+With Playwright Core available to Node and Chrome installed, run
+`node native/test-walk.cjs` from the repository root after the build. It
+uses the packaged HUD with simulated bridge calls and no external traffic.
+Compile `native/test/AlertRulesCheck.java` alongside `AlertRules.java` with
+JDK 21 and run `com.gridwild.app.AlertRulesCheck` for geometry and timer tests.
+For a connected development device, the Gradle task `:app:connectedDebugAndroidTest`
+checks the package identity and the presence of the bundled HUD.
+
+## Integration
+
+Capacitor serves bundled HTML and JavaScript under the existing HTTPS origin
+to preserve relative URLs, CDN access and shared links. MainActivity passes
+the connection probe and Netlify function calls through to the network.
+The app skips the website service worker. External sign-in opens in the
+browser. After authorizing iNaturalist, return to GridWild and check Me →
+Accounts. The system camera handles photo capture and the file provider
+shares only the app's Pictures directory. The native bundle adds `walk.js`.
+The website does not load the Android bridge or request new permissions.

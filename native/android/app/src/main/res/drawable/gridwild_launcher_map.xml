@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Let the map run through the launcher crop on every side. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#10130f" android:pathData="M0,0H108V108H0Z"/>
+    <path android:fillColor="#55a5b0"
+        android:pathData="M0,39 C26,48 32,23 51,21 S78,41 108,21 V38 C78,58 70,36 51,38 S26,65 0,56Z"/>
+    <path android:fillColor="#79b97a"
+        android:pathData="M0,75 C26,84 32,59 51,57 S78,77 108,57 V74 C78,94 70,72 51,74 S26,101 0,92Z"/>
+    <path android:strokeColor="#3DEFE6D3" android:strokeWidth="2"
+        android:pathData="M6,0V108 M22,0V108 M38,0V108 M54,0V108 M70,0V108 M86,0V108 M102,0V108 M0,6H108 M0,22H108 M0,38H108 M0,54H108 M0,70H108 M0,86H108 M0,102H108"/>
+</vector>

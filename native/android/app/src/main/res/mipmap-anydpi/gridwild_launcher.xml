@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 7 uses the same artwork without the adaptive launcher mask. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/gridwild_launcher_map"/>
+    <item android:drawable="@drawable/gridwild_launcher_focus"/>
+</layer-list>

@@ -1,0 +1,48 @@
+// Build a local app shell from the same public sources as the website.
+// Never copy the project root, developer profiles, server code or .env.
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const root = path.resolve(__dirname, "..");
+const www = path.join(__dirname, "www");
+const adapters = ["uploads.js","push.js","notification-settings.js","alerts.js","walk.js"];
+function publicFiles() {
+  const paths = execFileSync("git", ["ls-files", "-z", "--", "js", "css", "vendor",
+    "assets/genuscodex", "assets/offline-id/v1"], { cwd: root, encoding: "utf8" });
+  const files = new Set(["index.html", ...adapters, "manifest.webmanifest", "favicon.ico",
+    "assets/gridwild-icon.svg", "assets/playable_taxonomy/playable_taxon_profiles.json",
+    "assets/playable_taxonomy/generated_playable_taxa_manifest.json",
+    "assets/playable_taxonomy/scored_playable_taxa_manifest.json"]);
+  for (const file of paths.split("\0")) {
+    if (/^(js\/[^/]+\.js|css\/[^/]+\.css|vendor\/[\w./-]+\.(js|css|png|txt)|assets\/genuscodex\/[\w-]+\.json|assets\/offline-id\/v1\/[\w.-]+\.(js|wasm|tflite|json|txt))$/.test(file))
+      files.add(file);
+  }
+  return files;
+}
+
+function bundle() {
+  const files = publicFiles();
+  fs.mkdirSync(www, { recursive: true });
+  // Refuse unexpected content instead of silently shipping stale files.
+  for (const name of fs.readdirSync(www, { recursive: true })) {
+    const stat = fs.lstatSync(path.join(www, name));
+    if (stat.isSymbolicLink() || (!stat.isDirectory() && !files.has(name.split(path.sep).join("/"))))
+      throw new Error("Unexpected file in native/www: " + name);
+  }
+  for (const name of files) {
+    const source = path.join(adapters.includes(name) ? __dirname : root, name);
+    const target = path.join(www, name);
+    if (!fs.lstatSync(source).isFile()) throw new Error("Unexpected source: " + name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (name === "index.html") {
+      const html = fs.readFileSync(source, "utf8");
+      // Keep HUD controls inside the Android status and navigation bars.
+      fs.writeFileSync(target, html.replace("viewport-fit=cover", "viewport-fit=contain")
+        .replace('<script src="js/gw-observation-outbox.js">','<script src="uploads.js"></script>\n    $&')
+        .replace('<script src="js/mobilepanels.js">', adapters.slice(1).map(file=>'<script src="'+file+'"></script>\n    ').join("")+'$&'));
+    } else fs.copyFileSync(source, target);
+  }
+  console.log("Bundled " + files.size + " GridWild files for Capacitor.");
+}
+if (require.main === module) bundle();
+module.exports = { publicFiles, www, adapters };

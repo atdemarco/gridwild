@@ -23,7 +23,8 @@ function fixture(
     locks: new Set(),
     observations: new Map(),
     photos: new Map()
-  }
+  },
+  native = null
 ) {
   let now = Date.now(),
     player = "player-a",
@@ -152,6 +153,10 @@ function fixture(
   window.crypto = crypto.webcrypto;
   vm.createContext(context);
   vm.runInContext(read("js/gw-draft-observations.js"), context);
+  if (native) {
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { GridWildUploads: native } };
+    vm.runInContext(read("native/uploads.js"), context);
+  }
   vm.runInContext(read("js/gw-observation-outbox.js"), context);
   const api = window.GridWildObservationOutbox;
   const add = async (id = "draft-1") =>
@@ -214,6 +219,82 @@ function fixture(
     failMeta: (value) => (failMeta = value)
   };
 }
+function androidFixture() {
+  const native = {
+    rows: new Map(), calls: [], addListener() {},
+    async command(input) {
+      const {action,owner,id} = input;
+      this.calls.push(clone(input));
+      if(action==="account") {this.owner=owner;return {wifi:true};}
+      assert.equal(owner,this.owner);
+      if(action==="list") return {wifi:true,rows:clone([...this.rows.values()])};
+      if(action==="begin") this.rows.set(id,{id,...clone(input.job),status:"preparing"});
+      const row=this.rows.get(id);
+      if(action==="commit" || action==="retry") {
+        assert.equal(input.session,"session-"+owner);
+        row.status="queued";
+      }
+      if(action==="pause") row.status="paused";
+      if(action==="forget") this.rows.delete(id);
+      return clone(row);
+    }
+  };
+  return native;
+}
+test("Android stages a reviewed offline draft, reconciles after restart and never starts a web uploader",async()=>{
+  const native=androidFixture(), app=fixture(undefined,native);
+  const draft=await app.add();
+  app.window.navigator.onLine=false;
+  const who=await app.api.submissionIdentity();
+  assert.equal(native.rows.size,0);
+  await app.api.enqueue(draft.id,who);
+  const before=app.api.getJob(draft.id);
+  assert.equal(before.nativeReady,true);
+  assert.equal(app.writes(),0);
+  const row=native.rows.get(before.id);
+  assert.equal(row.payload.observation.uuid,app.storage.get(draft.id).handoff.observationUUID);
+  assert.equal(row.payload.observation.latitude,38.9);
+  assert.equal(row.payload.observation.positional_accuracy,8);
+  assert.deepEqual(native.calls.filter(c=>c.action==="chunk").map(c=>c.bytes),["YQ==","YQ=="]);
+  assert.equal(JSON.stringify(before).includes("session-player"),false);
+  app.document.hidden=true;
+  Object.assign(row,{observationId:43,uploaded:{"photo-1":56},status:"uploading"});
+  const next=fixture(app.shared,native);
+  let events=0;
+  next.window.addEventListener("gwINatObservationUploaded",()=>events++);
+  await next.api.process();
+  assert.equal(next.storage.get(draft.id).handoff.uploadedPhotoIds["photo-1"],56);
+  assert.equal(events,0);
+  Object.assign(row,{status:"completed",completedAt:Date.now()});
+  row.uploaded["photo-2"]=57;
+  await Promise.all([next.api.process(),next.api.process()]);
+  assert.equal(next.api.status(draft.id).status,"completed");
+  assert.equal(next.storage.get(draft.id).status,"uploaded");
+  assert.equal(events,1);
+  assert.equal(next.writes(),0);
+  assert.equal(native.rows.size,0);
+  assert.equal(native.calls.filter(c=>c.action==="commit").length,1);
+});
+test("Android pause, uncertain receipt, explicit retry, removal and draft retention",async()=>{
+  const native=androidFixture(), app=fixture(undefined,native);
+  const {id}=await app.add();
+  await app.api.enqueue(id,await app.api.submissionIdentity());
+  const row=native.rows.get(app.api.getJob(id).id);
+  await app.api.pause(id);
+  assert.equal(row.status,"paused");
+  row.uncertain=true;
+  app.window.GridWildQuests={openQuestConfirmDialog:async()=>false};
+  await app.api.retry(id);
+  assert.equal(row.status,"paused");
+  app.window.GridWildQuests.openQuestConfirmDialog=async()=>true;
+  await app.api.retry(id);
+  assert.equal(row.status,"queued");
+  assert.equal(native.calls.find(c=>c.action==="retry").approved,true);
+  await app.api.remove(id);
+  assert.equal(native.rows.size,0);
+  assert.equal(app.api.status(id),null);
+  assert.equal(app.storage.get(id).photos.length,2);
+});
 test("a first batch submission offline offers a walk on reconnect, once per player if disabled", async () => {
   const app = fixture();
   const { offers, starts } = app.enableWalks();
