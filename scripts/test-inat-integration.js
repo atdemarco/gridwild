@@ -115,8 +115,10 @@ function backend() {
     body: JSON.stringify({ player_id: playerId, session_token: "gridwild-session" }),
     ...extra
   });
-  async function start() {
-    const result = await load("inat-oauth-start").handler(event());
+  async function start(android = false) {
+    const input = event();
+    if (android) input.body = JSON.stringify({ ...JSON.parse(input.body), return_to: "android" });
+    const result = await load("inat-oauth-start").handler(input);
     assert.equal(result.statusCode, 200);
     return {
       result,
@@ -179,6 +181,47 @@ test("OAuth requires a GridWild session and checks origin, method, and state bef
   assert.equal(b.calls.length, 0);
   await b.finish({ ...started, cookie: "" });
   assert.equal(b.calls.length, 0);
+});
+
+test("Android OAuth crosses browsers only through a sealed return and the initiating app session", async () => {
+  const b = backend();
+  const started = await b.start(true);
+  const browser = await b.finish(started, { headers: {} });
+  assert.equal(browser.statusCode, 302);
+  const url = new URL(browser.headers.Location);
+  assert.equal(url.origin + url.pathname, "https://www.gridwild.com/open/");
+  assert.equal(url.search, "");
+  const receipt = new URLSearchParams(url.hash.slice(1)).get("return");
+  assert.ok(receipt);
+  for (const value of ["authorization-code", started.state, "gridwild-session", playerId])
+    assert.ok(!browser.headers.Location.includes(value));
+  assert.equal(b.calls.length, 0);
+  const finish = (token, cookie = started.cookie, extra = {}, origin = "https://www.gridwild.com") => {
+    const input = b.event({ headers: { origin, Cookie: cookie } });
+    input.body = JSON.stringify({ ...JSON.parse(input.body), receipt: token, ...extra });
+    return b.load("inat-oauth-callback").handler(input);
+  };
+  assert.equal((await finish(receipt, "")).statusCode, 401);
+  assert.equal((await finish(receipt, (await b.start(true)).cookie)).statusCode, 400);
+  assert.equal((await finish(receipt, (await b.start()).cookie)).statusCode, 403);
+  assert.equal((await finish(receipt, started.cookie, { player_id: "different" })).statusCode, 403);
+  assert.equal((await finish(receipt, started.cookie, { session_token: "changed" })).statusCode, 403);
+  assert.equal((await finish(receipt, started.cookie, {}, "https://other.invalid")).statusCode, 403);
+  const expired = b.load("_inat-connection").seal(
+    { state: started.state, code: "expired", expiresAt: Date.now() - 1 }, "android-return"
+  );
+  assert.equal((await finish(expired)).statusCode, 400);
+  const declined = await b.finish(started, {
+    headers: {}, queryStringParameters: { error: "access_denied", state: started.state }
+  });
+  const denial = new URL(declined.headers.Location).hash.split("=")[1];
+  assert.match((await finish(denial)).body, /declined/);
+  assert.equal(b.calls.length, 0);
+  const done = await finish(receipt);
+  assert.equal(done.statusCode, 200);
+  assert.deepEqual(JSON.parse(done.body), { connected: true });
+  assert.match(done.headers["Set-Cookie"], /Max-Age=0/);
+  assert.ok(b.rows.has(playerId));
 });
 
 test("authorization is encrypted, bound to the player, restored, and disconnected server-side", async () => {

@@ -832,10 +832,20 @@
     }
   };
 
+  // A link can arrive just after the shell opens. Defer the automatic tour
+  // for this launch without marking it completed for the next visit.
+  let openedLink = false;
+  window.addEventListener("gwSharedLinkOpened", () => {
+    openedLink = true;
+    document.querySelector(".gw-splash-card")?.closest(".gw-onboard-backdrop")?.remove();
+  });
   document.addEventListener("DOMContentLoaded", () => {
-    if (!localStorage.getItem(STORAGE_KEY) && !window.GridWildPartyInvites?.hasLanding() &&
-        !new URLSearchParams(location.search).has("vista")) {
-      setTimeout(launchSplash, 600);
-    }
+    const params = new URLSearchParams(location.search);
+    if (["vista", "party_report", "survey"].some(key => params.has(key)) ||
+        window.GridWildPartyInvites?.hasLanding()) return;
+    setTimeout(() => {
+      if (!openedLink && !localStorage.getItem(STORAGE_KEY) && !window.GridWildPartyInvites?.hasLanding())
+        launchSplash();
+    }, 600);
   });
 })();

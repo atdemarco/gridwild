@@ -687,6 +687,7 @@ async function checkLifecycle(page, enter) {
   await tap("#gwSurveyInfoShare");
   await wait();
   assert.equal(await page.evaluate(() => new URL(window.testLink).search), "?survey=" + row.id);
+  assert.equal(await page.evaluate(() => new URL(window.testLink).pathname), "/open/");
   await tap("#gwSurveyInfoJoin");
   await wait();
   assert.equal(await features(), 3);

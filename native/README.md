@@ -1,7 +1,7 @@
-# GridWild for Android · Native 4
+# GridWild for Android · Native 5
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.4.2. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.5.0. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
 
 ## Install and check
@@ -26,6 +26,40 @@ This is a debug build for private testing. Keep the local signing key private
 and use the same key for updates. Removing the app clears its local data.
 Back up or submit drafts before removing it. Website releases do not update
 the packaged interface. Install a new APK to pick up interface changes.
+
+## Android App Links and sharing
+
+The local 0.4.2 checkpoint is `a81df7386`. Publishing the web changes and
+installing the new APK are separate steps. For end-to-end testing, publish
+the matching website first. Check that https://www.gridwild.com/.well-known/assetlinks.json
+serves JSON with HTTP 200 without redirects, then update the app in place.
+The association uses the private test build's public signing fingerprint.
+For Google Play, use the Play app signing certificate fingerprint for the
+distributed app. Remove the test fingerprint when retiring private builds.
+
+Only https://www.gridwild.com/open/ is registered. Plain home links and old
+query links still use the browser. New links fall back to the existing web
+handlers when opened without Android. The native listener handles startup
+and subsequent taps without reloading the HUD. Never log invitation URLs
+or sign-in return links.
+
+1. Send a new party link to another test phone through Share invitation.
+   Tap the link in a messaging app with GridWild closed, check that the
+   invitation appears before joining, then repeat with GridWild running.
+   Replace the invitation and confirm that the old link stops working.
+2. Share an unlisted Vista snapshot through Android and check its original
+   framing. Test a shareable survey and party recap too. Confirm the same
+   links work in a browser without the app. Verify that the homepage stays
+   in the browser. A typed or pasted URL can stay in the browser.
+3. Connect iNaturalist from a test account. Authorization uses the external
+   browser. If it stays there, tap **Return to GridWild**. The app must
+   finish within two minutes with the original account and state cookie.
+   Check the connected username in Me. Declining should leave the account
+   unchanged. There is no change to the registered iNaturalist callback.
+4. On a connected development device running Android 12 or later, use
+   `adb shell pm get-app-links com.gridwild.app` to inspect verification.
+   For a build installed before publication, request verification with
+   `adb shell pm verify-app-links --re-verify com.gridwild.app`.
 
 ## Background upload field test
 
@@ -211,7 +245,7 @@ Capacitor serves bundled HTML and JavaScript under the existing HTTPS origin
 to preserve relative URLs, CDN access and shared links. MainActivity passes
 the connection probe and Netlify function calls through to the network.
 The app skips the website service worker. External sign-in opens in the
-browser. After authorizing iNaturalist, return to GridWild and check Me →
-Accounts. The system camera handles photo capture and the file provider
+browser. The Android callback returns a sealed receipt through an App Link.
+The system camera handles photo capture and the file provider
 shares only the app's Pictures directory. The native bundle adds `walk.js`.
 The website does not load the Android bridge or request new permissions.

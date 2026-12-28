@@ -326,6 +326,7 @@ async function test() {
     await panel.locator("[readonly]").waitFor();
     const urlText = await panel.locator("[readonly]").inputValue();
     const sharedUrl = new URL(urlText);
+    assert.equal(sharedUrl.pathname, "/open/");
     assert.equal(sharedUrl.searchParams.get("snapshot"), "1");
     for (const [name, scheme] of [
       ["email", "mailto:"],

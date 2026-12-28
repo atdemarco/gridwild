@@ -5,6 +5,17 @@
   command = "npm run build:offline"
 
 [[headers]]
+  for = "/.well-known/assetlinks.json"
+  [headers.values]
+    Content-Type = "application/json"
+    Cache-Control = "public, max-age=300"
+[[headers]]
+  for = "/open/*"
+  [headers.values]
+    Referrer-Policy = "no-referrer"
+    Cache-Control = "no-store"
+
+[[headers]]
   for = "/gridwild-sw.js"
   [headers.values]
     Cache-Control = "no-cache"

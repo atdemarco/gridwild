@@ -145,8 +145,26 @@
       window.GridWildAccount?.openModal?.("login");
       throw new Error("Log in to GridWild, then choose Connect iNaturalist again.");
     }
-    const data = await request("inat-oauth-start");
+    const android = window.GridWildAndroidLinks;
+    const data = await request("inat-oauth-start", android
+      ? { ...credentials(), return_to: "android" }
+      : credentials());
+    if (android && !new URL(data.authorize_url).searchParams.get("state")?.startsWith("android."))
+      throw new Error("Android linking needs the GridWild website update. Please try again later.");
     window.location.assign(data.authorize_url);
+  }
+
+  async function completeAndroidReturn(receipt) {
+    const owner = credentials();
+    if (!owner || !window.GridWildAndroidLinks) throw new Error("Sign in and connect iNaturalist again.");
+    await request("inat-oauth-callback", { ...owner, receipt });
+    if (!sameAccount(owner, credentials())) return;
+    // Ignore any pre-return token check still in flight.
+    generation++;
+    pending = null;
+    const current = await refresh(true);
+    if (current && sameAccount(owner, credentials()))
+      window.showGridWildToast?.(`Connected to iNaturalist as @${current.user.login}.`);
   }
 
   async function disconnect() {
@@ -213,6 +231,7 @@
 
   window.GridWildINatAuth = {
     connect,
+    completeAndroidReturn,
     disconnect,
     refresh,
     getAPIToken,

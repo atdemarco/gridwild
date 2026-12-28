@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Open GridWild</title>
+  <style>
+    body{margin:0;background:#1d1814;color:#fff7e3;font:1rem/1.5 system-ui;display:grid;place-items:center;min-height:100svh}
+    main{max-width:23rem;margin:1rem;padding:1.6rem;border:1px solid #907240;border-radius:1.5rem;background:#30271f}
+    h1{font-size:1.5rem;margin:0;color:#ffda86}
+    a{display:inline-block;padding:.75rem 1.1rem;font-weight:700;border-radius:2rem;background:#ffda86;color:#30271f;text-decoration:none}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>GridWild</h1>
+    <p id="message">Opening your link…</p>
+    <a id="action" href="/">Go to GridWild</a>
+  </main>
+  <script src="/js/gw-links.js"></script>
+  <script>
+    const link = window.GridWildLinks?.parse(location.href);
+    const message = document.getElementById("message");
+    const action = document.getElementById("action");
+    if (link?.kind === "return") {
+      // Some browsers keep redirects in the tab and require a user gesture.
+      history.replaceState(null, "", "/open/");
+      message.textContent = "Return to the Android app that started this request to finish linking iNaturalist.";
+      action.textContent = "Return to GridWild";
+      action.href = "intent://www.gridwild.com/open/#return=" + link.receipt +
+        "#Intent;scheme=https;package=com.gridwild.app;end";
+    } else if (link) {
+      // The existing homepage handlers work with or without an installed app.
+      location.replace("/" + location.search + location.hash);
+    } else {
+      message.textContent = "This link is incomplete. Ask the sender for a new GridWild link.";
+    }
+  </script>
+</body>
+</html>

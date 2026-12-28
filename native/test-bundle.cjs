@@ -12,6 +12,7 @@ test("bundled shell points to locally packaged scripts, styles and images", () =
   assert.match(html, /viewport-fit=contain/);
   assert.match(html, /<script src="walk.js"><\/script>/);
   assert.match(html, /<script src="alerts.js"><\/script>/);
+  assert.ok(html.includes('src="links.js"') && html.indexOf('src="js/gw-links.js"') < html.indexOf('src="links.js"'));
   assert.ok(html.includes('src="uploads.js"') && html.indexOf('src="uploads.js"') < html.indexOf('src="js/gw-observation-outbox.js"'));
   assert.ok(html.includes('src="notification-settings.js"') && html.indexOf("notification-settings.js") < html.indexOf("alerts.js"));
   const files = publicFiles();

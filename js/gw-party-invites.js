@@ -7,12 +7,7 @@
   const linked = () => !!window.GridWildINatSocial && !!window.GridWildINatAuth?.isConnected();
   const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
   const pendingKey = "gwPartyOAuthReturn";
-  const linkFor = (id, token) => {
-    const url = new URL("/", location.origin);
-    url.searchParams.set("party", id);
-    if (token) url.hash = "invite=" + token;
-    return url.href;
-  };
+  const linkFor = (id, token) => window.GridWildLinks.create("party", id, { invite: token });
   function element(tag, className, text) {
     const node = document.createElement(tag);
     node.className = className;
@@ -92,6 +87,10 @@
       const src = qrSrc(link);
       const caption = element("div", "gw-social-caption", "Share this link to invite someone");
       area.replaceChildren(caption, element("div", "gw-social-url", link), copyButton(link));
+      if (window.GridWildAndroidLinks)
+        area.append(button("Share invitation", () =>
+          window.GridWildAndroidLinks.share({ title: "GridWild Field Party", url: link })
+        ));
       if (src) {
         const img = element("img", "gw-party-qr", "");
         img.alt = "Scan to join this Field Party";
@@ -426,7 +425,8 @@
         actions.append(join);
         // Login/signup reloads the page. Keep scanned links too, not only browser URLs.
         const account = (mode) => {
-          history.replaceState(null, "", linkFor(info.party_id, info.invite_token));
+          const resume = new URL(linkFor(info.party_id, info.invite_token));
+          history.replaceState(null, "", "/" + resume.search + resume.hash);
           window.GridWildAccount.openModal(mode);
         };
         if (!signed) {

@@ -337,7 +337,7 @@ test("only the recipient accepts a mutual friend request, duplicate requests coa
 test("reviewed iNat invites recheck account, blocks, duplicates, link, and exact destination", async () => {
   const { social, guest, member, party, calls, remote } = fixture();
   const { token } = await social("link");
-  const reviewed_link = "https://test.invalid/?party=" + party.id + "#invite=" + token;
+  const reviewed_link = "https://test.invalid/open/?party=" + party.id + "#invite=" + token;
   const msg = {
     invite_token: token,
     reviewed_link,
@@ -376,7 +376,8 @@ test("reviewed iNat invites recheck account, blocks, duplicates, link, and exact
   assert.equal(message.body, msg.note + "\n\nJoin the Field Party on GridWild\n" + reviewed_link);
   remote.delivery = 0;
   remote.reserved = false;
-  assert.equal((await social("message", msg)).status, 504);
+  const olderClient = { ...msg, reviewed_link: reviewed_link.replace("/open/", "/") };
+  assert.equal((await social("message", olderClient)).status, 504);
   assert.equal((await social("message", msg)).status, 409);
   assert.equal(calls.length, 2);
 });

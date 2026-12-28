@@ -2573,9 +2573,7 @@
   }
 
   function surveyShareUrl(surveyId) {
-    const url = new URL(window.location.pathname,window.location.origin);
-    url.searchParams.set("survey", surveyId);
-    return url.toString();
+    return window.GridWildLinks.create("survey", surveyId);
   }
 
   async function copySurveyShareLink(surveyId) {
@@ -2606,21 +2604,27 @@
     if (!surveyId) return;
     if (sharedSurveyOpened) return;
 
-    const owner=currentPlayerId();
     sharedSurveyOpened=true;
+    if (!(await openLinkedSurvey(surveyId))) sharedSurveyOpened=false;
+  }
+
+  async function openLinkedSurvey(surveyId) {
+    const owner=currentPlayerId();
     try {
       await window.ensureGridWildSurveyDataLoaded?.();
       if(currentPlayerId()!==owner)return;
       const result = await window.GridWildAPI?.getSurveyById?.(surveyId);
-      if (!result?.survey || currentPlayerId()!==owner) return;
+      if (currentPlayerId()!==owner) return false;
+      if (result?.survey?.id !== surveyId) throw new Error("Survey unavailable");
 
       addSurveyRowToRuntime(result.survey);
       window.GridWildSurveyLayer?.render?.();
       openSurveyInfo(surveyId);
+      return true;
     } catch (err) {
-      sharedSurveyOpened=false;
       console.warn("Could not load shared survey:", err);
       window.showGridWildToast?.("That survey link is not available.");
+      return false;
     }
   }
 
@@ -2693,6 +2697,7 @@
           shareable
             ? `
           <button class="gw-quest-btn secondary" id="gwSurveyInfoShare">Share</button>
+          ${window.GridWildAndroidLinks ? '<button class="gw-quest-btn secondary" id="gwSurveyInfoCopy">Copy link</button>' : ""}
         `
             : ""
         }
@@ -2720,8 +2725,11 @@
     });
 
     root.querySelector("#gwSurveyInfoShare")?.addEventListener("click", () => {
+      if (window.GridWildAndroidLinks)
+        return window.GridWildAndroidLinks.share({ title: "GridWild survey", text: c.name, url: surveyShareUrl(surveyId) });
       copySurveyShareLink(surveyId);
     });
+    root.querySelector("#gwSurveyInfoCopy")?.addEventListener("click", () => copySurveyShareLink(surveyId));
 
     root.querySelector("#gwSurveyInfoEdit")?.addEventListener("click", () => {
       document.querySelectorAll(".gw-quest-modal-backdrop").forEach((el) => el.remove());
@@ -2931,6 +2939,7 @@
     openSurveyExplorer,
     openSurveyInfo,
     openLinkedSurveyFromUrl,
+    openLinkedSurvey,
     openNewSurveyConfigurator,
     bindQuestSheetControls,
     openQuestStatus,

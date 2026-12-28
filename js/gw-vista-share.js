@@ -128,9 +128,7 @@
       }
     };
     function links(token) {
-      const url = new URL("/", location.origin);
-      url.searchParams.set("vista", token);
-      url.searchParams.set("snapshot", "1");
+      const url = new URL(window.GridWildLinks.create("vista", token, { snapshot: true }));
       const message = encodeURIComponent(
         "Open this GridWild Vista — " + row.title + "\n" + url.href
       );
@@ -139,6 +137,14 @@
       const field = $("[readonly]");
       field.value = url.href;
       field.onclick = () => field.select();
+      if (window.GridWildAndroidLinks) {
+        const share = document.createElement("button");
+        share.textContent = "Share via Android";
+        share.onclick = () => window.GridWildAndroidLinks.share({
+          title: "GridWild Vista", text: row.title, url: url.href
+        });
+        $("[data-links]").append(share);
+      }
       $("[data-email]").href =
         "mailto:?subject=" +
         encodeURIComponent("GridWild Vista • " + row.title) +

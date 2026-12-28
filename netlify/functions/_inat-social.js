@@ -44,9 +44,11 @@ async function sendInvitation(db, viewer, party, body) {
   if (body.sender_inat_id !== auth.user.id)
     throw httpError(409, "Your iNaturalist account changed. Reopen Invite to start again.");
   if (auth.user.id === recipient) throw httpError(400, "Choose another naturalist.");
-  const link = new URL("/", configuration().redirect.origin);
+  const link = new URL("/open/", configuration().redirect.origin);
   link.searchParams.set("party", party.id);
   link.hash = "invite=" + body.invite_token;
+  // Older installed clients may still show the original homepage link.
+  if (body.reviewed_link === link.origin + "/" + link.search + link.hash) link.pathname = "/";
   if (body.reviewed_link !== link.href)
     throw httpError(
       409,

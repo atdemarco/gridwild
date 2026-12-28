@@ -18,9 +18,10 @@ exports.handler = async (event) => {
   try {
     const { body, playerId } = await requestAccount(event);
     const config = configuration();
-    const state = crypto.randomBytes(32).toString("base64url");
+    const android = body.return_to === "android";
+    const state = (android ? "android." : "") + crypto.randomBytes(32).toString("base64url");
     const context = seal(
-      { state, playerId, sessionToken: body.session_token, expiresAt: Date.now() + 600000 },
+      { state, android, playerId, sessionToken: body.session_token, expiresAt: Date.now() + 600000 },
       "oauth-state"
     );
     const params = new URLSearchParams({

@@ -17,6 +17,7 @@ const friend = {
 const naturalist = { inat_id: 55, login: "coastwalker" };
 const origin = "http://localhost:8888";
 const url = origin + "/?party=" + party + "#invite=" + token;
+const shared = url.replace("/?", "/open/?");
 const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 
 async function withPhone(run) {
@@ -124,9 +125,9 @@ async function withPhone(run) {
       if (name === "create-player-interaction") json = { interaction: { status: "pending" } };
       return route.fulfill({ json });
     }
-    const relative = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
+    const relative = u.pathname === "/" ? "index.html" : u.pathname === "/open/" ? "open/index.html" : u.pathname.slice(1);
     if (
-      !/^(?:index\.html|favicon\.ico|manifest\.webmanifest|connection-check\.json|(?:js|css|vendor|assets|config)\/[\w./-]+)$/.test(
+      !/^(?:index\.html|open\/index\.html|favicon\.ico|manifest\.webmanifest|connection-check\.json|(?:js|css|vendor|assets|config)\/[\w./-]+)$/.test(
         relative
       ) ||
       relative.includes("..") ||
@@ -218,7 +219,7 @@ test("guest invite, signup return, QR, search, in-app and reviewed iNat invitati
     await row("@coastwalker").getByText("Invite", { exact: true }).click();
     await page.locator(".gw-social textarea").waitFor();
     assert.equal(lookup("message").length, 0);
-    assert.equal(await page.locator(".gw-social .gw-social-url").textContent(), url);
+    assert.equal(await page.locator(".gw-social .gw-social-url").textContent(), shared);
     await shot("compose");
     await click("Back");
     assert.equal(lookup("message").length, 0);
@@ -229,7 +230,7 @@ test("guest invite, signup return, QR, search, in-app and reviewed iNat invitati
     assert.equal(lookup("message").length, 1);
     assert.equal(lookup("message")[0].confirmed, true);
     assert.equal(lookup("message")[0].note, "Come join the walk!");
-    assert.equal(lookup("message")[0].reviewed_link, url);
+    assert.equal(lookup("message")[0].reviewed_link, shared);
     assert.equal(lookup("message")[0].sender_inat_id, 32);
     await page.locator(".gw-social header button").click();
     // A missing encoder must never take the replacement link or copy action with it.
@@ -244,12 +245,52 @@ test("guest invite, signup return, QR, search, in-app and reviewed iNat invitati
     );
     assert.equal(await page.locator("[data-party-qr] img").count(), 0);
     await page.locator("[data-party-qr] .gw-invite-copy").waitFor();
-    await page.goto(url.replace(token, player));
+    await page.goto(shared.replace(token, player));
     await page.getByText("This invitation is no longer valid.").waitFor();
     await page.evaluate(() => window.GridWildAccount.openModal());
     await page.locator(".gw-social-privacy input").uncheck();
     await page.getByText("Saved", { exact: true }).last().waitFor();
     assert.equal(lookup("preferences").at(-1).discoverable, false);
+  });
+});
+
+test("Android link on first launch offers Join, shares through the app and handles another tap in place", async () => {
+  await withPhone(async ({ page, calls, click }) => {
+    await page.addInitScript((link) => {
+      window.testShares = [];
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        Plugins: {
+          GridWildLinks: {
+            addListener(name, listener) {
+              window.openTestLink = listener;
+              listener({ url: link });
+            },
+            share(data) { window.testShares.push(data); }
+          }
+        }
+      };
+    }, shared);
+    await page.route(origin + "/", async route => {
+      const html = fs.readFileSync("index.html","utf8");
+      await route.fulfill({ contentType:"text/html", body:html.replace(
+        '<script src="js/mobilepanels.js">', '<script src="links.js"></script>\n$&'
+      ) });
+    });
+    await page.route(origin + "/links.js", route => route.fulfill({ path: path.resolve("native/links.js") }));
+    await page.goto(origin);
+    await page.getByText("Marsh walk", { exact:true }).first().waitFor();
+    await page.waitForTimeout(700);
+    assert.equal(await page.locator(".gw-splash-card").count(), 0);
+    assert.equal(calls.filter(c => c.name === "join-party").length, 0);
+    await click("Join as guest");
+    await click("Share invitation");
+    await page.waitForFunction(() => window.testShares.length === 1);
+    assert.equal(await page.evaluate(() => window.testShares[0].url), shared);
+    await page.evaluate(link => window.openTestLink({url:link}), shared.replace(token, player));
+    await page.getByText("This invitation is no longer valid.").waitFor();
+    assert.equal(calls.filter(c => c.name === "join-party").length, 1);
+    assert.equal(page.url(), origin + "/");
   });
 });
 

@@ -343,7 +343,7 @@ function applyGridWildBootstrapData(data) {
       warnGridWildLoadFailure("Idle Local Niches load failed:", err)
     );
 
-    if (window.__gwState.activePartyId) {
+    if (window.__gwState.activePartyId || new URLSearchParams(location.search).has("party_report")) {
       ensureGridWildPartyLoaded().catch((err) =>
         warnGridWildLoadFailure("Idle Party module load failed:", err)
       );

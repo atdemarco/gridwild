@@ -627,20 +627,20 @@
   });
   window.GridWildVistas = {
     openMail(id) {
+      return this.openLink(id, true);
+    },
+    openLink(id, snapshot) {
       return perform(async () => {
+        if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error("This Vista link is invalid.");
         await window.ensureGridWildHerePanelLoaded();
-        await visit(id, true, true);
+        await visit(id, true, snapshot);
       });
     }
   };
   const linked = new URLSearchParams(location.search).get("vista");
   if (linked !== null) {
     const start = () =>
-      perform(async () => {
-        if (!/^[a-f0-9-]{36}$/i.test(linked)) throw new Error("This Vista link is invalid.");
-        await window.ensureGridWildHerePanelLoaded();
-        await visit(linked, true, new URLSearchParams(location.search).get("snapshot") === "1");
-      });
+      window.GridWildVistas.openLink(linked, new URLSearchParams(location.search).get("snapshot") === "1");
     if (window.__gwState?.bootstrapReady) start();
     else window.addEventListener("gwBootstrapReady", start, { once: true });
   }

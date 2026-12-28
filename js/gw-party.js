@@ -1634,6 +1634,7 @@
       .filter(Boolean)
       .join("\n");
     const shareData = { title, text, url };
+    if (window.GridWildAndroidLinks) return window.GridWildAndroidLinks.share(shareData);
 
     if (navigator.share && (!navigator.canShare || navigator.canShare(shareData))) {
       try {
@@ -2593,13 +2594,11 @@
   }
 
   function partyReportUrl(id) {
-    const base = `${window.location.origin}${window.location.pathname}`;
-    return `${base}?party_report=${encodeURIComponent(id)}`;
+    return window.GridWildLinks.create("party_report", id);
   }
 
   function partyUrl(id) {
-    const base = `${window.location.origin}${window.location.pathname}`;
-    return `${base}?party=${encodeURIComponent(id)}`;
+    return window.GridWildLinks.create("party", id);
   }
 
   function qrSrc(url) {
@@ -5971,6 +5970,7 @@
     // Party recap sharing
     partyReportUrl,
     makePartyReportPayload,
+    loadSharedPartyReport,
     openStaticPartyReport,
 
     // show parties on main hud

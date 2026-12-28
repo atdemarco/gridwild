@@ -5,7 +5,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const www = path.join(__dirname, "www");
-const adapters = ["uploads.js","push.js","notification-settings.js","alerts.js","walk.js"];
+const adapters = ["uploads.js","push.js","notification-settings.js","alerts.js","walk.js","links.js"];
 function publicFiles() {
   const paths = execFileSync("git", ["ls-files", "-z", "--", "js", "css", "vendor",
     "assets/genuscodex", "assets/offline-id/v1"], { cwd: root, encoding: "utf8" });

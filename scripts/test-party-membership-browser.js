@@ -129,7 +129,7 @@ async function phone(browser, me, oldEnd = false) {
     },
     { me, oldEnd }
   );
-  for (const file of ["gw-chat", "gw-party-live", "gw-party"])
+  for (const file of ["gw-links", "gw-chat", "gw-party-live", "gw-party"])
     await page.addScriptTag({ path: path.join(root, "js", file + ".js") });
   await page.evaluate(async () => {
     await GridWildPartyLive.loadParty({ forceNearby: true });
