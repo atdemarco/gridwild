@@ -4,6 +4,11 @@
 [build]
   command = "npm run build:offline"
 
+[build.environment]
+  # Public project origin used by Android and the field-push webhook.
+  # Keep scanning the service role key, OAuth secrets and all other credentials.
+  SECRETS_SCAN_OMIT_KEYS = "SUPABASE_URL"
+
 [[headers]]
   for = "/.well-known/assetlinks.json"
   [headers.values]
