@@ -210,6 +210,9 @@
     const rows = await cloudRows(who),
       deleted = new Set((await storage.deletions()).map((row) => row.draftId));
     for (const remote of rows) {
+      // Until Android's receipts are reconciled, the reviewed local snapshot is authoritative.
+      if (window.GridWildUploadOptions && window.GridWildObservationOutbox?.isPending(remote.id))
+        continue;
       assertActor(who);
       if (deleted.has(remote.id)) continue;
       const local = drafts().getDraft(remote.id);

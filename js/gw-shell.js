@@ -668,7 +668,7 @@ function openSheet(name) {
         window.GridWildPartyLive?.refreshPartySheet?.();
         return;
       }
-      await window.GridWildPartyLive?.loadParty?.();
+      await window.GridWildPartyLive?.loadParty?.({ forceNearby: true });
       window.GridWildPartyLive?.refreshPartySheet?.();
       window.GridWildPartyLive?.startPartyPolling?.();
     }, 0);

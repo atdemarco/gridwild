@@ -1,7 +1,14 @@
 /* global Worker, AbortController, Event */
 // Optional offline identification. Remove the script tag for a manual-only editor.
 (function () {
-  if (!window.isSecureContext || !navigator.serviceWorker || !window.Worker || !window.WebAssembly)
+  // Capacitor serves the worker, runtime and model directly from the app package.
+  const bundled = window.Capacitor?.isNativePlatform?.() === true;
+  if (
+    !window.isSecureContext ||
+    (!bundled && !navigator.serviceWorker) ||
+    !window.Worker ||
+    !window.WebAssembly
+  )
     return;
   const cacheName = "gw-photo-id-v1",
     base = "/assets/offline-id/v1/";
@@ -112,7 +119,10 @@
     function reset() {
       job?.abort();
       job = null;
-      show("Photo " + (index + 1) + " · On device", button("Suggest ID", run));
+      show(
+        "Photo " + (index + 1) + (bundled ? " · Built-in ID" : " · On device"),
+        button("Suggest ID", run)
+      );
       if (hasFiles) box.append(button("Remove model", remove, "gw-id-remove"));
       idle = true;
     }
@@ -144,19 +154,14 @@
       let timer,
         downloading = false;
       try {
-        if (
-          !navigator.serviceWorker?.controller ||
-          !window.caches ||
-          !window.Worker ||
-          !window.WebAssembly
-        ) {
+        if (!bundled && (!navigator.serviceWorker?.controller || !window.caches)) {
           show(
             "Offline tools aren’t ready. Reload once connected or choose a group above.",
             button("Retry", run)
           );
           return;
         }
-        if (!(await installed())) {
+        if (!bundled && !(await installed())) {
           if (signal.aborted) return;
           if (!navigator.onLine) {
             show("Connect once to download offline ID.", button("Retry", run));
@@ -184,18 +189,27 @@
           downloading = false;
         }
         signal.throwIfAborted();
-        hasFiles = true;
+        hasFiles = !bundled;
         show("Checking photo " + (index + 1) + " on device…", cancel());
         timer = window.setTimeout(() => controller.abort(), 60000);
         const start = window.performance.now();
         const [group, score] = await predict(await getPhoto(), signal);
         if (signal.aborted) return;
         const elapsed = ((window.performance.now() - start) / 1000).toFixed(1) + " s";
-        if (!Object.hasOwn(labels, group) || !(score >= tentativeCutoff)) {
+        if (!Number.isFinite(score) || score < 0 || score > 1.001) throw Error("Invalid ID score");
+        const supported = Object.hasOwn(labels, group);
+        if (!supported || score < tentativeCutoff) {
+          // Show weak results for context without offering one-tap acceptance.
+          const weak = score < tentativeCutoff;
           show(
-            "Uncertain · " + elapsed + ". Try zooming in on the subject.",
+            weak ? "Low confidence — please verify." : "No matching group in the list.",
             button("Dismiss", reset)
           );
+          const guess = document.createElement("strong");
+          const label = supported ? "Possibly " + labels[group] : "Other organisms";
+          // Don't round a weak score up to the tentative threshold.
+          guess.textContent = label + " · " + Math.floor(Math.min(score, 1) * 100) + "%";
+          status.prepend(guess);
           return;
         }
         const tentative = score < standardCutoff;
@@ -234,7 +248,7 @@
     reset();
     select.addEventListener("change", reset);
     Promise.resolve()
-      .then(() => window.caches?.has(cacheName))
+      .then(() => !bundled && window.caches?.has(cacheName))
       .then((found) => {
         if (found && !disposed && !job && !hasFiles) {
           hasFiles = true;

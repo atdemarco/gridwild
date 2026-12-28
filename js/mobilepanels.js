@@ -6,25 +6,33 @@
   const distanceLabels = ["Standard", "Far", "Horizon"];
   const distanceKey = "gw_here_render_distance";
   const reliefKey = "gw_here_detailed_terrain";
-  const reliefAvailable = !["terrain3d", "relief3d"].some(key =>
-    new URLSearchParams(window.location.search).get(key) === "off");
+  const reliefAvailable = !["terrain3d", "relief3d"].some(
+    (key) => new URLSearchParams(window.location.search).get(key) === "off"
+  );
   let reliefEnabled = true;
-  try { reliefEnabled = localStorage.getItem(reliefKey) !== "0"; } catch {}
+  try {
+    reliefEnabled = localStorage.getItem(reliefKey) !== "0";
+  } catch {}
   window.gridWildDetailedTerrain = () => reliefAvailable && reliefEnabled;
   const windKey = "gw_here_plant_wind";
   const natureParams = new URLSearchParams(window.location.search);
-  const windAvailable = (natureParams.get("foliage3d") !== "classic" && natureParams.get("vegetation3d") !== "off") ||
+  const windAvailable =
+    (natureParams.get("foliage3d") !== "classic" && natureParams.get("vegetation3d") !== "off") ||
     (natureParams.get("ripples3d") !== "classic" && natureParams.get("water3d") !== "off") ||
     natureParams.get("ambient3d") !== "off";
   let windEnabled = true;
-  try { windEnabled = localStorage.getItem(windKey) !== "0"; } catch {}
+  try {
+    windEnabled = localStorage.getItem(windKey) !== "0";
+  } catch {}
   window.gridWildNatureMotion = () => windAvailable && windEnabled;
   const weatherAvailable = natureParams.get("weather3d") !== "off";
   const weatherKey = "gw_here_live_weather";
   let weatherEnabled = true;
-  try { weatherEnabled = localStorage.getItem(weatherKey) !== "0"; } catch {}
+  try {
+    weatherEnabled = localStorage.getItem(weatherKey) !== "0";
+  } catch {}
   window.gridWildLiveWeather = () => weatherAvailable && weatherEnabled;
-  window.addEventListener("storage", event => {
+  window.addEventListener("storage", (event) => {
     if (event.key !== weatherKey) return;
     weatherEnabled = event.newValue !== "0";
     const toggle = document.getElementById("toggleLiveWeather_clone");
@@ -32,16 +40,21 @@
     window.dispatchEvent(new CustomEvent("gwWeatherChange"));
   });
   const discovery = { markers: true, hints: true };
-  const discoveryAvailable = new URLSearchParams(window.location.search).get("discovery3d") !== "off";
+  const discoveryAvailable =
+    new URLSearchParams(window.location.search).get("discovery3d") !== "off";
   for (const key of Object.keys(discovery)) {
-    try { discovery[key] = localStorage.getItem("gw_here_" + key) !== "0"; } catch {}
+    try {
+      discovery[key] = localStorage.getItem("gw_here_" + key) !== "0";
+    } catch {}
   }
   window.GridWildDiscoveryOptions = discovery;
   let distanceLevel = 0;
   try {
     const saved = Number(localStorage.getItem(distanceKey));
     if (distanceLabels[saved]) distanceLevel = saved;
-  } catch { /* Settings remain available in memory. */ }
+  } catch {
+    /* Settings remain available in memory. */
+  }
   window.GridWildRenderDistance = {
     level: () => distanceLevel,
     preview(level) {
@@ -522,6 +535,36 @@
   const selectedINatDrafts = new Set();
   let inatBatchRunning = false;
   let inatBatchProgress = "";
+  let inatBatchIds = [];
+
+  function batchProgress(drafts, jobs) {
+    if (!inatBatchIds.length) return inatBatchProgress;
+    const byId = new Map(drafts.map((d) => [d.id, d]));
+    const counts = {
+      uploaded: 0,
+      uploading: 0,
+      queued: 0,
+      paused: 0,
+      "need attention": 0,
+      "not queued": 0
+    };
+    for (const id of inatBatchIds) {
+      const draft = byId.get(id);
+      if (!draft) return "";
+      const status = jobs.get(id)?.status;
+      if (draft.status === "uploaded" || status === "completed") counts.uploaded++;
+      else if (status === "needs_attention") counts["need attention"]++;
+      else if (["queued", "uploading", "paused"].includes(status)) counts[status]++;
+      else if (!inatBatchRunning) counts["not queued"]++;
+    }
+    const { uploaded, ...remaining } = counts;
+    return [
+      `${uploaded} of ${inatBatchIds.length} uploaded to iNaturalist`,
+      ...Object.entries(remaining)
+        .filter(([, n]) => n)
+        .map(([label, n]) => `${n} ${label}`)
+    ].join(" · ");
+  }
 
   function draftStorageControls() {
     const info = window.GridWildDraftStorage?.getState?.(),
@@ -708,13 +751,19 @@
       return;
     }
 
+    const jobs = window.GridWildObservationOutbox?.getJobs() || [];
+    const byDraft = new Map(jobs.map((job) => [job.draftId, job]));
+    const selectable = new Set(
+      drafts.filter((d) => d.status !== "uploaded" && !byDraft.has(d.id)).map((d) => d.id)
+    );
+    for (const id of selectedINatDrafts) if (!selectable.has(id)) selectedINatDrafts.delete(id);
     el.innerHTML = `
     ${draftStorageControls()}
     ${window.GridWildObservationOutbox?.getState().error ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Outbox paused: ${escapeHtmlLocal(window.GridWildObservationOutbox.getState().error)} <button type="button" class="gw-mini-btn" data-outbox-action="process">Retry pending uploads</button></div>` : ""}
-    ${window.GridWildObservationOutbox ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Observation outbox: ${window.GridWildObservationOutbox.getJobs().filter((job) => job.status === "queued").length} waiting · ${window.GridWildObservationOutbox.getJobs().filter((job) => job.status === "uploading").length} uploading · ${window.GridWildObservationOutbox.getJobs().filter((job) => ["needs_attention", "paused"].includes(job.status)).length} need attention. Submissions resume while GridWild is open and connected.</div>` : ""}
+    ${window.GridWildObservationOutbox ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Observation outbox: ${jobs.filter((job) => job.status === "queued").length} waiting · ${jobs.filter((job) => job.status === "uploading").length} uploading · ${jobs.filter((job) => ["needs_attention", "paused"].includes(job.status)).length} need attention. ${window.GridWildUploadOptions?.description() || "Submissions resume while GridWild is open and connected."}</div>` : ""}
     <div style="margin-bottom:10px;">
-      <button class="gw-mini-btn" id="gwUploadSelectedINat" ${inatBatchRunning || !selectedINatDrafts.size ? "disabled" : ""}>${inatBatchRunning ? "Uploading…" : "Submit selected to iNaturalist"}</button>
-      <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(inatBatchProgress)}</div>
+      ${selectable.size || inatBatchRunning ? `<button class="gw-mini-btn" id="gwUploadSelectedINat" ${inatBatchRunning || !selectedINatDrafts.size ? "disabled" : ""}>${inatBatchRunning ? (inatBatchIds.length ? "Preparing submissions…" : "Uploading…") : "Submit selected to iNaturalist"}</button>` : ""}
+      <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(batchProgress(drafts, byDraft))}</div>
     </div>
     <div class="gw-list">
       ${drafts
@@ -726,7 +775,7 @@
 
           return `
           <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;">
-            <span>${d.status !== "uploaded" ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning || upload?.pending ? "disabled" : ""}>` : ""}</span>
+            <span>${selectable.has(d.id) ? `<input type="checkbox" class="gw-select-inat-draft" aria-label="Select observation from ${escapeHtmlLocal(formatDraftObservedAt(d))} for upload" value="${escapeHtmlLocal(d.id)}" ${selectedINatDrafts.has(d.id) ? "checked" : ""} ${inatBatchRunning ? "disabled" : ""}>` : ""}</span>
             <span style="display:flex;align-items:center;gap:10px;min-width:0;">
               <span style="
                 width:42px;height:42px;border-radius:10px;overflow:hidden;
@@ -741,7 +790,7 @@
 
               <span style="min-width:0; flex:1 1 0;">
                 <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                  ${d.recoveredFromDraftId ? "Recovered device version" : d.status === "uploaded" ? "Uploaded observation" : d.handoff?.inatObservationId ? "Upload incomplete — retry to resume" : "Draft observation"}
+                  ${d.status === "uploaded" ? "Uploaded observation" : upload?.pending ? "Observation in outbox" : d.recoveredFromDraftId ? "Recovered device version" : d.handoff?.inatObservationId ? "Upload incomplete — retry to resume" : "Draft observation"}
                 </span>
                   <span class="gw-muted" style="font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                     ${formatDraftObservedAt(d)} · ${d.photos.length} photo${d.photos.length === 1 ? "" : "s"}
@@ -763,7 +812,7 @@
               ${upload.error ? `<div class="gw-muted">${escapeHtmlLocal(upload.error)}</div>` : ""}
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
                 ${["paused", "needs_attention"].includes(upload.status) ? `<button type="button" class="gw-mini-btn" data-outbox-action="retry" data-outbox-id="${escapeHtmlLocal(d.id)}" ${upload.busy ? "disabled" : ""}>Retry upload</button>` : ""}
-                ${upload.status === "uploading" ? `<button type="button" class="gw-mini-btn" data-outbox-action="pause" data-outbox-id="${escapeHtmlLocal(d.id)}">Pause upload</button>` : ""}
+                ${upload.status === "uploading" || (upload.native && upload.status === "queued") ? `<button type="button" class="gw-mini-btn" data-outbox-action="pause" data-outbox-id="${escapeHtmlLocal(d.id)}">Pause upload</button>` : ""}
                 ${upload.pending ? `<button type="button" class="gw-mini-btn" data-outbox-action="remove" data-outbox-id="${escapeHtmlLocal(d.id)}" ${upload.busy ? "disabled" : ""}>Remove from outbox</button>` : ""}
                 ${d.handoff?.inatObservationId ? `<a href="https://www.inaturalist.org/observations/${encodeURIComponent(d.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}
               </div></div>`
@@ -792,7 +841,9 @@
           inatBatchRunning || !selectedINatDrafts.size;
       };
     });
-    el.querySelector("#gwUploadSelectedINat").onclick = async () => {
+    const submit = el.querySelector("#gwUploadSelectedINat");
+    if (!submit) return;
+    submit.onclick = async () => {
       if (inatBatchRunning) return;
       const ids = [...selectedINatDrafts].filter((id) =>
         drafts.some(
@@ -812,26 +863,24 @@
             !dialog ||
             !(await dialog({
               title: "Queue observations for iNaturalist?",
-              message: `Queue ${ids.length} reviewed observation(s) and their photos for @${identity.login}? They will upload when GridWild is open and connected.`,
+              message: `Queue ${ids.length} reviewed observation(s) and their photos for @${identity.login}? ${window.GridWildUploadOptions?.description() || "They will upload when GridWild is open and connected."}`,
               confirmLabel: "Queue submissions",
               cancelLabel: "Keep drafts"
             }))
           )
             return;
           inatBatchRunning = true;
+          inatBatchIds = ids;
           renderDraftObservationsList();
-          let queued = 0;
           const errors = [];
           for (const id of ids) {
             try {
               await outbox.enqueue(id, identity);
-              queued++;
               selectedINatDrafts.delete(id);
             } catch (error) {
               errors.push(error.message);
             }
           }
-          inatBatchProgress = `${queued} queued for submission${errors.length ? `; ${errors.length} need attention` : ""}.`;
           if (errors.length) window.showGridWildToast?.(errors.join(" "));
           return;
         }
@@ -848,6 +897,7 @@
         )
           return;
         inatBatchRunning = true;
+        inatBatchIds = [];
         inatBatchProgress = `Uploading 0 of ${ids.length} observations…`;
         renderDraftObservationsList();
         const results = await window.GridWildDraftObservations.uploadDraftsToINaturalist(
@@ -873,6 +923,11 @@
 
   if (!window.__gwDraftObsListenerBound) {
     window.__gwDraftObsListenerBound = true;
+    window.addEventListener("gwAccountChanged", () => {
+      selectedINatDrafts.clear();
+      inatBatchIds = [];
+      inatBatchProgress = "";
+    });
 
     window.addEventListener("gwDraftObservationsChanged", () => {
       renderDraftObservationsList();
@@ -1655,14 +1710,19 @@
       const status = document.createElement("p");
       status.setAttribute("role", "status");
       const update = () => {
-        status.textContent = weatherEnabled ? window.GridWildHerePanel?.weatherSummary?.() ??
-          "Explore in full-screen 3D to check local conditions." : "Live weather is off.";
+        status.textContent = weatherEnabled
+          ? (window.GridWildHerePanel?.weatherSummary?.() ??
+            "Explore in full-screen 3D to check local conditions.")
+          : "Live weather is off.";
       };
       update();
       window.addEventListener("gwWeatherState", update);
-      dialog.addEventListener("close", () => window.removeEventListener("gwWeatherState", update), { once: true });
+      dialog.addEventListener("close", () => window.removeEventListener("gwWeatherState", update), {
+        once: true
+      });
       const credit = document.createElement("p");
-      credit.innerHTML = 'Weather estimates summarized from <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>';
+      credit.innerHTML =
+        'Weather estimates summarized from <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>';
       dialog.querySelector("p").after(status, credit);
     }
     if (button.dataset.layerName === "Detailed 3D terrain") {
@@ -1672,7 +1732,8 @@
       link.rel = "noopener";
       link.textContent = "Mapzen terrain sources and credits";
       const credits = document.createElement("p");
-      credits.textContent = "Elevations rounded to the nearest meter. USGS 3DEP, GMTED2010 and SRTM. NOAA ETOPO1. ArcticDEM from DigitalGlobe imagery with NSF support under awards 1043681, 1559691 and 1542736. Canadian data under the Open Government Licence – Canada. Mexican terrain from INEGI, Continental relief, 2016. ";
+      credits.textContent =
+        "Elevations rounded to the nearest meter. USGS 3DEP, GMTED2010 and SRTM. NOAA ETOPO1. ArcticDEM from DigitalGlobe imagery with NSF support under awards 1043681, 1559691 and 1542736. Canadian data under the Open Government Licence – Canada. Mexican terrain from INEGI, Continental relief, 2016. ";
       credits.append(link);
       dialog.querySelector("p").after(credits);
     }
@@ -1795,6 +1856,7 @@
             </div>
           </div>
           ${layerToggle("toggleLockLocation", "Lock to current location", "Keeps the map centered on your GPS position as you move. Drag the map to stop following and explore elsewhere.", true)}
+          ${window.GridWildWalk?.controls(layerHelpButton) || ""}
           ${layerToggle("toggleVerboseConsole", "Verbose Console", "Writes extra timing and map diagnostics to the browser’s developer console. Leave it off unless you’re troubleshooting.")}
           ${layerToggle("toggleHighContrast", "Contrast", "Makes differences between lens colors stand out more on the map and its legend. Observation counts stay the same.")}
           <div class="gw-layer-option">
@@ -1839,9 +1901,7 @@
   }
 
   async function fetchINatUserProfile(userId) {
-    const resp = await fetch(
-      `https://api.inaturalist.org/v1/users/${encodeURIComponent(userId)}`
-    );
+    const resp = await fetch(`https://api.inaturalist.org/v1/users/${encodeURIComponent(userId)}`);
     if (!resp.ok) {
       throw new Error(`iNat user lookup failed: HTTP ${resp.status}`);
     }
@@ -2270,13 +2330,18 @@
   }
 
   function bindHudOptionCloneControls() {
-    for (const [id, key] of [["toggleFieldMarkers_clone", "markers"], ["toggleDiscoveryHints_clone", "hints"]]) {
+    for (const [id, key] of [
+      ["toggleFieldMarkers_clone", "markers"],
+      ["toggleDiscoveryHints_clone", "hints"]
+    ]) {
       const control = $(id);
       if (!control || control.dataset.bound) continue;
       control.dataset.bound = "true";
       control.addEventListener("change", () => {
         discovery[key] = control.checked;
-        try { localStorage.setItem("gw_here_" + key, control.checked ? "1" : "0"); } catch {}
+        try {
+          localStorage.setItem("gw_here_" + key, control.checked ? "1" : "0");
+        } catch {}
         window.dispatchEvent(new CustomEvent("gwHereDiscoveryChanged"));
       });
     }
@@ -2286,7 +2351,9 @@
       weather.dataset.bound = "true";
       weather.addEventListener("change", () => {
         weatherEnabled = weather.checked;
-        try { localStorage.setItem(weatherKey, weatherEnabled ? "1" : "0"); } catch {}
+        try {
+          localStorage.setItem(weatherKey, weatherEnabled ? "1" : "0");
+        } catch {}
         window.dispatchEvent(new CustomEvent("gwWeatherChange"));
       });
     }
@@ -2295,7 +2362,9 @@
       wind.dataset.bound = "true";
       wind.addEventListener("change", () => {
         windEnabled = wind.checked;
-        try { localStorage.setItem(windKey, windEnabled ? "1" : "0"); } catch {}
+        try {
+          localStorage.setItem(windKey, windEnabled ? "1" : "0");
+        } catch {}
         window.dispatchEvent(new CustomEvent("gwNatureMotionChange"));
       });
     }
@@ -2303,7 +2372,9 @@
       relief.dataset.bound = "true";
       relief.addEventListener("change", () => {
         reliefEnabled = relief.checked;
-        try { localStorage.setItem(reliefKey, reliefEnabled ? "1" : "0"); } catch {}
+        try {
+          localStorage.setItem(reliefKey, reliefEnabled ? "1" : "0");
+        } catch {}
         window.dispatchEvent(new CustomEvent("gwReliefChange"));
       });
     }
@@ -2321,21 +2392,30 @@
         distanceLevel = slider.valueAsNumber;
         try {
           localStorage.setItem(distanceKey, String(distanceLevel));
-        } catch { /* Use the current session. */ }
+        } catch {
+          /* Use the current session. */
+        }
         window.dispatchEvent(new CustomEvent("gridwild:renderdistance"));
       });
       showLevel();
     }
-    for (const [id, option] of [["togglePaths_clone","enabled"],["togglePathStreets_clone","streets"]]) {
+    for (const [id, option] of [
+      ["togglePaths_clone", "enabled"],
+      ["togglePathStreets_clone", "streets"]
+    ]) {
       const control = $(id);
       if (!control || control.dataset.bound) continue;
       control.dataset.bound = "true";
-      control.addEventListener("change", () => window.GridWildPaths?.configure({ [option]: control.checked }));
+      control.addEventListener("change", () =>
+        window.GridWildPaths?.configure({ [option]: control.checked })
+      );
     }
     const banner = $("togglePatchBanner_clone");
     if (banner && banner.dataset.bound !== "true") {
       banner.dataset.bound = "true";
-      banner.addEventListener("change", () => window.GridWildPatchBanner?.setEnabled(banner.checked));
+      banner.addEventListener("change", () =>
+        window.GridWildPatchBanner?.setEnabled(banner.checked)
+      );
     }
     const linesOnTop = $("toggleLinesOnTop_clone");
     const contrast = $("toggleHighContrast_clone");

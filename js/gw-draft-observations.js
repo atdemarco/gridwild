@@ -1061,6 +1061,44 @@
     return Array.isArray(data) ? data[0] : data?.results?.[0] || data;
   }
 
+  function submissionPayload(draft) {
+    const { lat, lng, accuracy } = submissionLocation(draft);
+    const taxonGuess =
+      draft.suggestedId?.taxonName ||
+      draft.suggestedId?.iconicTaxon ||
+      draft.suggestedId?.kingdom ||
+      "Unknown organism";
+
+    const groupTaxa = {
+      Animalia: 1,
+      Plantae: 47126,
+      Fungi: 47170,
+      Insecta: 47158,
+      Aves: 3,
+      Mammalia: 40151
+    };
+    const taxonId = Number(
+      draft.suggestedId?.taxonId ||
+        groupTaxa[draft.suggestedId?.iconicTaxon || draft.suggestedId?.kingdom]
+    );
+
+    return {
+      observation: {
+        uuid: draft.handoff.observationUUID,
+        species_guess: taxonGuess,
+        ...(Number.isSafeInteger(taxonId) && taxonId > 0 ? { taxon_id: taxonId } : {}),
+        observed_on_string: draft.observedAt || draft.createdAt,
+        latitude: lat,
+        longitude: lng,
+        positional_accuracy: accuracy,
+        ...(draft.captiveCultivated === "unsure"
+          ? {}
+          : { captive_flag: draft.captiveCultivated === "captive_cultivated" }),
+        description: [draft.notes || "", "", "Uploaded from GridWild."].filter(Boolean).join("\n")
+      }
+    };
+  }
+
   function validateSubmission(draft) {
     if (!draft?.photos?.length) throw new Error("Add at least one photo first.");
     if (!draft.handoff?.inatObservationId) submissionLocation(draft);
@@ -1147,10 +1185,8 @@
       );
     }
 
-    // A receipt means only photos remain; resuming must not relocate the observation.
-    const { lat, lng, accuracy } = draft.handoff?.inatObservationId
-      ? { lat: null, lng: null, accuracy: null }
-      : submissionLocation(draft);
+    // A receipt means only photos remain. Do not relocate the observation.
+    validateSubmission(draft);
 
     draft.handoff = {
       ...(draft.handoff || {}),
@@ -1191,41 +1227,6 @@
       await options.guard?.();
     };
 
-    const taxonGuess =
-      draft.suggestedId?.taxonName ||
-      draft.suggestedId?.iconicTaxon ||
-      draft.suggestedId?.kingdom ||
-      "Unknown organism";
-
-    const groupTaxa = {
-      Animalia: 1,
-      Plantae: 47126,
-      Fungi: 47170,
-      Insecta: 47158,
-      Aves: 3,
-      Mammalia: 40151
-    };
-    const taxonId = Number(
-      draft.suggestedId?.taxonId ||
-        groupTaxa[draft.suggestedId?.iconicTaxon || draft.suggestedId?.kingdom]
-    );
-
-    const observationPayload = {
-      observation: {
-        uuid: draft.handoff.observationUUID,
-        species_guess: taxonGuess,
-        ...(Number.isSafeInteger(taxonId) && taxonId > 0 ? { taxon_id: taxonId } : {}),
-        observed_on_string: draft.observedAt || draft.createdAt,
-        latitude: lat,
-        longitude: lng,
-        positional_accuracy: accuracy,
-        ...(draft.captiveCultivated === "unsure"
-          ? {}
-          : { captive_flag: draft.captiveCultivated === "captive_cultivated" }),
-        description: [draft.notes || "", "", "Uploaded from GridWild."].filter(Boolean).join("\n")
-      }
-    };
-
     let obsId = draft.handoff.inatObservationId;
     if (!obsId) {
       const obsData = await write("https://api.inaturalist.org/v1/observations", {
@@ -1233,7 +1234,7 @@
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify(observationPayload)
+        body: JSON.stringify(submissionPayload(draft))
       });
 
       obsId = obsData?.id;
@@ -1299,6 +1300,7 @@
     draftToMirrorPayload,
     ready,
     validateSubmission,
+    submissionPayload,
     hasUsableLocation,
     getCurrentGpsLocation,
     loadDrafts,

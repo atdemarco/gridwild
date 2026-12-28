@@ -1249,6 +1249,12 @@
 
   inboxButton?.addEventListener("click", () => {
     inboxOpen = !inboxOpen;
+    if (inboxOpen)
+      window.GridWildAlerts?.acknowledge?.({
+        owner: myPlayerId(),
+        since: Date.now(),
+        kind: "opened"
+      });
     renderHud();
   });
   window.addEventListener("gwBootstrapReady", () => {
@@ -1278,6 +1284,11 @@
   if (isOnlineGameplayReady()) startPolling();
 
   window.GridWildPlayerInteractions = {
+    openInbox() {
+      inboxOpen = true;
+      renderHud();
+      return refresh({ quiet: true });
+    },
     bindAvatarActions,
     bindMessagesSection,
     closeDirectChat,

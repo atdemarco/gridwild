@@ -45,6 +45,17 @@
   }
   const getJobs = () => (cacheOwner === storage.owner() ? copy(cache?.jobs || []) : []);
   const getJob = (id) => getJobs().find((job) => job.draftId === id) || null;
+  const android = window.GridWildNativeUploads?.({
+    load,
+    change,
+    getJob,
+    signature,
+    drafts,
+    signedIn,
+    actor,
+    notify,
+    schedule
+  });
   const isPending = (id) => ACTIVE.has(getJob(id)?.status);
   function status(id) {
     const job = getJob(id);
@@ -64,12 +75,16 @@
                 ? "Waiting for connection"
                 : !signedIn()
                   ? "Sign in to resume upload"
-                  : "Queued for submission";
+                  : android
+                    ? android.label(job)
+                    : "Queued for submission";
     return {
       ...job,
       label,
       pending: ACTIVE.has(job.status),
-      busy: cache?.lease?.draftId === id && cache.lease.expiresAt > Date.now()
+      busy: android
+        ? !!job.nativeBusy
+        : cache?.lease?.draftId === id && cache.lease.expiresAt > Date.now()
     };
   }
   async function rememberIdentity() {
@@ -85,6 +100,7 @@
       };
       for (const job of value.jobs)
         if (
+          !android &&
           job.status === "needs_attention" &&
           job.blocked === "auth" &&
           job.inatUserId === Number(user.id)
@@ -174,6 +190,7 @@
           if (value.jobs.some((job) => job.draftId === id && ACTIVE.has(job.status))) return value;
           value.jobs = value.jobs.filter((job) => job.draftId !== id);
           value.jobs.push({
+            ...(android ? { native: true } : {}),
             id: window.crypto.randomUUID(),
             draftId: id,
             playerId: window.GridWildAPI.getPlayerId(),
@@ -198,10 +215,12 @@
     if (firstSave && who === actor()) {
       window.dispatchEvent(new CustomEvent("gwPhotoObservationSaved", { detail: { draftId: id } }));
     }
-    schedule();
+    if (android) await android.submit(id);
+    else schedule();
     return { ok: true, queued: true };
   }
   async function retry(id) {
+    if (android) return android.action(id, "retry");
     await load();
     await change((value) => {
       const job = value.jobs.find((row) => row.draftId === id);
@@ -216,6 +235,7 @@
     schedule(0);
   }
   async function remove(id) {
+    if (android) return android.action(id, "remove");
     await load();
     await change((value) => {
       const job = value.jobs.find((row) => row.draftId === id);
@@ -226,6 +246,7 @@
     });
   }
   async function pause(id) {
+    if (android) return android.action(id, "pause");
     await change((value) => {
       const job = value.jobs.find((row) => row.draftId === id);
       if (job && job.status !== "completed") {
@@ -248,6 +269,11 @@
     );
   }
   async function process() {
+    if (android) {
+      if (document.hidden) return;
+      state.error = "";
+      return android.process();
+    }
     if (worker) return worker;
     if (document.hidden || navigator.onLine === false || !signedIn()) return;
     const who = actor(),

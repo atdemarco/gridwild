@@ -129,6 +129,11 @@
         color: #f0b6a9;
       }
 
+      .gw-chat-activity {
+        align-self:center; text-align:center; color:#efd597;
+        font-size:12px; line-height:1.4; overflow-wrap:anywhere;
+      }
+      .gw-chat-activity time { opacity:.8; margin-left:5px; font-size:11px; }
       .gw-chat-messages {
         min-height: 92px;
         max-height: 220px;
@@ -734,8 +739,21 @@
     const previousCount = controller.messages.length;
     controller.messages = Array.isArray(messages) ? messages : [];
 
-    list.innerHTML = controller.messages.length
-      ? controller.messages.map((message) => renderMessage(message, controller.myPlayerId)).join("")
+    const activity = controller.options.activity?.() || [];
+    controller.activityKey = JSON.stringify(activity);
+    const timeline = controller.messages.map((message) => ({ time: message.created_at, message }));
+    if (activity.length) {
+      for (const event of activity.slice().reverse()) timeline.push({ time: event.t, event });
+      timeline.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    }
+    list.innerHTML = timeline.length
+      ? timeline
+          .map(({ message, event }) =>
+            event
+              ? `<div class="gw-chat-activity">${esc(event.text)}<time>${esc(formatMessageTime(event.t))}</time></div>`
+              : renderMessage(message, controller.myPlayerId)
+          )
+          .join("")
       : `<div class="gw-chat-empty">No messages yet. Start the field conversation.</div>`;
 
     bindMessageAttachments(controller);
@@ -752,13 +770,34 @@
     if (!options.quiet) setStatus(controller, "Refreshing...");
 
     try {
+      const since = Date.now();
       const result = await window.GridWildAPI.getChatMessages(
         controller.options.roomType,
         controller.options.roomId,
         { limit: controller.options.limit || 60 }
       );
 
+      if (controllers.get(controller.container) !== controller) return false;
       renderMessages(controller, result?.messages || []);
+      if (window.GridWildAlerts?.acknowledge && !document.hidden && result?.messages?.length) {
+        const list = controller.container.querySelector("[data-chat-messages]");
+        const rect = list?.getBoundingClientRect();
+        if (
+          rect?.height &&
+          rect.bottom > 0 &&
+          rect.bottom <= window.innerHeight &&
+          list.scrollHeight - list.scrollTop - list.clientHeight < 48
+        ) {
+          const { roomType, roomId } = controller.options;
+          if (roomType === "party" || roomType === "direct")
+            window.GridWildAlerts.acknowledge({
+              owner: controller.myPlayerId,
+              since,
+              kind: roomType === "party" ? "party_chat" : "direct",
+              id: roomId
+            });
+        }
+      }
       setStatus(controller, "Live");
       return true;
     } catch (err) {
@@ -1263,13 +1302,17 @@
 
     if (canRead) {
       if (window.GridWildPolling.active()) refresh(controller);
-      controller.cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS, () => {
-        if (!container.isConnected) {
-          destroy(container);
-          return;
-        }
-        refresh(controller, { quiet: true });
-      }, { catchUp: true });
+      controller.cancelPolling = window.GridWildPolling.every(
+        POLL_INTERVAL_MS,
+        () => {
+          if (!container.isConnected) {
+            destroy(container);
+            return;
+          }
+          refresh(controller, { quiet: true });
+        },
+        { catchUp: true }
+      );
     }
 
     return controller;
@@ -1285,6 +1328,15 @@
   }
 
   window.GridWildChat = {
+    refreshActivity(container) {
+      const c = controllers.get(container);
+      if (
+        c?.options.canRead &&
+        c.options.activity &&
+        c.activityKey !== JSON.stringify(c.options.activity())
+      )
+        renderMessages(c, c.messages);
+    },
     mount,
     destroy,
     focusLocation,

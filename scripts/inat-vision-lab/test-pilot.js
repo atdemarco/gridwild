@@ -6,7 +6,11 @@ const { createPilot } = require("./pilot-server");
 process.chdir(__dirname);
 async function run() {
   const live = process.argv.includes("--live");
-  const server = live ? null : createPilot();
+  const native = process.argv.includes("--native");
+  assert.ok(!(native && live), "Native tests must use local assets");
+  const server = live
+    ? null
+    : createPilot(native ? "../../native/android/app/src/main/assets/public" : undefined);
   const requests = [];
   if (server) {
     server.on("request", (req) => requests.push(req.url));
@@ -26,6 +30,14 @@ async function run() {
       hasTouch: true,
       viewport: { width: 390, height: 844 }
     });
+    if (native) {
+      // Serve just the packaged files on loopback, simulating a new offline WebView.
+      await context.addInitScript(() => {
+        window.Capacitor = { isNativePlatform: () => true };
+        Object.defineProperty(navigator, "onLine", { value: false });
+        Object.defineProperty(navigator, "serviceWorker", { value: undefined });
+      });
+    }
     if (live) {
       // Fresh guest browser. Allow only public static GETs while connected.
       await context.route("**/*", (route) => {
@@ -53,7 +65,7 @@ async function run() {
       await page.goto(origin, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(
         () =>
-          navigator.serviceWorker.controller &&
+          (window.Capacitor?.isNativePlatform?.() || navigator.serviceWorker?.controller) &&
           window.GridWildObservationEditor &&
           window.GridWildQuests?.openQuestConfirmDialog
       );
@@ -63,6 +75,22 @@ async function run() {
     const edit = async () => {
       await page.evaluate(() => window.GridWildObservationEditor.open("pilot"));
       await page.locator("#gwObsDetailsTab").click();
+    };
+    const checkWeakSuggestion = async () => {
+      await page.locator("#gwObsPhotoTab").click();
+      await page.locator('[data-photo-id="test1"]').click();
+      await page.locator("#gwObsDetailsTab").click();
+      assert.equal(await manual(), "Plantae");
+      await click("Suggest ID");
+      const box = page.locator(".gw-photo-id");
+      await box.getByText(/Low confidence — please verify/).waitFor({ timeout: 45000 });
+      const guess = await box.locator("strong").innerText();
+      assert.match(guess, /^Possibly Other animals · [1-5]?\d%$/);
+      assert.equal(await box.getByRole("button", { name: /^Use / }).count(), 0);
+      assert.equal(await manual(), "Plantae");
+      await click("Dismiss");
+      assert.equal(await manual(), "Plantae");
+      console.log("Weak suggestion preserved the manual selection", guess);
     };
     await open();
     const images = ["5.jpg", "3.jpg", "0.jpg"].map(
@@ -89,6 +117,24 @@ async function run() {
     await edit();
     const downloads = () => requests.filter((u) => u.startsWith("/assets/offline-id/"));
     assert.equal(downloads().length, 0);
+    if (native) {
+      assert.equal(await page.evaluate(() => navigator.onLine), false);
+      await page.locator("#gwObsPhotoTab").click();
+      await page.locator('[data-photo-id="test2"]').click();
+      await page.locator("#gwObsDetailsTab").click();
+      await click("Suggest ID");
+      await page.getByText("Use Plants", { exact: true }).waitFor({ timeout: 45000 });
+      assert.equal(await manual(), "Fungi");
+      await click("Use Plants");
+      assert.equal(await manual(), "Plantae");
+      await checkWeakSuggestion();
+      assert.equal(await page.getByText("Remove model", { exact: true }).count(), 0);
+      assert.ok(downloads().some((url) => url.endsWith("/vision.tflite")));
+      assert.ok(downloads().every((url) => !url.includes("?install=")));
+      assert.equal(await page.evaluate(() => caches.has("gw-photo-id-v1")), false);
+      console.log("Packaged offline plant suggestion and manual acceptance passed", downloads());
+      return;
+    }
     await click("Suggest ID");
     await click("Not now");
     assert.equal(downloads().length, 0);
@@ -139,17 +185,7 @@ async function run() {
     assert.equal(await manual(), "Fungi");
     await click("Suggest ID");
     await page.locator("#gwObsKingdom").selectOption("Plantae");
-    await page.locator("#gwObsPhotoTab").click();
-    await page.locator('[data-photo-id="test1"]').click();
-    await page.locator("#gwObsDetailsTab").click();
-    await click("Suggest ID");
-    await page.getByText(/Uncertain ·/).waitFor({ timeout: 45000 });
-    assert.equal(
-      await page.locator(".gw-photo-id").getByRole("button", { name: /^Use / }).count(),
-      0
-    );
-    console.log(await page.locator(".gw-photo-id [role=status]").innerText());
-    assert.equal(await manual(), "Plantae");
+    await checkWeakSuggestion();
     console.log(
       "Offline restart, cancel, manual override, second photo and uncertain result passed"
     );

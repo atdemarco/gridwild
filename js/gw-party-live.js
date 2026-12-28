@@ -83,8 +83,9 @@
       window.__gwState.partyRoutePartyId = null;
     }
 
+    let sync;
     if (isOnlineGameplayReady()) {
-      window.GridWildAPI?.setActiveParty?.(id || null).catch((err) => {
+      sync = window.GridWildAPI?.setActiveParty?.(id || null).catch((err) => {
         if (!window.GridWildOnline?.isUnavailableError?.(err)) {
           console.warn("Could not sync active party state:", err);
         }
@@ -92,6 +93,7 @@
     }
 
     dispatchActivePartyChanged(window.__gwState.activePartyId);
+    return sync;
   }
 
   function applyOptimisticParty(form = {}) {
@@ -259,7 +261,7 @@
   }
 
   async function loadParty(options = {}) {
-    const loadKey = `${getActivePartyId() || ""}:${options.forceNearby ? "nearby" : "normal"}`;
+    const loadKey = `${playerId()}:${getActivePartyId() || ""}:${options.forceNearby ? "nearby" : "normal"}`;
 
     if (loadPartyInFlight && loadPartyInFlightKey === loadKey) {
       return loadPartyInFlight;
@@ -289,7 +291,16 @@
         return currentPartySnapshot();
       }
 
-      const data = await window.GridWildAPI.getParty(activeId || null);
+      const viewer = playerId();
+      let data;
+      try {
+        data = await window.GridWildAPI.getParty(activeId || null);
+      } catch (err) {
+        if (![403, 404].includes(err.status)) throw err;
+        data = { party: null, members: [], events: [] };
+        if (!activeId && viewer === playerId() && !getActivePartyId()) setActivePartyId(null);
+      }
+      if (viewer !== playerId()) return null;
       if (options.automatic && !window.GridWildPolling.active()) return currentPartySnapshot();
       const now = Date.now();
       const shouldRefreshNearby =
@@ -308,8 +319,19 @@
         return data;
       }
 
-      if (activeId && (!party || party.status === "ended")) {
+      // A public party remains readable after leaving. A stale active pointer
+      // must never reactivate it without a membership.
+      const left =
+        party &&
+        viewer &&
+        Array.isArray(data.members) &&
+        !data.members.some((m) => m.player_id === viewer && m.party_id === party.id);
+      if ((activeId && !party) || party?.status === "ended" || left) {
         partyEndedDuringLoad = party?.status === "ended";
+        if (partyEndedDuringLoad) window.GridWildAlerts?.partyFinished(party.id);
+        if (activeId && coverPartyId === activeId) {
+          document.getElementById("gwPartyCoverRoot")?.querySelector("[data-party-close]")?.click();
+        }
         setActivePartyId(null);
         party = null;
       }
@@ -333,32 +355,32 @@
       window.__gwState.partyRoute = [];
       window.__gwState.partyRoutePartyId = partyId;
 
+      if (partyId && !getActivePartyId()) setActivePartyId(partyId);
+      if (coverPartyId === partyId && partyId) window.GridWildParty?.refreshOpenCover?.(partyId);
       if (partyId) {
         try {
           const routeData = await window.GridWildAPI.getPartyRoute(partyId);
+          if (viewer !== playerId() || partyId !== getActivePartyId()) return data;
           window.__gwState.partyRoute = (routeData.route || []).filter(
             (row) => !row?.party_id || String(row.party_id) === String(partyId)
           );
         } catch (err) {
           console.warn("Could not load party route:", err);
-          window.__gwState.partyRoute = [];
+          if (partyId === getActivePartyId()) window.__gwState.partyRoute = [];
         }
       }
 
-      if (party?.id && !getActivePartyId()) {
-        setActivePartyId(party.id);
-      }
-
+      if (viewer !== playerId() || partyId !== getActivePartyId()) return data;
       if (options.automatic && !window.GridWildPolling.active()) return data;
-      if (shouldRefreshNearby) {
+      if (shouldRefreshNearby || partyEndedDuringLoad || left) {
         try {
           const nearby = await window.GridWildAPI.getNearbyParties();
+          if (viewer !== playerId() || partyId !== getActivePartyId()) return data;
           window.__gwState.nearbyParties = nearby.parties || [];
           lastNearbyPartiesLoadedAt = Date.now();
         } catch (err) {
           console.warn("Could not load nearby parties:", err);
-          window.__gwState.nearbyParties = [];
-          lastNearbyPartiesLoadedAt = Date.now();
+          // Keep the last successful list during a transient network error.
         }
       }
 
@@ -371,6 +393,7 @@
       if (shouldRefreshHistory && (!options.automatic || window.GridWildPolling.active()))
         try {
           const history = await window.GridWildAPI?.getPartyHistory?.(25);
+          if (viewer !== playerId() || partyId !== getActivePartyId()) return data;
           window.__gwState.partyHistory = history?.parties || [];
           lastPartyHistoryLoadedAt = Date.now();
         } catch (err) {
@@ -522,6 +545,7 @@
     const legacyHtml = window.GridWildParty?.renderSheetHtml?.();
 
     if (legacyHtml) {
+      const selected = wrapper?.querySelector(".gw-party-tab.is-active")?.dataset.partyTab;
       if (!wrapper) {
         wrapper = document.createElement("div");
         wrapper.id = "gwLegacyPartyUI";
@@ -530,6 +554,8 @@
 
       wrapper.innerHTML = legacyHtml;
       window.GridWildParty?.bindSheetControls?.(wrapper);
+      if (selected && selected !== "live")
+        wrapper.querySelector(`[data-party-tab="${selected}"]`)?.click();
     }
   }
 
@@ -542,7 +568,9 @@
 
     try {
       const result = await window.GridWildAPI.createParty(name, form.linkedQuestId || null, {
-        ...(options.walkStarterDraftId ? { walk_starter_draft_id: options.walkStarterDraftId } : {}),
+        ...(options.walkStarterDraftId
+          ? { walk_starter_draft_id: options.walkStarterDraftId }
+          : {}),
         mode: form.mode || "live",
         visibility: form.visibility || "public",
         starts_at:
@@ -592,7 +620,8 @@
     await loadParty({ automatic: true, forceHistory: force, forceNearby: force });
     if (!window.GridWildPolling.active()) return;
     refreshPartySheet();
-    if (coverPartyId) window.GridWildParty?.refreshOpenCover?.(coverPartyId);
+    if (coverPartyId && coverPartyId !== getActivePartyId())
+      window.GridWildParty?.refreshOpenCover?.(coverPartyId);
   }
 
   function startPartyPolling() {
@@ -601,6 +630,7 @@
   }
 
   function stopPartyPolling() {
+    if (coverPartyId && document.getElementById("gwPartyCoverRoot")) return;
     cancelPartyPolling?.();
     cancelPartyPolling = null;
   }

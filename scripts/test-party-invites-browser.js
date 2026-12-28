@@ -274,7 +274,14 @@ test("first saved photo starts a private walk without collecting old drafts", as
       await route.fulfill({ json: { party: walk } });
     });
     await page.route("**/.netlify/functions/get-party", (route) =>
-      route.fulfill({ json: { party: walk, evidence, members: [], events: [] } })
+      route.fulfill({
+        json: {
+          party: walk,
+          evidence,
+          members: walk ? [{ player_id: player, party_id: walk.id, role: "leader" }] : [],
+          events: []
+        }
+      })
     );
     await page.route("**/.netlify/functions/add-party-evidence", (route) => {
       const row = { ...route.request().postDataJSON(), status: "counted" };
@@ -375,7 +382,14 @@ test("Start Now leaves older drafts and uploads out of a normal party", async ()
       await route.fulfill({ json: { party: active } });
     });
     await page.route("**/.netlify/functions/get-party", (route) =>
-      route.fulfill({ json: { party: active, evidence, members: [], events: [] } })
+      route.fulfill({
+        json: {
+          party: active,
+          evidence,
+          members: active ? [{ player_id: player, party_id: active.id, role: "leader" }] : [],
+          events: []
+        }
+      })
     );
     await page.route("**/.netlify/functions/add-party-evidence", (route) => {
       const row = { ...route.request().postDataJSON(), status: "counted" };

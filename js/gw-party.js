@@ -205,7 +205,13 @@
       id: p.id,
       createdBy: p.created_by || null,
       title: p.name || "Field Party",
-      host: "Online",
+      host:
+        (isActiveParty &&
+          activeMembers.find((m) => m.player_id === p.created_by)?.players?.display_name) ||
+        window.__gwState?.partySnapshotsById?.[p.id]?.members?.find(
+          (m) => m.player_id === p.created_by
+        )?.players?.display_name ||
+        "Online",
       mode,
       status: p.status || "active",
       visibility: p.visibility || "public",
@@ -214,7 +220,11 @@
       progress: Number(p.progress ?? (isActiveParty ? window.__gwState?.partyProgress : 0) ?? 0),
       target: Number(p.target || 10),
       memberCount: Number(
-        p.member_count || p.memberCount || (isActiveParty ? activeMembers.length : 1) || 1
+        (isActiveParty && activeMembers.length) ||
+          p.member_count ||
+          window.__gwState?.partySnapshotsById?.[p.id]?.members?.length ||
+          p.memberCount ||
+          1
       ),
       distanceLabel: "online",
       startsAt: p.starts_at || p.created_at || null,
@@ -333,9 +343,35 @@
     const activeId = window.GridWildPartyLive?.getActivePartyId?.();
     const dbPartyId = window.__gwState?.party?.id;
 
-    if (id && (id === activeId || id === dbPartyId)) return true;
+    if (id && (id === activeId || (!activeId && id === dbPartyId))) return true;
 
-    return false;
+    const me = window.GridWildAPI?.getPlayerId?.();
+    return !!me && getPartyMembers(id).some((member) => member.playerId === me);
+  }
+
+  function leadsParty(id) {
+    const me = window.GridWildAPI?.getPlayerId?.();
+    return (
+      !!me &&
+      (getParty(id)?.createdBy === me ||
+        getPartyMembers(id).some((member) => member.playerId === me && member.role === "leader"))
+    );
+  }
+
+  async function exitParty(id) {
+    if (leadsParty(id)) return endParty(id);
+    const confirm = window.GridWildQuests?.openQuestConfirmDialog;
+    const message = "You’ll leave this party. Everyone else can keep exploring together.";
+    const ok = confirm
+      ? await confirm({
+          title: "Leave Party?",
+          message,
+          subject: getParty(id)?.title,
+          confirmLabel: "Leave Party",
+          cancelLabel: "Stay"
+        })
+      : window.confirm(message);
+    return ok && leaveParty(id);
   }
 
   function getCurrentUserName() {
@@ -510,21 +546,63 @@
     return false;
   }
 
-  function getPartyActivity(partyId) {
-    const activeId = window.__gwState?.party?.id;
+  // Join requests can be approved by a different player. Credit the actual joiner.
+  const eventActor = (e) =>
+    e.event_type === "player_joined" ? e.payload?.joined_player_id || e.player_id : e.player_id;
+  const partyNames = new Map();
+  window.addEventListener("gwAccountChanged", () => partyNames.clear());
 
-    if (partyId && activeId === partyId) {
-      return (window.__gwState?.partyEvents || []).map((e) => ({
+  function rememberMemberNames(members) {
+    for (const m of members || []) {
+      if (m.player_id && m.players?.display_name)
+        partyNames.set(m.player_id, m.players.display_name);
+    }
+  }
+
+  function getPartyActivity(partyId) {
+    if (!partyId) return [];
+    const state = window.__gwState;
+    const snapshot = state?.partySnapshotsById?.[partyId];
+    const active = partyId === state?.party?.id;
+    rememberMemberNames(active ? state.partyMembers : snapshot?.members);
+    const events = active ? state.partyEvents : snapshot?.events;
+    return (events || [])
+      .filter((e) => !e.party_id || e.party_id === partyId)
+      .map((e) => ({
         id: e.id,
         type: e.event_type,
         text: formatDbPartyEvent(e),
-        actor: e.player_id,
+        actor: eventActor(e),
         t: e.created_at,
         meta: e.payload || {}
       }));
-    }
+  }
 
-    return [];
+  function partyChatActivity(id) {
+    return getPartyActivity(id).filter((e) =>
+      ["party_created", "player_joined", "player_left", "party_ended", "party_auto_ended"].includes(
+        e.type
+      )
+    );
+  }
+
+  function resolveFormerMembers(id) {
+    const api = window.GridWildAPI;
+    if (!api?.getSessionToken?.() || !api.getPlayerInfo) return;
+    const viewer = api.getPlayerId();
+    // Only on an open cover, for a departure we didn't witness on this device.
+    for (const { actor } of partyChatActivity(id)) {
+      if (!actor || partyNames.has(actor)) continue;
+      partyNames.set(actor, "");
+      api
+        .getPlayerInfo(actor)
+        .then((data) => {
+          if (viewer !== api.getPlayerId() || !data?.player?.display_name) return;
+          partyNames.set(actor, data.player.display_name);
+          refreshOpenCover(id);
+        })
+        .catch(() => {});
+    }
   }
 
   function ensurePartyMembers(party) {
@@ -650,6 +728,9 @@
   function activityIcon(type) {
     return (
       {
+        party_created: "🎉",
+        player_joined: "👥",
+        player_left: "👋",
         joined: "👥",
         started: "🎉",
         counted: "✅",
@@ -1014,7 +1095,7 @@
   }
 
   function assessPartyRouteCandidate(partyId, candidate, options = {}) {
-    const last = latestAcceptedPartyRoutePoint(partyId);
+    const last = options.previous || latestAcceptedPartyRoutePoint(partyId);
     if (!last) {
       partyRouteOutlierCandidates.delete(partyId);
       return { accept: true, forceAccept: false };
@@ -1452,6 +1533,10 @@
 
   async function endParty(id, options = {}) {
     if (!id) return false;
+    if (!leadsParty(id)) {
+      toast("Only the party leader can end the party.");
+      return false;
+    }
 
     if (!window.GridWildAPI?.endParty) {
       toast("Party service unavailable");
@@ -1464,6 +1549,7 @@
       return true;
     }
 
+    const actor = window.GridWildAPI.getPlayerId();
     if (options.confirm !== false) {
       const ok = await confirmEndParty(id);
       if (!ok) return false;
@@ -1478,11 +1564,15 @@
       console.warn("Could not flush party route before ending:", err);
     });
 
+    if (actor !== window.GridWildAPI.getPlayerId() || !leadsParty(id)) {
+      setPartyEnding(id, false);
+      return false;
+    }
     try {
       await window.GridWildAPI.endParty(id);
-      await finishEndedPartyLocally(id, "Online party ended", { openRecap: true });
     } catch (err) {
       console.error("DB end failed:", err);
+      if (rejectPartyEnd(id, err)) return false;
       queuePartyEnd(id, err);
       setPartyEnding(id, false);
       window.GridWildPartyLive?.setActivePartyId?.(null);
@@ -1490,8 +1580,9 @@
       refreshMapBeacon();
       scheduleActivePartyHudRender();
       toast("Party end queued; will retry");
+      return true;
     }
-
+    await finishEndedPartyLocally(id, "Online party ended", { openRecap: true });
     return true;
   }
 
@@ -1808,6 +1899,7 @@
     const uncertainDistance = Number(row.uncertain_gap_distance_m ?? row.uncertainGapDistanceM);
     return {
       id: String(row.id || `route_outbox_${partyId}_${shortRouteId()}`),
+      route_owner: row.route_owner || null,
       party_id: partyId,
       lat,
       lng,
@@ -1845,7 +1937,71 @@
 
   function partyRouteOutboxRows(partyId = null) {
     const id = partyId ? String(partyId) : "";
-    return loadPartyRouteOutbox().filter((row) => !id || String(row.party_id) === id);
+    const player = window.GridWildAPI?.getPlayerId?.();
+    return loadPartyRouteOutbox().filter(
+      (row) =>
+        (!row.route_owner || row.route_owner === player) && (!id || String(row.party_id) === id)
+    );
+  }
+
+  // Import only the paused portion of an explicitly tracked party. The normal
+  // queue merges these into the existing route in capture order, including offline.
+  function queueBackgroundRoute(player, fixes) {
+    if (!player || player !== window.GridWildAPI?.getPlayerId?.()) return false;
+    const rows = loadPartyRouteOutbox();
+    const ids = new Set(rows.map((row) => row.id));
+    const previous = new Map();
+    const added = [];
+    for (const fix of fixes) {
+      const { source, lat, lng, accuracy, time } = fix;
+      if (
+        fix.kind !== "party" ||
+        !source ||
+        !Number.isFinite(time) ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        !(accuracy > 0 && accuracy <= PARTY_ROUTE_MAX_ACCURACY_M)
+      )
+        continue;
+      const id = `gps_${player}_${source}_${time}`;
+      if (ids.has(id)) continue;
+      const point = { lat, lng, accuracyMeters: accuracy, t: new Date(time).toISOString() };
+      const last = previous.get(source);
+      const key = getPartyRouteCellKey(lat, lng);
+      if (last && last.key === key && time - last.time < PARTY_ROUTE_THROTTLE_MS) continue;
+      if (last && !assessPartyRouteCandidate(source, point, { now: time, previous: last }).accept)
+        continue;
+      previous.set(source, { ...point, key, time });
+      ids.add(id);
+      added.push(
+        normalizeRouteOutboxRow({
+          id,
+          party_id: source,
+          route_owner: player,
+          lat,
+          lng,
+          accuracy_meters: accuracy,
+          cell_key: key,
+          created_at: point.t
+        })
+      );
+    }
+    if (!added.length) return true;
+    // Keep excess fixes in Android storage until this queue has room again.
+    if (rows.length + added.length > PARTY_ROUTE_OUTBOX_LIMIT - 40) {
+      schedulePartyRouteOutboxFlush(0);
+      return false;
+    }
+    savePartyRouteOutbox(rows.concat(added));
+    const saved = new Set(loadPartyRouteOutbox().map((row) => row.id));
+    if (!added.every((row) => saved.has(row.id))) return false;
+    const current = getActivePartyId();
+    if (current && current === window.__gwState?.partyRoutePartyId) {
+      window.__gwState.partyRoute = mergeRouteRowsWithOutbox(window.__gwState.partyRoute, current);
+      refreshMapBeacon();
+    }
+    schedulePartyRouteOutboxFlush(0);
+    return true;
   }
 
   function partyRouteSyncStatus(partyId = null) {
@@ -1974,8 +2130,10 @@
       let synced = 0;
       let failed = 0;
       const candidates = partyRouteOutboxRows(partyId).slice(0, PARTY_ROUTE_FLUSH_BATCH);
+      const checkedParties = new Map();
 
       for (const row of candidates) {
+        if (row.route_owner && row.route_owner !== window.GridWildAPI.getPlayerId()) break;
         if (!loadPartyRouteOutbox().some((candidate) => candidate.id === row.id)) continue;
         updatePartyRouteOutboxRow(row.id, {
           attempts: row.attempts + 1,
@@ -1983,6 +2141,29 @@
         });
 
         try {
+          // A host may have ended the party while this phone was asleep.
+          // Check once per batch before transmitting any historical coordinates.
+          if (row.route_owner) {
+            if (!checkedParties.has(row.party_id)) {
+              const { party } = await window.GridWildAPI.getParty(row.party_id);
+              if (party?.id !== row.party_id) throw Error("Party unavailable");
+              checkedParties.set(row.party_id, party);
+            }
+            if (window.GridWildAPI.getPlayerId() !== row.route_owner) break;
+            const party = checkedParties.get(row.party_id);
+            const end = Date.parse(party.ended_at);
+            if (party.status === "ended" && !Number.isFinite(end))
+              throw Error("Waiting for party end time");
+            if (Date.parse(row.created_at) > end) {
+              removePartyRouteOutboxRow(row.id);
+              const state = window.__gwState;
+              if (state?.partyRoutePartyId === row.party_id)
+                state.partyRoute = (state.partyRoute || []).filter(
+                  (p) => p._route_outbox_id !== row.id
+                );
+              continue;
+            }
+          }
           const result = await window.GridWildAPI.addPartyRoutePoint(
             row.party_id,
             row.lat,
@@ -1991,7 +2172,8 @@
             row.created_at
           );
           removePartyRouteOutboxRow(row.id);
-          replaceQueuedPartyRoutePoint(row, result?.point);
+          if (!row.route_owner || row.route_owner === window.GridWildAPI.getPlayerId())
+            replaceQueuedPartyRoutePoint(row, result?.point);
           synced++;
         } catch (err) {
           failed++;
@@ -2006,6 +2188,7 @@
       }
 
       if (synced) {
+        window.GridWildWalk?.queueDrained();
         refreshMapBeacon();
         scheduleActivePartyHudRender();
       }
@@ -2038,6 +2221,7 @@
     if (!id) return null;
     return {
       party_id: id,
+      player_id: row.player_id || null,
       queued_at: isoOrNow(row.queued_at || row.queuedAt),
       attempts: Math.max(0, Number(row.attempts) || 0),
       last_attempt_at: row.last_attempt_at || null,
@@ -2046,7 +2230,22 @@
   }
 
   function loadPartyEndOutbox() {
-    return readStoredArray(PARTY_END_OUTBOX_KEY).map(normalizePartyEndRow).filter(Boolean);
+    const rows = readStoredArray(PARTY_END_OUTBOX_KEY).map(normalizePartyEndRow).filter(Boolean);
+    // Older builds queued rejected End requests, even for ordinary participants.
+    const valid = rows.filter(
+      (row) => !/only the party leader|join this party to access/i.test(row.last_error || "")
+    );
+    if (valid.length !== rows.length) writeStoredArray(PARTY_END_OUTBOX_KEY, valid);
+    return valid;
+  }
+
+  function rejectPartyEnd(id, error, silent = false) {
+    if (![400, 401, 403, 404, 409, 422].includes(error?.status)) return false;
+    removeQueuedPartyEnd(id);
+    setPartyEnding(id, false);
+    if (!silent) toast(error.message || "Could not end this party.");
+    window.GridWildPartyLive?.loadParty?.({ forceNearby: true, forceHistory: true });
+    return true;
   }
 
   function savePartyEndOutbox(rows = []) {
@@ -2070,6 +2269,7 @@
     } else {
       rows.push({
         party_id: id,
+        player_id: window.GridWildAPI.getPlayerId(),
         queued_at: nowISO(),
         attempts: 0,
         last_error: error?.message || error || null
@@ -2085,7 +2285,14 @@
   }
 
   function partyEndQueued(id) {
-    return loadPartyEndOutbox().some((row) => String(row.party_id) === String(id));
+    return (
+      leadsParty(id) &&
+      loadPartyEndOutbox().some(
+        (row) =>
+          row.party_id === id &&
+          (!row.player_id || row.player_id === window.GridWildAPI.getPlayerId())
+      )
+    );
   }
 
   function setPartyEnding(id, value) {
@@ -2109,6 +2316,7 @@
   }
 
   async function finishEndedPartyLocally(id, message = "Online party ended", options = {}) {
+    window.GridWildAlerts?.partyFinished(id);
     const activeParty = window.__gwState?.party;
     if (String(activeParty?.id || "") === String(id)) {
       rememberPartySnapshot({
@@ -2157,14 +2365,29 @@
 
       for (const row of rows) {
         if (options.partyId && String(row.party_id) !== String(options.partyId)) continue;
+        const actor = window.GridWildAPI.getPlayerId();
+        if (!actor || (row.player_id && row.player_id !== actor)) continue;
+        if (!row.player_id && !leadsParty(row.party_id)) {
+          // Legacy offline ends have no owner. Check the role before replay.
+          const data = await window.GridWildAPI.getParty(row.party_id).catch(() => null);
+          if (
+            !data?.party ||
+            (data.party.created_by !== actor &&
+              !data.members?.some((m) => m.player_id === actor && m.role === "leader"))
+          )
+            continue;
+        }
         setPartyEnding(row.party_id, true);
         await flushPartyRouteOutbox({ partyId: row.party_id }).catch(() => null);
+        if (actor !== window.GridWildAPI.getPlayerId()) {
+          setPartyEnding(row.party_id, false);
+          break;
+        }
 
         try {
           await window.GridWildAPI.endParty(row.party_id);
-          await finishEndedPartyLocally(row.party_id, options.silent ? "" : "Queued party ended");
-          ended++;
         } catch (err) {
+          if (rejectPartyEnd(row.party_id, err, options.silent)) continue;
           failed++;
           savePartyEndOutbox(
             loadPartyEndOutbox().map((pending) =>
@@ -2182,6 +2405,8 @@
           console.warn("Could not flush queued party end:", err);
           break;
         }
+        await finishEndedPartyLocally(row.party_id, options.silent ? "" : "Queued party ended");
+        ended++;
       }
 
       if (failed && !options.noRetry) schedulePartyEndOutboxFlush(PARTY_END_RETRY_MS);
@@ -2233,33 +2458,36 @@
     return;
   }
 
-  function leaveParty(id) {
-    if (!id) return;
+  async function leaveParty(id) {
+    if (!id || leadsParty(id)) return false;
 
     if (!window.GridWildAPI?.leaveParty) {
       toast("Party service unavailable");
       return;
     }
 
-    window.GridWildAPI.leaveParty(id)
-      .then(async () => {
-        if (getActivePartyId() === id) {
-          window.GridWildPartyLive?.setActivePartyId?.(null);
-        }
-
-        await window.GridWildPartyLive?.loadParty?.();
-        window.GridWildPartyLive?.refreshPartySheet?.();
-        refreshMapBeacon();
-        scheduleActivePartyHudRender();
-        toast("Left online party");
-        rerenderPartySheet();
-      })
-      .catch((err) => {
-        console.error("DB leave failed:", err);
-        toast("Could not leave online party");
-      });
-
-    return;
+    const me = window.GridWildAPI.getPlayerId();
+    if (getActivePartyId() === id) {
+      await flushPartyRouteOutbox({ partyId: id }).catch(() => null);
+    }
+    if (me !== window.GridWildAPI.getPlayerId()) return false;
+    try {
+      await window.GridWildAPI.leaveParty(id);
+    } catch (err) {
+      toast(err.message || "Could not leave online party");
+      return false;
+    }
+    if (me !== window.GridWildAPI.getPlayerId()) return true;
+    removeQueuedPartyEnd(id);
+    delete window.__gwState?.partySnapshotsById?.[id];
+    if (getActivePartyId() === id) await window.GridWildPartyLive.setActivePartyId(null);
+    if (me !== window.GridWildAPI.getPlayerId()) return true;
+    await window.GridWildPartyLive?.loadParty?.({ forceNearby: true });
+    window.GridWildPartyLive?.refreshPartySheet?.();
+    refreshMapBeacon();
+    scheduleActivePartyHudRender();
+    toast("Left party");
+    return true;
   }
 
   function goalTypeFromQuestRecipe(recipe = {}) {
@@ -2469,7 +2697,7 @@
           <button class="gw-mini-btn gw-party-view-btn" data-party-id="${esc(p.id)}">View</button>
           ${
             joined
-              ? `<button class="gw-mini-btn gw-party-leave-btn" data-party-id="${esc(p.id)}">Leave</button>`
+              ? `<button class="gw-mini-btn gw-party-leave-btn" data-party-id="${esc(p.id)}">${leadsParty(p.id) ? "End" : "Leave"}</button>`
               : `<button class="gw-mini-btn gw-party-join-btn" data-party-id="${esc(p.id)}">Join</button>`
           }
         </div>
@@ -2479,10 +2707,17 @@
 
   function renderSheetHtml() {
     const all = getAllParties();
-    const live = all.filter((p) => p.mode === "live" && p.status !== "ended" && !p.endedAt);
-    const upcoming = all.filter((p) => p.mode === "upcoming" || p.mode === "scheduled");
     const activeId = getActivePartyId();
-    const mine = all.filter((p) => p.id === activeId);
+    const publicIds = new Set((window.__gwState?.nearbyParties || []).map((p) => p.id));
+    const live = all.filter(
+      (p) =>
+        p.visibility === "public" &&
+        p.mode === "live" &&
+        !p.endedAt &&
+        (p.id === activeId || publicIds.has(p.id))
+    );
+    const upcoming = all.filter((p) => p.mode === "upcoming" || p.mode === "scheduled");
+    const mine = all.filter((p) => p.mode !== "ended" && (p.id === activeId || isJoined(p.id)));
 
     return `
       <div class="gw-card gw-party-hero-card">
@@ -2660,7 +2895,7 @@
     });
 
     root.querySelectorAll(".gw-party-leave-btn").forEach((btn) => {
-      btn.onclick = () => leaveParty(btn.dataset.partyId);
+      btn.onclick = () => exitParty(btn.dataset.partyId);
     });
 
     root.querySelectorAll(".gw-party-view-btn").forEach((btn) => {
@@ -2819,7 +3054,7 @@
         <button class="gw-mini-btn" id="gwPartyShareRecapBtn">Share</button>
         ${
           getActivePartyId() === id
-            ? `<button class="gw-mini-btn" id="gwPartyEndRecapBtn">End Party</button>`
+            ? `<button class="gw-mini-btn" id="gwPartyEndRecapBtn">${leadsParty(id) ? "End Party" : "Leave Party"}</button>`
             : ""
         }
       </div>
@@ -2878,7 +3113,7 @@
     });
 
     root.querySelector("#gwPartyEndRecapBtn")?.addEventListener("click", async () => {
-      const ended = await endParty(id);
+      const ended = await exitParty(id);
       if (ended) closeRecap();
     });
 
@@ -3090,7 +3325,7 @@
     bindSheetControls(body);
   }
 
-  function openPartyCreateModal(mode = "live") {
+  function openPartyCreateModal(mode = "live", options = {}) {
     injectStyles();
 
     const root = document.createElement("div");
@@ -3297,6 +3532,11 @@
       if (e.target === root) root.remove();
     });
 
+    if (options.privateWalk) {
+      root.querySelector("#gwPartyVisibilityInput").value = "private";
+      root.querySelector("#gwPartyTitleInput").value =
+        new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " walk";
+    }
     root.querySelector("#gwPartyCreateBtn").onclick = () => {
       const title = root.querySelector("#gwPartyTitleInput").value.trim();
       const goalType = root.querySelector("#gwPartyGoalInput").value;
@@ -3344,10 +3584,12 @@
   function formatDbPartyEvent(e) {
     const type = e.event_type || "party event";
 
-    if (type === "party_created") return "Party created";
-    if (type === "player_joined") return "Player joined";
-    if (type === "player_left") return "Player left";
-    if (type === "party_ended") return "Party ended";
+    const name = partyNames.get(eventActor(e)) || "An explorer";
+    if (type === "party_created") return `${name} created the party`;
+    if (type === "player_joined") return `${name} joined the party`;
+    if (type === "player_left") return `${name} left the party`;
+    if (type === "party_ended") return `${name} ended the party`;
+    if (type === "party_auto_ended") return "Party time expired";
     if (type === "evidence_counted") return "Observation counted";
     if (type === "inat_sync") {
       const imported = Number(e?.payload?.imported || 0);
@@ -3531,10 +3773,9 @@
     const activityEl = root.querySelector("#gwPartyCoverActivityLive");
     const countEl = root.querySelector("#gwPartyCoverMemberCount");
 
-    const members = window.__gwState?.partyMembers || [];
-    const events = window.__gwState?.partyEvents || [];
+    const members = getPartyMembers(id);
     if (countEl) {
-      countEl.textContent = `${members.length || 1} joined`;
+      countEl.textContent = `${members.length || getParty(id)?.memberCount || 1} joined`;
     }
     if (progressEl) {
       const party = getParty(id);
@@ -3547,35 +3788,12 @@
       bindPartyMemberInspection(membersEl);
     }
 
-    if (activityEl) {
-      activityEl.innerHTML = events.length
-        ? `
-        <div class="gw-party-activity-list">
-          ${events
-            .slice(0, 8)
-            .map(
-              (e) => `
-            <div class="gw-party-activity-row">
-              <span class="gw-party-activity-icon">
-                ${e.event_type === "player_joined" ? "👥" : e.event_type === "party_created" ? "🎉" : "•"}
-                </span>
-              <span>
-                <span class="gw-party-activity-text">
-                ${esc(formatDbPartyEvent(e))}
-                </span>
-                <span class="gw-party-activity-time">${esc(formatWhen(e.created_at))}</span>
-              </span>
-            </div>
-          `
-            )
-            .join("")}
-        </div>
-      `
-        : renderPartyActivityHtml(id, 6);
-    }
+    if (activityEl) activityEl.innerHTML = renderPartyActivityHtml(id, 8);
+    window.GridWildChat?.refreshActivity?.(root.querySelector("#gwPartyCoverChat"));
+    resolveFormerMembers(id);
   }
 
-  function openPartyCover(id) {
+  function openPartyCover(id, loaded = false) {
     injectStyles();
 
     const p = getParty(id);
@@ -3584,29 +3802,36 @@
       return;
     }
 
+    // A nearby listing is only a summary. Fetch its own roster, never another
+    // party's active roster. This also recovers memberships hidden by old builds.
+    if (
+      !loaded &&
+      window.__gwState?.party?.id !== id &&
+      p.mode === "live" &&
+      window.GridWildAPI?.getParty
+    ) {
+      const viewer = window.GridWildAPI.getPlayerId();
+      return window.GridWildAPI.getParty(id).then(
+        (data) => {
+          if (viewer !== window.GridWildAPI.getPlayerId() || data?.party?.id !== id) return;
+          if (data.party.status === "ended") {
+            toast("This party has ended.");
+            return window.GridWildPartyLive?.loadParty?.({ forceNearby: true, forceHistory: true });
+          }
+          rememberPartySnapshot(data);
+          openPartyCover(id, true);
+        },
+        () => toast("Could not refresh this party. Check your connection.")
+      );
+    }
     const joined = isJoined(id);
     const active = getActivePartyId() === id;
     const url = partyUrl(id);
 
-    const myPlayerId = window.GridWildAPI?.getPlayerId?.();
-
-    const myDbMember = (window.__gwState?.partyMembers || []).find(
-      (m) => m.player_id === myPlayerId
-    );
-    const isParticipant =
-      joined ||
-      getPartyMembers(id).some(
-        (member) => String(member.playerId || "") === String(myPlayerId || "")
-      );
+    const isParticipant = joined;
     const chatCanSend = isParticipant && p.mode !== "ended" && p.status !== "ended";
     const canInvite = chatCanSend && !p.pending && !!window.GridWildPartyInvites;
     const legacyQr = canInvite ? "" : qrSrc(url);
-
-    const canEndParty =
-      p.created_by === myPlayerId ||
-      myDbMember?.role === "leader" ||
-      myDbMember?.role === "owner" ||
-      myDbMember?.role === "creator";
 
     const root = document.createElement("div");
     root.className = "gw-party-backdrop";
@@ -3643,7 +3868,7 @@
         <div class="gw-party-stat">
         <div class="gw-party-stat-k">Members</div>
         <div class="gw-party-stat-v" id="gwPartyCoverMemberCount">
-            ${Number(window.__gwState?.partyMembers?.length || p.memberCount || 1)} joined
+            ${getPartyMembers(id).length || Number(p.memberCount || 1)} joined
         </div>
         </div>
 
@@ -3691,7 +3916,7 @@
           ${
             joined
               ? `<button class="gw-mini-btn" id="gwPartySetActiveBtn">${active ? "Active" : "Set Active"}</button>
-                 <button class="gw-mini-btn" id="gwPartyLeaveCoverBtn">Leave</button>`
+                 <button class="gw-mini-btn" id="gwPartyLeaveCoverBtn">${leadsParty(id) ? "End Party" : "Leave Party"}</button>`
               : `<button class="gw-mini-btn gw-party-primary" id="gwPartyJoinCoverBtn">Join Party</button>`
           }
         </div>
@@ -3716,6 +3941,7 @@
       roomType: "party",
       roomId: id,
       title: "Party chat",
+      activity: () => partyChatActivity(id),
       canRead: isParticipant,
       canSend: chatCanSend,
       disabledMessage: isParticipant
@@ -3724,6 +3950,7 @@
       onLocationOpen: closeCover,
       onAttachmentOpen: closeCover
     });
+    resolveFormerMembers(id);
 
     root.querySelectorAll("[data-party-close]").forEach((btn) => {
       btn.onclick = closeCover;
@@ -3738,14 +3965,14 @@
       joinParty(id);
     });
 
-    root.querySelector("#gwPartyLeaveCoverBtn")?.addEventListener("click", () => {
-      closeCover();
-      leaveParty(id);
+    root.querySelector("#gwPartyLeaveCoverBtn")?.addEventListener("click", async () => {
+      if (await exitParty(id)) closeCover();
     });
 
     root.querySelector("#gwPartySetActiveBtn")?.addEventListener("click", () => {
       closeCover();
       setActivePartyId(id);
+      window.GridWildPartyLive?.loadParty?.({ forceNearby: true });
       toast("🟢 Party active");
     });
   }
@@ -4422,7 +4649,7 @@
 
     <div class="gw-active-party-actions">
       <button class="gw-active-party-btn gw-active-party-icon-btn" id="gwActivePartyCollapseBtn" type="button" aria-label="Minimize party banner" title="Minimize party banner">${partyCollapseIconSvg()}</button>
-      <button class="gw-active-party-btn danger" id="gwActivePartyEndBtn" type="button" ${pending || ending ? "disabled" : ""}>${ending ? "Ending" : "End"}</button>
+      <button class="gw-active-party-btn danger" id="gwActivePartyEndBtn" type="button" ${pending || ending ? "disabled" : ""}>${ending ? "Ending" : leadsParty(party.id) ? "End" : "Leave"}</button>
     </div>
   `;
 
@@ -4437,7 +4664,7 @@
 
     hud.querySelector("#gwActivePartyEndBtn")?.addEventListener("click", () => {
       if (pending || ending) return;
-      endParty(party.id);
+      exitParty(party.id);
     });
   }
 
@@ -5533,6 +5760,7 @@
   });
 
   window.addEventListener("gwPartiesChanged", () => {
+    rememberMemberNames(window.__gwState?.partyMembers);
     refreshMapBeacon();
   });
 
@@ -5707,6 +5935,7 @@
     shareParty,
     endParty,
     recordPartyPosition,
+    queueBackgroundRoute,
     loadPartyRoutes,
     flushPartyRouteOutbox,
     partyRouteSyncStatus,

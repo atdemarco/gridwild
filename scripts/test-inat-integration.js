@@ -258,7 +258,12 @@ function browser(script, fetch) {
     history: { replaceState() {} },
     GridWildAPI: { getSessionToken: () => session, getPlayerId: () => playerId },
     addEventListener(name, listener) {
-      listeners.set(name, listener);
+      // The account panel and outbox both observe the same sign-out event.
+      const previous = listeners.get(name);
+      listeners.set(name, (event) => {
+        previous?.(event);
+        return listener(event);
+      });
     },
     dispatchEvent() {},
     setTimeout: (fn, delay) => {

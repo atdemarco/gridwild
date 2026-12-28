@@ -375,7 +375,8 @@ function gridWildINatHeaders() {
 }
 
 window.GridWildAPI = {
-  vistas: (action, payload = {}) => postFunction("vistas", { ...payload, action }, { timeoutMs: 22000 }),
+  vistas: (action, payload = {}) =>
+    postFunction("vistas", { ...payload, action }, { timeoutMs: 22000 }),
   async getBootstrap(options = {}) {
     if (gridWildBootstrapPromise) return gridWildBootstrapPromise;
     const owner = [this.getPlayerId(), this.getSessionToken()].join(":");
@@ -417,12 +418,16 @@ window.GridWildAPI = {
   },
 
   async createParty(name = "New Party", questId = null, options = {}) {
-    return postFunction("create-party", {
-      player_id: this.getPlayerId(),
+    const player = this.getPlayerId();
+    const result = await postFunction("create-party", {
+      player_id: player,
       name,
       quest_id: questId,
       ...options
     });
+    if (player === this.getPlayerId() && options.mode !== "scheduled")
+      window.GridWildWalk?.partyAction(result?.party?.id);
+    return result;
   },
 
   async partySocial(action, params = {}) {
@@ -430,11 +435,14 @@ window.GridWildAPI = {
   },
 
   async joinParty(partyId, inviteToken = "") {
-    return postFunction("join-party", {
-      player_id: this.getPlayerId(),
+    const player = this.getPlayerId();
+    const result = await postFunction("join-party", {
+      player_id: player,
       party_id: partyId,
       ...(inviteToken ? { invite_token: inviteToken } : {})
     });
+    if (player === this.getPlayerId()) window.GridWildWalk?.partyAction(partyId);
+    return result;
   },
 
   async leaveParty(partyId) {
@@ -703,10 +711,21 @@ window.GridWildAPI = {
   },
 
   async getPlayerInteractions() {
-    return postFunction("get-player-interactions", {
-      player_id: this.getPlayerId(),
+    const owner = this.getPlayerId(),
+      since = Date.now();
+    const result = await postFunction("get-player-interactions", {
+      player_id: owner,
       session_token: this.getPlayerSessionToken()
     });
+    if (Array.isArray(result?.notifications)) {
+      window.GridWildAlerts?.acknowledge?.({
+        owner,
+        since,
+        kind: "inbox",
+        pending: result.notifications.map((row) => row.id)
+      });
+    }
+    return result;
   },
 
   async createPlayerInteraction(payload = {}) {
@@ -718,12 +737,20 @@ window.GridWildAPI = {
   },
 
   async respondPlayerInteraction(interactionId, response) {
-    return postFunction("respond-player-interaction", {
-      player_id: this.getPlayerId(),
+    const owner = this.getPlayerId();
+    const result = await postFunction("respond-player-interaction", {
+      player_id: owner,
       session_token: this.getPlayerSessionToken(),
       interaction_id: interactionId,
       response
     });
+    window.GridWildAlerts?.acknowledge?.({
+      owner,
+      since: Date.now(),
+      kind: "handled",
+      id: interactionId
+    });
+    return result;
   },
 
   async blockPlayer(targetPlayerId) {

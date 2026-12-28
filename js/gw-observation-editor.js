@@ -876,11 +876,18 @@
       !asCopy
     ) {
       s.newPhotoObservation = saved.id;
-    } else if (saved.photos.length && !asCopy && !latest.handoff?.inatObservationId &&
-        !store().hasUsableLocation(latest.location) && store().hasUsableLocation(saved.location)) {
+    } else if (
+      saved.photos.length &&
+      !asCopy &&
+      !latest.handoff?.inatObservationId &&
+      !store().hasUsableLocation(latest.location) &&
+      store().hasUsableLocation(saved.location)
+    ) {
       // A draft first saved without a GPS fix can be placed later. Keep this
       // separate from the first-save event so it cannot prompt another walk.
-      window.dispatchEvent(new CustomEvent("gwPhotoLocationConfirmed", { detail: { draftId: saved.id } }));
+      window.dispatchEvent(
+        new CustomEvent("gwPhotoLocationConfirmed", { detail: { draftId: saved.id } })
+      );
     }
     try {
       await clearRecovery(s);
@@ -968,7 +975,7 @@
         const confirmed = await ask(
           {
             title: "Submit to iNaturalist?",
-            message: `Queue this observation and its photos for @${identity.login}? It will upload when GridWild is open and connected. Your reviewed draft will be saved first.`,
+            message: `Queue this observation and its photos for @${identity.login}? ${window.GridWildUploadOptions?.description() || "It will upload when GridWild is open and connected."} Your reviewed draft will be saved first.`,
             confirmLabel: "Queue submission",
             cancelLabel: "Keep editing"
           },
@@ -981,7 +988,9 @@
         if (session === s) {
           close(s);
           notify(
-            "Submission saved in the outbox. It will upload when GridWild is open and connected."
+            window.GridWildUploadOptions
+              ? "Submission queued. " + window.GridWildUploadOptions.description()
+              : "Submission saved in the outbox. It will upload when GridWild is open and connected."
           );
           announceNewObservation(s);
         }

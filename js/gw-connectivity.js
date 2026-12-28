@@ -103,7 +103,9 @@
         if (epoch !== generation || !visible()) return false;
         // A failed wake can leave the previous session marked ready. The next
         // successful check must still refresh it before foreground reads resume.
-        const refreshSession = reason !== "connection-check" || !window.GridWildOnline?.isReady?.() ||
+        const refreshSession =
+          reason !== "connection-check" ||
+          !window.GridWildOnline?.isReady?.() ||
           window.GridWildPolling?.active() === false;
         const data = refreshSession
           ? await window.startGridWildOnlineBootstrap?.({ force: true })
@@ -178,6 +180,13 @@
     }
   }
   async function prepareOffline() {
+    // Capacitor ships the application with the binary. A website service
+    // worker could replace the packaged scripts independently of the APK.
+    if (window.Capacitor?.isNativePlatform?.()) {
+      state.offlineReady = true;
+      notify();
+      return;
+    }
     if (!navigator.serviceWorker || !window.isSecureContext) {
       notify();
       return;

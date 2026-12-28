@@ -13,7 +13,7 @@ const types = {
   ".svg": "image/svg+xml",
   ".png": "image/png"
 };
-function createPilot() {
+function createPilot(assetRoot = root) {
   const shell = new Set(["/gridwild-sw.js", "/offline-manifest.js", "/connection-check.json"]);
   const manifest = fs.readFileSync(path.join(root, "offline-manifest.js"), "utf8");
   for (const { url } of JSON.parse(
@@ -30,7 +30,7 @@ function createPilot() {
     if (!shell.has(file)) return res.writeHead(404).end();
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", types[path.extname(file)] || "application/octet-stream");
-    fs.createReadStream(path.join(root, file))
+    fs.createReadStream(path.join(assetRoot, file))
       .on("error", () => res.destroy())
       .pipe(res);
   });

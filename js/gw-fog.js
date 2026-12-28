@@ -345,6 +345,7 @@
     markRecentINatObserved,
     clearRecentINatObserved,
     batchUpdates,
+    flushSave,
     clearMovementExploration,
     getCell,
     getCellFogState,
