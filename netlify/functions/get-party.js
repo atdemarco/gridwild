@@ -74,32 +74,31 @@ exports.handler = async function (event) {
       );
     }
 
-    const { data: members, error: membersError } = await supabase
-      .from("party_members")
-      .select("*, players(id, display_name, archetype, icon, color, wildpoints)")
-      .eq("party_id", activePartyId)
-      .order("joined_at", { ascending: true });
-
-    if (membersError) throw membersError;
-
-    const { data: events, error: eventsError } = await supabase
-      .from("party_events")
-      .select("*")
-      .eq("party_id", activePartyId)
-      .order("created_at", { ascending: false })
-      .limit(20);
-
-    if (eventsError) throw eventsError;
-
-    const { data: rawEvidence, error: evidenceError } = await supabase
-      .from("party_evidence")
-      .select("*")
-      .eq("party_id", activePartyId)
-      .order("created_at", { ascending: false });
-
-    if (evidenceError) throw evidenceError;
-
-    const evidence = await resolveFinds(supabase, rawEvidence || []);
+    // Only fan out after timing and access checks have succeeded.
+    const [roster, activity, finds] = await Promise.all([
+      supabase
+        .from("party_members")
+        .select("*, players(id, display_name, archetype, icon, color, wildpoints)")
+        .eq("party_id", activePartyId)
+        .order("joined_at", { ascending: true }),
+      supabase
+        .from("party_events")
+        .select("*")
+        .eq("party_id", activePartyId)
+        .order("created_at", { ascending: false })
+        .limit(20),
+      supabase
+        .from("party_evidence")
+        .select("*")
+        .eq("party_id", activePartyId)
+        .order("created_at", { ascending: false })
+    ]);
+    for (const result of [roster, activity, finds]) {
+      if (result.error) throw result.error;
+    }
+    const members = roster.data;
+    const events = activity.data;
+    const evidence = await resolveFinds(supabase, finds.data || []);
     const progress = (evidence || []).filter((row) => row.status !== "excluded").length;
 
     return {

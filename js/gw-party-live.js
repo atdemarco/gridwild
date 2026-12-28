@@ -6,11 +6,22 @@
   const PARTY_POLL_INTERVAL_MS = 15000;
   const NEARBY_PARTIES_REFRESH_MS = 30000;
   const PARTY_HISTORY_REFRESH_MS = 60000;
+  const CLOSED_HISTORY_REFRESH_MS = 300000;
+  const SOLO_ROUTE_REFRESH_MS = 60000;
 
   let loadPartyInFlight = null;
   let loadPartyInFlightKey = null;
   let lastNearbyPartiesLoadedAt = 0;
   let lastPartyHistoryLoadedAt = 0;
+  let lastRouteLoadedAt = 0;
+  let lastViewer;
+  let routeRequest = 0;
+
+  // Reconcile again after actual loss of connectivity. Quick camera returns
+  // also bootstrap the account, but needn't reload every list each time.
+  window.addEventListener("offline", () => {
+    lastNearbyPartiesLoadedAt = lastPartyHistoryLoadedAt = lastRouteLoadedAt = 0;
+  });
 
   function getActivePartyId() {
     window.__gwState = window.__gwState || {};
@@ -74,6 +85,8 @@
     window.__gwState.activePartyId = id || null;
 
     if (!id) {
+      lastRouteLoadedAt = 0;
+      routeRequest++;
       window.__gwState.party = null;
       window.__gwState.partyMembers = [];
       window.__gwState.partyEvents = [];
@@ -261,7 +274,8 @@
   }
 
   async function loadParty(options = {}) {
-    const loadKey = `${playerId()}:${getActivePartyId() || ""}:${options.forceNearby ? "nearby" : "normal"}`;
+    const loadKey = [playerId(), getActivePartyId(), !!options.forceNearby,
+      !!options.forceHistory, !!options.automatic].join(":");
 
     if (loadPartyInFlight && loadPartyInFlightKey === loadKey) {
       return loadPartyInFlight;
@@ -292,6 +306,15 @@
       }
 
       const viewer = playerId();
+      if (viewer !== lastViewer) {
+        lastViewer = viewer;
+        lastNearbyPartiesLoadedAt = lastPartyHistoryLoadedAt = lastRouteLoadedAt = 0;
+        routeRequest++;
+        window.__gwState.partyRoute = [];
+        window.__gwState.partyRoutePartyId = null;
+        window.__gwState.nearbyParties = [];
+        window.__gwState.partyHistory = [];
+      }
       let data;
       try {
         data = await window.GridWildAPI.getParty(activeId || null);
@@ -303,6 +326,8 @@
       if (viewer !== playerId()) return null;
       if (options.automatic && !window.GridWildPolling.active()) return currentPartySnapshot();
       const now = Date.now();
+      const listsVisible = document.getElementById("sheetCommunity")?.classList?.contains("is-open");
+      const quiet = options.automatic && !listsVisible && !coverPartyId;
       const shouldRefreshNearby =
         options.forceNearby ||
         !lastNearbyPartiesLoadedAt ||
@@ -352,21 +377,43 @@
         (row) => row?.status !== "excluded"
       ).length;
 
-      window.__gwState.partyRoute = [];
-      window.__gwState.partyRoutePartyId = partyId;
+      if (!partyId || window.__gwState.partyRoutePartyId !== partyId) {
+        window.__gwState.partyRoute = [];
+        window.__gwState.partyRoutePartyId = partyId;
+        lastRouteLoadedAt = 0;
+        routeRequest++;
+      }
 
       if (partyId && !getActivePartyId()) setActivePartyId(partyId);
       if (coverPartyId === partyId && partyId) window.GridWildParty?.refreshOpenCover?.(partyId);
-      if (partyId) {
+      // The sole walker's points are already in the local route and outbox.
+      // Membership is still checked every poll, so a join takes effect immediately.
+      const solo = viewer && scopedMembers.length === 1 && scopedMembers[0].player_id === viewer;
+      if (partyId && (!quiet || !solo || !lastRouteLoadedAt ||
+          now - lastRouteLoadedAt >= SOLO_ROUTE_REFRESH_MS)) {
+        const request = ++routeRequest;
+        const previousRoute = window.__gwState.partyRoute;
         try {
           const routeData = await window.GridWildAPI.getPartyRoute(partyId);
-          if (viewer !== playerId() || partyId !== getActivePartyId()) return data;
-          window.__gwState.partyRoute = (routeData.route || []).filter(
-            (row) => !row?.party_id || String(row.party_id) === String(partyId)
-          );
+          if (request !== routeRequest || viewer !== playerId() || partyId !== getActivePartyId()) return data;
+          // A write receipt replaces the array. Never roll back a confirmed
+          // batch with a snapshot requested before that write completed.
+          if (previousRoute === window.__gwState.partyRoute) {
+            const rows = (routeData.route || []).filter(
+              (row) => !row?.party_id || String(row.party_id) === String(partyId)
+            );
+            window.__gwState.partyRoute =
+              window.GridWildParty?.mergeRouteRowsWithOutbox?.(rows, partyId) ?? rows;
+            lastRouteLoadedAt = Date.now();
+          } else {
+            lastRouteLoadedAt = 0;
+          }
         } catch (err) {
           console.warn("Could not load party route:", err);
-          if (partyId === getActivePartyId()) window.__gwState.partyRoute = [];
+          if (request === routeRequest) {
+            lastRouteLoadedAt = 0;
+            if ([403, 404].includes(err.status)) window.__gwState.partyRoute = [];
+          }
         }
       }
 
@@ -388,7 +435,7 @@
         options.forceHistory ||
         partyEndedDuringLoad ||
         !lastPartyHistoryLoadedAt ||
-        now - lastPartyHistoryLoadedAt >= PARTY_HISTORY_REFRESH_MS;
+        now - lastPartyHistoryLoadedAt >= (quiet ? CLOSED_HISTORY_REFRESH_MS : PARTY_HISTORY_REFRESH_MS);
 
       if (shouldRefreshHistory && (!options.automatic || window.GridWildPolling.active()))
         try {
@@ -615,9 +662,9 @@
   let coverPartyId = null;
 
   // The sheet and cover use the same party snapshot and cadence.
-  async function pollParty(force = false) {
+  async function pollParty() {
     if (!window.GridWildPolling.active()) return;
-    await loadParty({ automatic: true, forceHistory: force, forceNearby: force });
+    await loadParty({ automatic: true });
     if (!window.GridWildPolling.active()) return;
     refreshPartySheet();
     if (coverPartyId && coverPartyId !== getActivePartyId())
@@ -647,7 +694,7 @@
   window.addEventListener("gwBootstrapReady", () => {
     stopPartyPolling();
     startPartyPolling();
-    pollParty(true);
+    pollParty();
   });
 
   window.GridWildPartyLive = {

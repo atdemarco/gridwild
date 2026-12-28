@@ -108,11 +108,19 @@
     return out;
   }
 
-  function saveStore(store) {
+  function saveStore(store, source) {
     const safeStore = store || {};
 
     // Keep local fallback mirror for now.
     localStorage.setItem(STORAGE_KEY, JSON.stringify(safeStore));
+
+    // The server only counts verified iNaturalist observations. Draft edits,
+    // thumbnail updates and queue transitions change the local mirror only.
+    if (source === "draft_observation_update") {
+      window.dispatchEvent(new CustomEvent("gwAchievementsChanged"));
+      refreshAchievementSummary();
+      return;
+    }
 
     if (!window.GridWildAPI?.getPlayerId?.() || window.GridWildOnline?.isReady?.() !== true) {
       if (!pendingBootstrapSync) {
@@ -573,7 +581,7 @@
       }
     }
 
-    saveStore(store);
+    saveStore(store, options.source);
 
     if (newlyAwarded.length) {
       const announced = loadAnnouncedAchievements();

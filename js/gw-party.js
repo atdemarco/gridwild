@@ -26,6 +26,7 @@
   const PARTY_ROUTE_OUTBOX_KEY = "gw_party_route_outbox_v1";
   const PARTY_ROUTE_OUTBOX_LIMIT = 1200;
   const PARTY_ROUTE_RETRY_MS = 15000;
+  const PARTY_ROUTE_BATCH_MS = 30000;
   const PARTY_END_OUTBOX_KEY = "gw_party_end_outbox_v1";
   const PARTY_END_RETRY_MS = 20000;
   const finishInProgress = new Set();
@@ -43,6 +44,7 @@
   let partyHudRaiseTab = null;
   let partyRaiseTabPositionBound = false;
   let partyRouteFlushTimer = null;
+  let partyRouteFlushDue = 0;
   let partyRouteFlushPromise = null;
   let partyEndFlushTimer = null;
   let partyEndFlushPromise = null;
@@ -1274,7 +1276,8 @@
 
     scheduleActivePartyHudRender();
     refreshMapBeacon();
-    schedulePartyRouteOutboxFlush(0);
+    // Already persisted and drawn. Keep the first deadline even as fixes arrive.
+    schedulePartyRouteOutboxFlush(options.force ? 0 : PARTY_ROUTE_BATCH_MS);
   }
 
   function getPartyEvidenceRows(partyId) {
@@ -2101,14 +2104,14 @@
           const lng = Number(row?.lng);
           const t = row?.created_at || row?.t || "";
           return Number.isFinite(lat) && Number.isFinite(lng)
-            ? `${lat.toFixed(7)}:${lng.toFixed(7)}:${t}`
+            ? `${row.player_id}:${lat.toFixed(7)}:${lng.toFixed(7)}:${Date.parse(t)}`
             : "";
         })
         .filter(Boolean)
     );
 
     partyRouteOutboxRows(partyId).forEach((row) => {
-      const key = `${row.lat.toFixed(7)}:${row.lng.toFixed(7)}:${row.created_at}`;
+      const key = `${window.GridWildAPI?.getPlayerId?.()}:${row.lat.toFixed(7)}:${row.lng.toFixed(7)}:${Date.parse(row.created_at)}`;
       if (existingOutboxIds.has(row.id) || existingKeys.has(key)) return;
       rows.push({
         id: row.optimistic_id || `queued_${row.id}`,
@@ -2266,10 +2269,21 @@
     return partyRouteFlushPromise;
   }
 
-  function schedulePartyRouteOutboxFlush(delayMs = PARTY_ROUTE_RETRY_MS) {
+  function cancelPartyRouteFlush() {
     window.clearTimeout(partyRouteFlushTimer);
+    partyRouteFlushTimer = null;
+    partyRouteFlushDue = 0;
+  }
+
+  function schedulePartyRouteOutboxFlush(delayMs = PARTY_ROUTE_RETRY_MS) {
+    const due = Date.now() + delayMs;
+    if (partyRouteFlushTimer != null && partyRouteFlushDue <= due) return;
+    cancelPartyRouteFlush();
+    partyRouteFlushDue = due;
     partyRouteFlushTimer = window.setTimeout(
       () => {
+        partyRouteFlushTimer = null;
+        partyRouteFlushDue = 0;
         flushPartyRouteOutbox().catch((err) => {
           console.warn("Could not flush party route queue:", err);
         });
@@ -2305,7 +2319,7 @@
     if (hasRoute || !imported || retry) noteFinish(id, imported ? "" : "phone");
     // The final write replaces the scheduled send for this party.
     if (!partyRouteOutboxRows().some(row => row.party_id !== id))
-      window.clearTimeout(partyRouteFlushTimer);
+      cancelPartyRouteFlush();
     await flushPartyRouteOutbox({ partyId: id }).catch(() => null);
     if (actor !== window.GridWildAPI.getPlayerId()) return false;
     return imported && !partyRouteSyncStatus(id).pending &&
@@ -6093,14 +6107,22 @@
 
   window.addEventListener("online", () => retryPartyDurabilityQueues(250));
   window.addEventListener("focus", () => retryPartyDurabilityQueues(350));
-  window.addEventListener("pagehide", () => markPartyRouteBackgrounded());
+  function backgroundPartyRoute() {
+    markPartyRouteBackgrounded();
+    // A suspended browser may never run its timer. The durable queue still
+    // owns these points until the server confirms them.
+    if (partyRouteFlushTimer == null || !partyRouteOutboxRows().length) return;
+    cancelPartyRouteFlush();
+    flushPartyRouteOutbox().catch(err => console.warn("Route sync deferred:", err));
+  }
+  window.addEventListener("pagehide", backgroundPartyRoute);
   window.addEventListener("pageshow", () => {
     markPartyRouteResumed("pageshow");
     retryPartyDurabilityQueues(350);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
-      markPartyRouteBackgrounded();
+      backgroundPartyRoute();
       return;
     }
     if (document.visibilityState === "visible") {
@@ -6138,6 +6160,7 @@
     recordPartyPosition,
     queueBackgroundRoute,
     loadPartyRoutes,
+    mergeRouteRowsWithOutbox,
     flushPartyRouteOutbox,
     partyRouteSyncStatus,
     rememberPartySnapshot,
