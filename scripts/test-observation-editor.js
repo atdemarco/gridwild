@@ -111,10 +111,11 @@ function harness(draft = original()) {
   vm.createContext(context);
   vm.runInContext(read("js/gw-draft-observations.js"), context);
   vm.runInContext(read("js/gw-photo-gestures.js"), context);
+  vm.runInContext(read("js/gw-location-repair.js"), context);
   vm.runInContext(
     read("js/gw-observation-editor.js").replace(
       "  window.GridWildObservationEditor = {",
-      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, useCurrentGps, flushRecovery, pauseRecovery, draftContent, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
+      "  window.testEditor = { init:s=>{session=s;render=()=>{};}, persist, submit, useCurrentGps, repairLocation, readFields, flushRecovery, pauseRecovery, draftContent, gestureTransform:window.GridWildPhotoGestures.transform, neutral, isEdited };\n  window.GridWildObservationEditor = {"
     ),
     context
   );
@@ -702,4 +703,73 @@ test("pinch zoom clamps to six times and angle wraparound avoids a rotation jump
   );
   assert.equal(t.zoom, 6);
   assert(Math.abs(t.rotation - 2) < 1e-9);
+});
+
+function repairHarness() {
+  const app = harness({ ...original(), location: {source:"missing"} });
+  const target = app.s.working;
+  const at = Date.parse(target.observedAt);
+  const iso = seconds => new Date(at + 1000 * seconds).toISOString();
+  const photo = (id, seconds, lat, accuracyMeters = 10) => ({
+    ...original(), id, observedAt:iso(seconds),
+    location:{lat,lng:-77,source:"gps",accuracyMeters,recordedAt:iso(seconds)}
+  });
+  const rows = [photo("after",30,38.90006),target,photo("before",-90,38.9)];
+  app.window.GridWildAPI={getPlayerId:()=>"me"};
+  app.window.getCellKeyForLatLng=()=>"test-cell";
+  app.api.loadDrafts=()=>rows;
+  const repair=app.window.GridWildLocationRepair;
+  return {app,repair,target,rows,iso};
+}
+
+test("Repair requires two recent independent GPS photos from this player",()=>{
+  const {repair,target,rows,iso}=repairHarness();
+  const [after,,before]=rows;
+  assert.ok(repair.neighbors(target));
+  assert.equal(repair.neighbors(target,[before]),null);
+  for (const changes of [
+    {observedAt:iso(500)},
+    {editorSavedAt:null},
+    {handoff:{gridwildPlayerId:"other"}},
+    ...[{source:"estimated"},{lat:null},{accuracyMeters:null},{lat:39},{accuracyMeters:80},
+      {recordedAt:iso(-1)}].map(patch=>({location:{...after.location,...patch}}))
+  ]) assert.equal(repair.neighbors(target,[before,{...after,...changes}]),null);
+  for(const changes of [{status:"uploaded"},{handoff:{observationUUID:"sent"}},{location:before.location}])
+    assert.equal(repair.neighbors({...target,...changes}),null);
+});
+
+test("Repair uses time and accuracy, ignores other walkers, and rejects conflicting tracks",()=>{
+  const {repair,target,iso}=repairHarness();
+  const pair=repair.neighbors(target);
+  const photos=repair.estimate(pair);
+  assert.ok(Math.abs(photos.lat-38.900045)<1e-8);
+  assert.ok(photos.accuracyMeters>=75);
+  const row={created_at:iso(1),player_id:"me",lat:38.9,lng:-77,accuracy_meters:12};
+  assert.equal(repair.estimate(pair,[{...row,player_id:"other"}]).track,false);
+  assert.equal(repair.estimate(pair,[{...row,lat:39}]),null);
+  assert.equal(repair.estimate(pair,[row]).accuracyMeters,14);
+  assert.equal(repair.estimate(pair,[{...row,accuracy_meters:28}]).accuracyMeters,30);
+});
+
+test("A repair requires confirmation and saving, with uncertainty included in iNat submission",async()=>{
+  const {app,repair,target}=repairHarness();
+  app.fields["#gwObsNotes"].value="Seen in grass";
+  repair.review=async()=>false;
+  await app.core.repairLocation();
+  assert.equal(target.location.source,"missing");
+  repair.review=async()=>true;
+  await app.core.repairLocation();
+  assert.equal(target.location.source,"estimated");
+  assert.equal(target.location.cellKey,"test-cell");
+  assert.equal(app.api.getDraft(target.id).location.source,"missing");
+  await app.core.persist(app.s);
+  const saved = app.api.getDraft(target.id);
+  assert.equal(saved.notes,"Seen in grass");
+  assert.equal(saved.location.source,"estimated");
+  assert.equal(app.api.submissionPayload(saved).observation.positional_accuracy,saved.location.accuracyMeters);
+  assert.equal(app.uploads(),0);
+  assert.deepEqual(app.window.locatedPhotos,[target.id]);
+  app.fields["#gwObsObservedAt"]={value:"2026-12-06T15:30"};
+  app.core.readFields();
+  assert.equal(app.s.working.location.source,"missing");
 });

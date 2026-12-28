@@ -480,7 +480,6 @@
     const actions = [];
 
     if (!blocked) {
-      if (window.GridWildFriends) actions.push({ action: "friend", label: "Add friend" });
       actions.push({
         action: "chat",
         label: currentConversation ? "Message" : "Chat"
@@ -565,9 +564,7 @@
     setButtonsBusy(root, true);
 
     try {
-      if (action === "friend") {
-        toast(await window.GridWildFriends.request(targetId));
-      } else if (action === "chat") {
+      if (action === "chat") {
         const result = await window.GridWildAPI.createPlayerInteraction({
           type: "chat_request",
           target_player_id: targetId
@@ -625,6 +622,11 @@
   }
 
   function bindAvatarActions(root = document, context = {}) {
+    const actions = root.querySelector(".gw-player-interaction-actions");
+    if (actions && window.GridWildFriends && context.friend) {
+      const button = window.GridWildFriends.action(context.friend, context.onFriendChange, toast, true);
+      if (button) actions.prepend(button);
+    }
     root.querySelectorAll("[data-gw-player-action]").forEach((button) => {
       if (button.dataset.gwPlayerActionBound === "true") return;
       button.dataset.gwPlayerActionBound = "true";

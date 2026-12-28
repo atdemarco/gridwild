@@ -2456,7 +2456,7 @@
 
   // A planning scene deliberately has no live player, HUD selection, quests,
   // or heat requests. Shares public terrain tiles with the walking view.
-  function surveyScene(center, span, rows) {
+  function surveyScene(center, span, rows, at = new Date()) {
     const api = gridApi();
     const gridSizeM = api.gridSizeM;
     const toGrid = point => latLngToGridPoint(point, gridSizeM);
@@ -2473,7 +2473,7 @@
     const prepare = items => window.GridWildHereFeatures.prepare(
       { featureRenderBounds: renderBounds }, toGrid, area, items
     );
-    const sky = hereCelestialState(new Date(), center);
+    const sky = hereCelestialState(at, center);
     function build(osm, elevation = elevationForSurvey()) {
       const world = window.GridWildHereWorld.build({
         renderBounds, featureRenderBounds: renderBounds, groundBounds: expandCellBounds(renderBounds, 20),
@@ -3621,7 +3621,7 @@
   function requestHereHeat(outer, limits, overview = false) {
     const heat = window.GridWildPMTilesHeat;
     if ((!overview && (!limits?.tileLimit || !heat?.warmHereHeat)) || document.hidden ||
-        navigator.onLine === false || window.__gwFilters?.showHeat === false ||
+        (navigator.onLine === false && !window.GridWildRegions?.available()) || window.__gwFilters?.showHeat === false ||
         window.GridWildMeOverlayFilter?.isActive?.() || window.GridWildIconicOverlayFilter?.isActive?.()) {
       cancelHereHeat();
       return;
@@ -3638,7 +3638,7 @@
     const request = { outer, limits, overviewKey };
     heatRequest = request;
     const current = () => heatRequest === request && (overview || limits === localHeatLimits ? here3dActive() : hereMap3dImmersed) &&
-      !document.hidden && navigator.onLine !== false && window.__gwFilters?.showHeat !== false;
+      !document.hidden && (navigator.onLine !== false || window.GridWildRegions?.available()) && window.__gwFilters?.showHeat !== false;
     request.timer = setTimeout(async () => {
       if (!current()) return;
       try {
@@ -3678,7 +3678,9 @@
 
     const limits = hereMap3dImmersed && !selectedContext ? distanceProfile() : null;
     const outer = limits?.tileLimit ? expandCellBounds(featureBounds, limits.pad) : null;
-    if (!selectedContext && api.preferOverviewLifeHeat?.()) {
+    if (!selectedContext && window.GridWildRegions?.available() && window.GridWildOfflineMap.preferSaved()) {
+      requestHereHeat(outer || here3dHeatBounds(renderBounds, null, hudFov), outer ? limits : localHeatLimits);
+    } else if (!selectedContext && api.preferOverviewLifeHeat?.()) {
       requestHereHeat(here3dHeatBounds(renderBounds, null, hudFov), limits, true);
     } else if (api.hereNeedsMetadata?.()) {
       cancelHereHeat();
@@ -3702,7 +3704,7 @@
 
     if (source.fetchBasemapFeaturesForBounds) {
       // Only extend the tiled basemap. Keep fallback queries at the original size.
-      const tileBounds = outer && navigator.onLine !== false && !document.hidden
+      const tileBounds = outer && (navigator.onLine !== false || window.GridWildRegions?.available()) && !document.hidden
         ? api.boundsToLatLngBounds(outer) : latLngBounds;
       const basemapRequest = source.fetchBasemapFeaturesForBounds(tileBounds, {
         coverageBounds: tileBounds,

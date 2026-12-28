@@ -1,3 +1,4 @@
+const { resolveFinds } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest, httpError } = require("./_gridwild-player-session");
 const { requirePartyAccess } = require("./_party-access");
@@ -196,7 +197,7 @@ async function loadPartySnapshot(partyId) {
   if (eventsResult.error) throw eventsResult.error;
   if (evidenceResult.error) throw evidenceResult.error;
 
-  const evidence = evidenceResult.data || [];
+  const evidence = await resolveFinds(supabase, evidenceResult.data || []);
   return {
     members: membersResult.data || [],
     events: eventsResult.data || [],

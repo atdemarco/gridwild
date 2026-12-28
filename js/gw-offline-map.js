@@ -82,7 +82,7 @@
       return false;
     }
   }
-  function area(center, points = [center]) {
+  function area(center, points = [center], bufferMeters = 1000) {
     if (
       !points.length ||
       points.some((p) => !p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng))
@@ -92,10 +92,10 @@
       north = Math.max(...points.map((p) => p.lat));
     const west = Math.min(...points.map((p) => p.lng)),
       east = Math.max(...points.map((p) => p.lng));
-    const dy = 1000 / 111320,
+    const dy = bufferMeters / 111320,
       dx = dy / Math.cos((((south + north) / 2) * Math.PI) / 180);
     const bbox = [west - dx, south - dy, east + dx, north + dy];
-    if (!validBounds(bbox) || (east - west + 2 * dx) / dx > 6 || (north - south + 2 * dy) / dy > 6)
+    if (!validBounds(bbox) || (east - west + 2 * dx) / dx * bufferMeters > 6000 || (north - south + 2 * dy) / dy * bufferMeters > 6000)
       throw Error("This quest covers a large area. Save around the map center instead.");
     return bbox;
   }
@@ -123,13 +123,13 @@
       ];
     return [{ lat: target.lat, lng: target.lng }];
   }
-  function plan(bbox, minZoom, maxZoom) {
+  function plan(bbox, minZoom, maxZoom, maxAllowed = 15) {
     if (
       !validBounds(bbox) ||
       !Number.isInteger(minZoom) ||
       !Number.isInteger(maxZoom) ||
       minZoom < 0 ||
-      maxZoom > 15 ||
+      maxZoom > maxAllowed ||
       minZoom > maxZoom
     )
       throw Error("Unsupported offline map coverage.");
@@ -563,6 +563,7 @@
     preferSaved,
     plan,
     area,
+    questPoints,
     selectSource,
     trustedUrl,
     getState: () => ({

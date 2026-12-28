@@ -6376,7 +6376,8 @@ window.GridWildPMTilesHeat =
 
     async function openPMTilesSource(assetInfo, modules) {
       const reader = makeRangeSource(assetInfo.url);
-      const source = new modules.PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
+      const source = window.GridWildRegions?.archive(assetInfo.url) ||
+        new modules.PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
       const header = await source.getHeader();
       return {
         ...assetInfo,
@@ -6976,7 +6977,8 @@ window.GridWildCoarsePMTiles =
 
     async function openSource(assetInfo, modules) {
       const reader = makeRangeSource(assetInfo.url);
-      const source = new modules.PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
+      const source = window.GridWildRegions?.archive(assetInfo.url) ||
+        new modules.PMTilesCtor(window.GridWildMapCache?.wrap(reader) || reader);
       const header = await source.getHeader();
       const info = {
         ...assetInfo,

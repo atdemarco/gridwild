@@ -317,7 +317,11 @@
         };
         const saved = await storage.put(next);
         window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
-        if (options.mirror !== false) scheduleServerMirror();
+        if (options.mirror !== false) {
+          const native = window.GridWildDraftBackup?.native;
+          if (native) await native.queue(saved.id);
+          else scheduleServerMirror();
+        }
         return saved;
       })();
     const drafts = loadDrafts();
@@ -563,6 +567,7 @@
         await ready();
         const draft = getDraft(draftId);
         if (draft) await storage.remove(draftId, draft._storageRevision);
+        if (draft) await window.GridWildDraftBackup?.native?.remove(draftId);
         await window.GridWildEditorRecovery?.forgetDeleted?.(draftId).catch(() => {});
         scheduleServerMirror();
         window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
@@ -798,6 +803,7 @@
   }
 
   function scheduleServerMirror() {
+    if (window.GridWildDraftBackup?.native) return window.GridWildDraftBackup.schedule(0);
     if (!isServerMirrorEligible()) return;
     if (Date.now() < mirrorUnavailableUntil) return;
 
@@ -910,6 +916,7 @@
     window.__gwDraftObservationMirrorBound = true;
 
     const hydrateAndSync = () => {
+      if (window.GridWildDraftBackup?.native) return scheduleServerMirror();
       hydrateServerMirrors()
         .then(() => scheduleServerMirror())
         .catch(suppressMirrorError);

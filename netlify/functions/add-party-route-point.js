@@ -1,3 +1,4 @@
+const { coordinate } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { applyPartyTiming } = require("./_party-duration");
@@ -19,8 +20,8 @@ exports.handler = async function (event) {
     if (!player_id) throw new Error("player_id is required");
     if (!party_id) throw new Error("party_id is required");
 
-    const latNum = Number(lat);
-    const lngNum = Number(lng);
+    const latNum = coordinate(lat, 90);
+    const lngNum = coordinate(lng, 180);
     const createdAtMs = Date.parse(created_at || "");
     const createdAt = Number.isFinite(createdAtMs) ? new Date(createdAtMs).toISOString() : null;
 

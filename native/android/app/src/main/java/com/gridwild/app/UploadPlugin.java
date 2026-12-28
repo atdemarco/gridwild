@@ -1,14 +1,11 @@
 package com.gridwild.app;
 
-import android.util.Base64;
 import androidx.work.WorkManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -92,16 +89,8 @@ public final class UploadPlugin extends Plugin {
         }
         String status=row.getString("status");
         if(action.equals("chunk") && status.equals("preparing")){
-            int index=call.getInt("index",-1);
-            long size=row.getJSONArray("photos").getJSONObject(index).getLong("size");
-            File f=store.file(id,index);
-            byte[] bytes=Base64.decode(call.getString("bytes",""),Base64.DEFAULT);
             // Capacitor's getLong ignores JSON integers such as the first offset, 0.
-            if(f.length()!=call.getData().optLong("offset",-1L) || f.length()+bytes.length>size) throw new IllegalStateException();
-            try(FileOutputStream stream=new FileOutputStream(f,true)){
-                stream.write(bytes);
-                if(f.length()==size) stream.getFD().sync();
-            }
+            store.append(row,call.getInt("index",-1),call.getData().optLong("offset",-1L),call.getString("bytes",""));
             return out;
         }
         if(action.equals("pause") && !status.equals("completed")){

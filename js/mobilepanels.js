@@ -135,9 +135,7 @@
 
       <div class="gw-card">
         <div class="gw-card-title">Draft Observations</div>
-        <div id="gwDraftObservationsList" style="margin-top:8px;">
-          <div class="gw-muted">No draft observations yet.</div>
-        </div>
+        <button class="gw-mini-btn" id="gwOpenDrafts" type="button" aria-haspopup="dialog">Open drafts</button>
       </div>
 
       <div class="gw-card">
@@ -580,7 +578,9 @@
         ? "Opening saved drafts…"
         : info.mode === "legacy"
           ? "Limited browser storage. Keep this device’s data until account backup finishes."
-          : "Draft photos are saved on this device. Saved drafts back up privately when you are signed in.");
+          : window.GridWildDraftBackup?.native
+            ? "Saved drafts back up privately over Wi-Fi, even in the background, when you’re signed in. This doesn’t submit them to iNaturalist."
+            : "Draft photos are saved on this device. Saved drafts back up privately when you are signed in.");
     return `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">${escapeHtmlLocal(message)}${info.warning ? `<br>${escapeHtmlLocal(info.warning)}` : ""}${info.photoRecoveryNeeded ? `<br>${info.photoRecoveryNeeded} saved photo(s) need recovery. Open the draft to restore available account photos.` : ""}${backup?.error ? `<br>Backup paused: ${escapeHtmlLocal(backup.error)}` : ""}</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
         ${info.error ? '<button class="gw-mini-btn" type="button" data-draft-storage-retry>Retry opening drafts</button>' : ""}
@@ -732,6 +732,9 @@
         renderDraftObservationsList();
       })
     );
+    el.querySelectorAll("[data-draft-repair]").forEach(button => {
+      button.onclick = () => window.GridWildObservationEditor?.open?.(button.dataset.draftRepair, {repair:true});
+    });
     el.querySelectorAll("[data-draft-edit]").forEach((button) =>
       button.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -740,34 +743,62 @@
     );
   }
 
+  function openDrafts() {
+    if (document.getElementById("gwDraftPopup")) return;
+    const popup = document.createElement("div");
+    popup.id = "gwDraftPopup";
+    popup.innerHTML = `<section role="dialog" aria-modal="true" aria-label="Draft Observations">
+      <header><strong>Draft Observations</strong><button type="button" class="gw-mini-btn">Close</button></header>
+      <div id="gwDraftObservationsList"></div></section>`;
+    document.body.appendChild(popup);
+    const close = popup.querySelector("header button");
+    close.onclick = () => {
+      popup.remove();
+      document.getElementById("gwOpenDrafts")?.focus();
+    };
+    popup.onclick = e => { if (e.target === popup) close.click(); };
+    popup.onkeydown = e => {
+      if (e.key === "Escape") { e.stopPropagation(); close.click(); }
+    };
+    renderDraftObservationsList();
+    close.focus();
+  }
+
   function renderDraftObservationsList() {
+    const opener = document.getElementById("gwOpenDrafts");
     const el = document.getElementById("gwDraftObservationsList");
-    if (!el) return;
-
-    const drafts = window.GridWildDraftObservations?.loadDrafts?.() || [];
-
-    if (!drafts.length) {
-      const info = window.GridWildDraftStorage?.getState?.();
-      el.innerHTML =
-        draftStorageControls() +
-        `<div class="gw-muted">${info?.loading || info?.error ? "" : "No draft observations yet."}</div>`;
-      bindDraftStorageControls(el);
-      return;
-    }
-
+    if (!opener && !el) return;
+    const all = (el ? null : window.GridWildDraftStorage?.displayRows?.()) ||
+      window.GridWildDraftObservations?.loadDrafts?.() || [];
+    const drafts = all.filter(d => d.status !== "uploaded");
     const jobs = window.GridWildObservationOutbox?.getJobs() || [];
+    if (opener) {
+      opener.onclick = openDrafts;
+      opener.textContent = `Open drafts (${drafts.length}) · ${jobs.length} in outbox`;
+    }
+    if (!el) return;
     const byDraft = new Map(jobs.map((job) => [job.draftId, job]));
-    const selectable = new Set(
-      drafts.filter((d) => d.status !== "uploaded" && !byDraft.has(d.id)).map((d) => d.id)
-    );
+    const problems = new Map();
+    const selectable = new Set();
+    for (const d of drafts) {
+      if (byDraft.has(d.id)) continue;
+      try {
+        window.GridWildDraftObservations?.validateSubmission?.(d);
+        selectable.add(d.id);
+      } catch (err) {
+        problems.set(d.id, err.message);
+      }
+    }
     for (const id of selectedINatDrafts) if (!selectable.has(id)) selectedINatDrafts.delete(id);
     el.innerHTML = `
     ${draftStorageControls()}
+    ${!drafts.length ? '<div class="gw-muted">No pending drafts.</div>' : ""}
     ${window.GridWildObservationOutbox?.getState().error ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Outbox paused: ${escapeHtmlLocal(window.GridWildObservationOutbox.getState().error)} <button type="button" class="gw-mini-btn" data-outbox-action="process">Retry pending uploads</button></div>` : ""}
     ${window.GridWildObservationOutbox ? `<div class="gw-muted" role="status" style="font-size:12px;margin-bottom:8px;">Observation outbox: ${jobs.filter((job) => job.status === "queued").length} waiting · ${jobs.filter((job) => job.status === "uploading").length} uploading · ${jobs.filter((job) => ["needs_attention", "paused"].includes(job.status)).length} need attention. ${window.GridWildUploadOptions?.description() || "Submissions resume while GridWild is open and connected."}</div>` : ""}
     <div style="margin-bottom:10px;">
+      ${selectable.size && !inatBatchRunning ? '<div style="display:flex;gap:8px;margin:8px 0"><button class="gw-mini-btn" data-select-drafts="all">Select all</button><button class="gw-mini-btn" data-select-drafts="none">None</button></div>' : ""}
       ${selectable.size || inatBatchRunning ? `<button class="gw-mini-btn" id="gwUploadSelectedINat" ${inatBatchRunning || !selectedINatDrafts.size ? "disabled" : ""}>${inatBatchRunning ? (inatBatchIds.length ? "Preparing submissions…" : "Uploading…") : "Submit selected to iNaturalist"}</button>` : ""}
-      <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(batchProgress(drafts, byDraft))}</div>
+      <div class="gw-muted" role="status" id="gwINatBatchProgress">${escapeHtmlLocal(batchProgress(all, byDraft))}</div>
     </div>
     <div class="gw-list">
       ${drafts
@@ -776,6 +807,7 @@
           const backup = window.GridWildDraftBackup?.status?.(d);
           const upload = window.GridWildObservationOutbox?.status(d.id);
           const recovery = window.GridWildEditorRecovery?.has(d.id);
+          const repair = problems.has(d.id) && window.GridWildLocationRepair?.neighbors(d,all);
 
           return `
           <div class="gw-rowline gw-draft-obs-row" data-draft-id="${escapeHtmlLocal(d.id)}" style="cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;">
@@ -803,6 +835,10 @@
             </span>
 
             <span style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0;font-size:11px;">
+              ${repair ? `<span style="flex-basis:100%;color:#ffda91">Missing GPS · Nearby photos available</span>
+                <button type="button" class="gw-mini-btn" data-draft-repair="${escapeHtmlLocal(d.id)}">Repair location</button>`
+                : problems.has(d.id) ? `<span style="flex-basis:100%;color:#ffda91">${escapeHtmlLocal(problems.get(d.id))}</span>` : ""}
+              ${d.location?.source === "estimated" ? `<span class="gw-muted">Estimated location ±${Math.round(d.location.accuracyMeters)} m</span>` : ""}
               ${backup ? `<span class="gw-muted" style="flex:1 1 96px;min-width:0;overflow-wrap:anywhere;">${escapeHtmlLocal(backup.label)}</span>` : ""}
               ${backup?.conflict ? `<button class="gw-mini-btn" type="button" data-draft-keep-both="${escapeHtmlLocal(d.id)}" ${upload?.pending ? "disabled" : ""}>Keep both versions</button>` : ""}
               ${recovery ? '<span class="gw-muted" style="flex:1 1 120px;">Unsaved editor work on this device</span>' : ""}
@@ -837,6 +873,15 @@
     });
     bindDraftStorageControls(el);
 
+    el.querySelectorAll("[data-select-drafts]").forEach(button => {
+      button.onclick = () => {
+        const checked = button.dataset.selectDrafts === "all";
+        selectedINatDrafts.clear();
+        if (checked) selectable.forEach(id => selectedINatDrafts.add(id));
+        el.querySelectorAll(".gw-select-inat-draft").forEach(input => { input.checked = checked; });
+        el.querySelector("#gwUploadSelectedINat").disabled = !selectedINatDrafts.size;
+      };
+    });
     el.querySelectorAll(".gw-select-inat-draft").forEach((input) => {
       input.onchange = () => {
         if (input.checked) selectedINatDrafts.add(input.value);
@@ -928,12 +973,15 @@
   if (!window.__gwDraftObsListenerBound) {
     window.__gwDraftObsListenerBound = true;
     window.addEventListener("gwAccountChanged", () => {
+      document.getElementById("gwDraftPopup")?.remove();
+      recentLimit = RECENT_OBS_LIST_LIMIT;
       selectedINatDrafts.clear();
       inatBatchIds = [];
       inatBatchProgress = "";
     });
 
     window.addEventListener("gwDraftObservationsChanged", () => {
+      renderRecentINatList();
       renderDraftObservationsList();
     });
     window.addEventListener("gwDraftBackupChanged", renderDraftObservationsList);
@@ -959,11 +1007,12 @@
     });
   }
 
+  let recentLimit = RECENT_OBS_LIST_LIMIT;
   function renderRecentINatList() {
     const el = document.getElementById("gwRecentINatList");
     if (!el) return;
 
-    const obs = window.GridWildRecentINat?.getRecentObservations?.() || [];
+    const obs = window.GridWildTripFinds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
 
     if (!obs.length) {
       el.innerHTML = `<div class="gw-muted">No recent observations loaded yet.</div>`;
@@ -973,7 +1022,7 @@
     el.innerHTML = `
     <div class="gw-list">
       ${obs
-        .slice(0, RECENT_OBS_LIST_LIMIT)
+        .slice(0, recentLimit)
         .map((o) => {
           const genus = getRecentObsGenus(o);
           const displayName = o.taxon || o.common_name || o.scientific_name || "Unknown taxon";
@@ -997,7 +1046,7 @@
               </span>
 
               <span class="gw-muted" style="font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${escapeHtmlLocal(sci || "no scientific name")} · ${escapeHtmlLocal(o.observed_on || "unknown date")} · ±${Math.round(Number(o.accuracy) || 0)}m
+                ${escapeHtmlLocal(sci || (o.localCopy ? "Submitted to iNaturalist" : "no scientific name"))} · ${escapeHtmlLocal(o.observed_on || "unknown date")} ${o.accuracy != null ? "· ±" + Math.round(o.accuracy) + "m" : ""}
               </span>
             </span>
 
@@ -1024,16 +1073,21 @@
               </span>
             </span>
           </div>
+          ${o.localCopy ? `<details><summary class="gw-muted">Saved copy</summary>
+            <a class="gw-mini-btn" href="https://www.inaturalist.org/observations/${encodeURIComponent(o.id)}" target="_blank" rel="noopener">View iNaturalist</a>
+            <button class="gw-mini-btn" data-draft-edit="${escapeHtmlLocal(o.localCopy)}">Open copy</button>
+            ${o.localConflict ? `<button class="gw-mini-btn" data-draft-keep-both="${escapeHtmlLocal(o.localCopy)}">Keep both</button>` : ""}
+            <button class="gw-mini-btn" data-draft-delete="${escapeHtmlLocal(o.localCopy)}">Delete copy</button></details>` : ""}
         `;
         })
         .join("")}
     </div>
 
     ${
-      obs.length > RECENT_OBS_LIST_LIMIT
+      obs.length > recentLimit
         ? `
       <div class="gw-muted" style="font-size:11px;margin-top:8px;">
-        Showing ${RECENT_OBS_LIST_LIMIT} of ${formatNum(obs.length)} cached recent observations.
+        Showing ${recentLimit} of ${formatNum(obs.length)} observations. <button class="gw-mini-btn" data-more-recent>Show more</button>
       </div>
     `
         : ""
@@ -1049,6 +1103,12 @@
     </div>
   `;
 
+    bindDraftStorageControls(el);
+
+    el.querySelector("[data-more-recent]")?.addEventListener("click", () => {
+      recentLimit += 30;
+      renderRecentINatList();
+    });
     el.querySelectorAll(".gw-genus-open-row").forEach((row) => {
       row.addEventListener("click", () => {
         const genus = row.dataset.genus || "";
@@ -1079,7 +1139,7 @@
     });
 
     requestObservationThumbnails(
-      obs.slice(0, RECENT_OBS_LIST_LIMIT).map((o) => o.id),
+      obs.slice(0, recentLimit).map((o) => o.id),
       el
     );
   }
@@ -1089,7 +1149,7 @@
   }
 
   function getObservationPhotoUrl(obs) {
-    return obs?.photo_square_url || obs?.photo_url || obs?.photo_medium_url || "";
+    return obs?.photo_square_url || obs?.photo_url || obs?.photo_medium_url || obs?.preview || "";
   }
 
   function getObservationInitial(obs) {
@@ -1222,7 +1282,7 @@
   function openObservationGallery() {
     injectINatAccountStyles();
 
-    const obs = window.GridWildRecentINat?.getRecentObservations?.() || [];
+    const obs = window.GridWildTripFinds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
 
     if (!obs.length) {
       alert("No cached recent observations are available yet.");

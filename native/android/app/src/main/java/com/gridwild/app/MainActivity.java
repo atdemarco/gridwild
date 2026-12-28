@@ -15,6 +15,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WalkPlugin.class);
         registerPlugin(FieldAlerts.class);
         registerPlugin(UploadPlugin.class);
+        registerPlugin(BackupPlugin.class);
+        registerPlugin(RegionPlugin.class);
         registerPlugin(GridWildLinks.class);
         super.onCreate(state);
         // The packaged UI uses the production origin for existing API calls,

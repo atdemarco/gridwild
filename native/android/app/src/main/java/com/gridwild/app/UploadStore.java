@@ -23,20 +23,24 @@ import org.json.JSONObject;
 // Each job has one durable row. Only the opaque job ID goes into WorkManager.
 // Callers hold the store lock between reading a checkpoint and writing its successor.
 final class UploadStore extends SQLiteOpenHelper {
-    private static UploadStore instance;
+    private static UploadStore instance,backups;
+    static synchronized UploadStore backups(Context c) {
+        if(backups==null) backups=new UploadStore(c.getApplicationContext(),true);
+        return backups;
+    }
     static synchronized UploadStore get(Context c) {
-        if(instance==null) instance=new UploadStore(c.getApplicationContext());
+        if(instance==null) instance=new UploadStore(c.getApplicationContext(),false);
         return instance;
     }
     final Context context;
     final SharedPreferences prefs;
     final File folder;
     String active;
-    private UploadStore(Context c) {
-        super(c,"submitted.db",null,1);
+    private UploadStore(Context c,boolean backup) {
+        super(c,backup?"draft_backup.db":"submitted.db",null,1);
         context=c;
-        prefs=c.getSharedPreferences("submission_control",Context.MODE_PRIVATE);
-        folder=new File(c.getNoBackupFilesDir(),"submissions");
+        prefs=c.getSharedPreferences(backup?"draft_control":"submission_control",Context.MODE_PRIVATE);
+        folder=new File(c.getNoBackupFilesDir(),backup?"draft_backups":"submissions");
     }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, item TEXT NOT NULL)");
@@ -69,8 +73,19 @@ final class UploadStore extends SQLiteOpenHelper {
         if(!folder.isDirectory() && !folder.mkdirs()) throw new IOException();
         return new File(folder,id+"-"+index+".img");
     }
+    void append(JSONObject row,int index,long offset,String encoded) throws Exception {
+        long size=row.getJSONArray("photos").getJSONObject(index).getLong("size");
+        File f=file(row.getString("id"),index);
+        byte[] bytes=Base64.decode(encoded,Base64.DEFAULT);
+        if(f.length()!=offset || offset+bytes.length>size) throw new IllegalStateException();
+        try(java.io.FileOutputStream stream=new java.io.FileOutputStream(f,true)){
+            stream.write(bytes);
+            if(f.length()==size) stream.getFD().sync();
+        }
+    }
     void clearFiles(JSONObject j) throws Exception {
-        for(int i=0;i<j.getJSONArray("photos").length();i++) {
+        int count=j.getJSONArray("photos").length()+(j.has("metadataFile")?1:0);
+        for(int i=0;i<count;i++) {
             File image=file(j.getString("id"),i);
             if(image.exists()) image.delete();
         }
@@ -94,7 +109,7 @@ final class UploadStore extends SQLiteOpenHelper {
     }
     // Never persist iNaturalist credentials. Seal the GridWild login for just
     // this approved job. Pausing, failing or completing drops the sealed copy.
-    private static SecretKey key() throws Exception {
+    private static synchronized SecretKey key() throws Exception {
         String alias="gridwild.outbox.v1";
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);

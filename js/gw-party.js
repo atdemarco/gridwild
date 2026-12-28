@@ -304,6 +304,7 @@
       events: data.events || [],
       evidence: data.evidence || [],
       progress: data.progress || 0,
+      weather: data.weather || [],
       route: data.route || []
     };
 
@@ -330,6 +331,7 @@
     try {
       const routeData = await window.GridWildAPI?.getPartyRoute?.(data.party.id);
       route = routeData?.route || [];
+      data.weather = routeData?.weather || [];
     } catch (err) {
       console.warn("Could not load party history route:", err);
     }
@@ -382,8 +384,30 @@
     return window.__gwState?.player?.display_name || window.__gwUser?.username || "You";
   }
 
+  // Only store real samples from the walker's own coarse weather cell.
+  // The weather provider is never contacted from party or replay code.
+  const recordedWeather = new Map();
+  function recordWeather() {
+    const party = getActivePartyId();
+    const player = window.GridWildAPI?.getPlayerId?.();
+    if (!party || !player || document.hidden || navigator.onLine === false) return;
+    const loc = getLatestUserLocation();
+    const sample = window.GridWildHerePanel?.getWeather?.();
+    if (sample?.state !== "ready" || !sample.data || sample.simulated || sample.offline ||
+        !loc || Date.now() - Date.parse(loc.updatedAt) > 120000 ||
+        window.GridWildHereWeather?.region(loc)?.key !== sample.key) return;
+    const key = [party, player, sample.data.time].join("/");
+    if (recordedWeather.has(key)) return;
+    const row = { player_id:player, recorded_at:nowISO(), conditions:sample.data };
+    recordedWeather.set(key, row);
+    window.GridWildAPI.savePartyWeather(party, sample.data).catch(() => recordedWeather.delete(key));
+  }
+  window.addEventListener("gwWeatherState", recordWeather);
+  window.addEventListener("gwActivePartyChanged", recordWeather);
+
   function getLatestUserLocation() {
     const loc = window.__gwLastUserLocation;
+    if (!loc || loc.lat == null || loc.lng == null) return null;
     const lat = Number(loc?.lat);
     const lng = Number(loc?.lng);
 
@@ -757,8 +781,8 @@
         iconicTaxon: e.iconic_taxon || null,
         taxon: partyEvidenceDisplayTaxon(e),
         cellKey: e.cell_key || null,
-        lat: e.lat || null,
-        lng: e.lng || null,
+        lat: e.lat ?? null,
+        lng: e.lng ?? null,
         countedAt: e.created_at,
         updatedAt: e.updated_at || e.created_at
       };
@@ -816,6 +840,15 @@
     return String(draft?.suggestedId?.iconicTaxon || draft?.suggestedId?.kingdom || "");
   }
 
+  const hasCoordinates = p => p?.lat != null && p.lng != null &&
+    String(p.lat).trim() !== "" && String(p.lng).trim() !== "" &&
+    Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lng)) <= 180;
+
+  function reportPoint(p) {
+    return { lat: Number(p.lat), lng: Number(p.lng), player_id: p.player_id || p.route_owner,
+      accuracyMeters: p.accuracy_meters, t: p.created_at, uncertain_gap_after: p.uncertain_gap_after };
+  }
+
   function loadPartyRoutes() {
     const loadedId = window.__gwState?.party?.id;
     const routePartyId = window.__gwState?.partyRoutePartyId || null;
@@ -830,19 +863,9 @@
     ) {
       rows[partyId] = mergeRouteRowsWithOutbox(route, partyId)
         .filter((p) => String(p?.party_id || routePartyId || "") === String(partyId))
-        .map((p) => ({
-          lat: Number(p.lat),
-          lng: Number(p.lng),
-          accuracyMeters: p.accuracy_meters,
-          t: p.created_at
-        }));
+        .filter(hasCoordinates).map(reportPoint);
     } else if (partyId && partyRouteOutboxRows(partyId).length) {
-      rows[partyId] = mergeRouteRowsWithOutbox([], partyId).map((p) => ({
-        lat: Number(p.lat),
-        lng: Number(p.lng),
-        accuracyMeters: p.accuracy_meters,
-        t: p.created_at
-      }));
+      rows[partyId] = mergeRouteRowsWithOutbox([], partyId).filter(hasCoordinates).map(reportPoint);
     }
 
     for (const [id, snapshot] of Object.entries(window.__gwState?.partySnapshotsById || {})) {
@@ -852,12 +875,7 @@
 
       rows[id] = snapshotRoute
         .filter((p) => String(p?.party_id || id || "") === String(id))
-        .map((p) => ({
-          lat: Number(p.lat),
-          lng: Number(p.lng),
-          accuracyMeters: p.accuracy_meters,
-          t: p.created_at
-        }));
+        .filter(hasCoordinates).map(reportPoint);
     }
 
     return rows;
@@ -1201,6 +1219,7 @@
     });
     if (!routeDecision.accept) return;
 
+    recordWeather();
     const cellKey = getPartyRouteCellKey(latNum, lngNum);
     const lastCellKey = getLastRecordedPartyRouteCell(partyId);
     const enteredNewCell = Boolean(cellKey && cellKey !== lastCellKey);
@@ -1270,13 +1289,16 @@
         .filter((e) => String(e.party_id || "") === String(partyId) && e.status === "counted")
         .map((e) => ({
           partyId: e.party_id,
+          playerId: e.player_id,
+          observedAt: e.observed_at,
+          inatObservationId: e.inat_observation_id,
           draftId: e.draft_id,
           rawTaxon: e.taxon || null,
           iconicTaxon: e.iconic_taxon || null,
           taxon: partyEvidenceDisplayTaxon(e),
           cellKey: e.cell_key || null,
-          lat: e.lat || null,
-          lng: e.lng || null,
+          lat: e.lat ?? null,
+          lng: e.lng ?? null,
           countedAt: e.created_at
         }))
         .sort((a, b) => new Date(a.countedAt || 0) - new Date(b.countedAt || 0));
@@ -1297,13 +1319,16 @@
         .filter((e) => String(e.party_id || "") === String(partyId) && e.status === "excluded")
         .map((e) => ({
           partyId: e.party_id,
+          playerId: e.player_id,
+          observedAt: e.observed_at,
+          inatObservationId: e.inat_observation_id,
           draftId: e.draft_id,
           rawTaxon: e.taxon || null,
           iconicTaxon: e.iconic_taxon || null,
           taxon: partyEvidenceDisplayTaxon(e),
           cellKey: e.cell_key || null,
-          lat: e.lat || null,
-          lng: e.lng || null,
+          lat: e.lat ?? null,
+          lng: e.lng ?? null,
           countedAt: e.created_at,
           excludedAt: e.updated_at || e.created_at
         }))
@@ -1415,6 +1440,7 @@
 
   function splitPartyRouteBySampleGaps(points = []) {
     const clean = (Array.isArray(points) ? points : [])
+      .filter(hasCoordinates)
       .map((p) => ({
         ...p,
         lat: Number(p?.lat),
@@ -1422,6 +1448,16 @@
       }))
       .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
 
+    const tracks = new Map();
+    for (const point of clean) {
+      const id = point.player_id || "";
+      if (!tracks.has(id)) tracks.set(id, []);
+      tracks.get(id).push(point);
+    }
+    if (tracks.size > 1) {
+      const groups = [...tracks.values()].map(splitPartyRouteBySampleGaps);
+      return { points: clean, segments: groups.flatMap(g => g.segments), gaps: groups.flatMap(g => g.gaps) };
+    }
     const segments = [];
     const gaps = [];
     let current = [];
@@ -1483,9 +1519,12 @@
 
     let total = 0;
 
-    for (let i = 1; i < points.length; i++) {
-      if (isPartyRouteSampleGap(points[i - 1], points[i])) continue;
-      const d = haversineMeters(points[i - 1], points[i]);
+    const last = new Map();
+    for (const point of points.filter(hasCoordinates)) {
+      const prev = last.get(point.player_id);
+      last.set(point.player_id, point);
+      if (!prev || isPartyRouteSampleGap(prev, point)) continue;
+      const d = haversineMeters(prev, point);
       if (Number.isFinite(d) && d < 500) total += d;
     }
 
@@ -2695,12 +2734,18 @@
 
     return {
       kind: "gridwild_party_report",
-      version: 1,
+      version: 3,
+      weather: [...(window.__gwState?.partySnapshotsById?.[id]?.weather || []),
+        ...[...recordedWeather].filter(([key]) => key.startsWith(id + "/")).map(([,row]) => row)],
+      members: (window.__gwState?.partySnapshotsById?.[id]?.members ||
+        (window.__gwState?.party?.id === id ? window.__gwState.partyMembers : []) || [])
+        .map(m => ({playerId:m.player_id, displayName:m.players?.display_name, role:m.role})),
       exportedAt: nowISO(),
       party: {
         id: p.id,
         title: p.title,
         host: p.host,
+        hostId: p.createdBy,
         goalLabel: p.goalLabel,
         linkedQuestTitle: p.linkedQuestTitle || "",
         locationLabel: p.locationLabel,
@@ -3043,6 +3088,15 @@
     });
   }
 
+  function bindReplay(root, payload, route = []) {
+    const btn = root.querySelector("[data-trip-replay]");
+    btn.disabled = !route.some(p => hasCoordinates(p) && routePointTimeMs(p));
+    if (btn.disabled) btn.textContent = "No recorded track";
+    btn.onclick = () => window.GridWildTripReplay.open(payload(), {
+      gap: isPartyRouteSampleGap, baseLayer: createPartyRecapBaseLayer
+    });
+  }
+
   function openPartyRecap(id) {
     injectStyles();
 
@@ -3095,6 +3149,7 @@
       </div>
 
       ${finishStatus(id)}
+      <button type="button" class="gw-mini-btn" data-trip-replay>▶ Replay</button>
       <div class="gw-party-recap-map" id="gwPartyRecapMap_${esc(id)}">
         ${route.length ? "" : `<div class="gw-muted">No route points recorded for this party yet.</div>`}
       </div>
@@ -3188,6 +3243,7 @@
 
     document.body.appendChild(root);
 
+    bindReplay(root, () => makePartyReportPayload(id), route);
     const closeRecap = () => {
       destroyPartyRecapMaps(root);
       root.remove();
@@ -3295,7 +3351,7 @@
     const routeSplit = splitPartyRouteBySampleGaps(route);
     const routePoints = routeSplit.points.map((point) => [point.lat, point.lng]);
     const observations = evidence
-      .filter((row) => Number.isFinite(Number(row.lat)) && Number.isFinite(Number(row.lng)))
+      .filter(hasCoordinates)
       .map((row) => ({
         latlng: [Number(row.lat), Number(row.lng)],
         label: row.taxon || "Observation"
@@ -4173,6 +4229,7 @@
         </div>
       </div>
 
+      <button type="button" class="gw-mini-btn" data-trip-replay>▶ Replay</button>
       <div class="gw-party-recap-map" id="gwStaticPartyReportMap">
         ${(report.route || []).length ? "" : `<div class="gw-muted">No route points included.</div>`}
       </div>
@@ -4205,6 +4262,7 @@
 
     document.body.appendChild(root);
 
+    bindReplay(root, () => report, report.route);
     const closeReport = () => {
       destroyPartyRecapMaps(root);
       root.remove();
@@ -4539,6 +4597,7 @@
     const evidence = getPartyEvidenceRows(p.id);
 
     evidence.forEach((e) => {
+      if (!hasCoordinates(e)) return;
       const lat = Number(e.lat);
       const lng = Number(e.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;

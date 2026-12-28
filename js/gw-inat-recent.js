@@ -1115,6 +1115,7 @@
     downloadObservationsInBounds,
     getRecentObservations,
     ensureObservationPhotos,
+    fetchObservationPhotoBatch,
     applyRecentObservationsToFog,
     ready: () => storeReadyPromise.then(currentCache),
     getCache: currentCache

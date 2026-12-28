@@ -11,6 +11,7 @@ const {
   decorateInteraction,
   fetchPartiesById,
   fetchPlayersById,
+  findExistingInteraction: lookupInteraction,
   httpError,
   interactionTableHint,
   requireNotBlocked
@@ -40,39 +41,8 @@ async function requirePlayerExists(playerId) {
   return data;
 }
 
-async function findExistingInteraction(type, playerId, targetPlayerId, options = {}) {
-  const ids = [playerId, targetPlayerId].map((value) => String(value));
-  const statuses = options.statuses || ["pending", "accepted"];
-
-  const query = supabase
-    .from(INTERACTIONS_TABLE)
-    .select("*")
-    .eq("type", type)
-    .in("status", statuses)
-    .in("sender_player_id", ids)
-    .in("recipient_player_id", ids)
-    .order("updated_at", { ascending: false })
-    .limit(20);
-  if (options.partyId) query.eq("party_id", options.partyId);
-
-  const { data, error } = await query;
-  if (error) throw error;
-
-  return (
-    (data || []).find((row) => {
-      const pairMatches =
-        ids.includes(String(row.sender_player_id)) &&
-        ids.includes(String(row.recipient_player_id)) &&
-        String(row.sender_player_id) !== String(row.recipient_player_id);
-      const partyMatches =
-        !options.partyId || String(row.party_id || "") === String(options.partyId);
-      return (
-        pairMatches &&
-        partyMatches &&
-        (row.status !== "pending" || !row.expires_at || Date.parse(row.expires_at) > Date.now())
-      );
-    }) || null
-  );
+function findExistingInteraction(...args) {
+  return lookupInteraction(supabase, ...args);
 }
 
 async function decorate(row, viewerPlayerId) {

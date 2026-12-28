@@ -1,5 +1,7 @@
 const { createClient } = require("@supabase/supabase-js");
 const { accountTableHint, requireAccountSession } = require("./_gridwild-account-session");
+const { findExistingInteraction } = require("./_player-interactions");
+const { friends } = require("../../js/gw-social-features");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
@@ -26,7 +28,8 @@ exports.handler = async function (event) {
       equipmentResult,
       completedQuestsResult,
       partiesResult,
-      achievementsResult
+      achievementsResult,
+      friendship
     ] = await Promise.all([
       supabase
         .from("players")
@@ -47,7 +50,10 @@ exports.handler = async function (event) {
         .from("gridwild_verified_achievements")
         .select("achievement_id", { count: "exact", head: true })
         .eq("player_id", targetPlayerId)
-        .eq("unlocked", true)
+        .eq("unlocked", true),
+      friends && playerId !== targetPlayerId
+        ? findExistingInteraction(supabase, "friend_request", playerId, targetPlayerId)
+        : null
     ]);
 
     if (playerResult.error) throw playerResult.error;
@@ -116,6 +122,11 @@ exports.handler = async function (event) {
       statusCode: 200,
       body: JSON.stringify({
         player: playerResult.data,
+        friendship: friendship
+          ? friendship.status === "accepted" ? "friends"
+            : friendship.sender_player_id === playerId ? "sent" : "received"
+          : null,
+        request_id: friendship?.id || null,
         equipment: equipmentResult.data || null,
         active_party: activeParty,
         home_niche_id: homeNicheId,

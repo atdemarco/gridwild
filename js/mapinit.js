@@ -1381,11 +1381,12 @@ function createGridWildOsmBasemapLayer(options = {}) {
   const offlineMap = window.GridWildOfflineMap;
   const savedManifest = offlineMap?.preferSaved() ? offlineMap.manifest() : null;
   if (offlineMap?.preferSaved() && !savedManifest) return null;
-  const savedShard = savedManifest
-    ? normalizeGridWildBasemapShardManifest(
-        savedManifest,
-        gridWildOsmBasemapManifestUrlConfig().url
-      ).shards[0]
+  const savedSources = savedManifest && normalizeGridWildBasemapShardManifest(
+    savedManifest, gridWildOsmBasemapManifestUrlConfig().url
+  );
+  const savedShard = savedSources
+    ? (savedSources.shards.length > 1 && chooseGridWildBasemapShard(savedSources, targetMap || map))
+      || savedSources.shards[0]
     : null;
   const selectedShard =
     savedShard ||

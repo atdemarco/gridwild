@@ -326,6 +326,8 @@
         await cache?.delete(url).catch(() => {});
       }
     }
+    const saved = await window.GridWildRegions?.terrain(url);
+    if (saved) return unpackBlob(new Blob([saved]));
     if (signal.aborted || !canFetch() || !covered(await coverage(cache, signal), key)) return null;
     const charge = () => !signal.aborted && reserve(window.localStorage, Date.now());
     if (!(await (navigator.locks ? navigator.locks.request(KEY, charge) : charge()))) return null;
@@ -449,5 +451,7 @@
     targets.clear();
     pending?.controller.abort();
   });
-  window.GridWildHereRelief = { request, height, stop };
+  window.GridWildHereRelief = { request, height, stop,
+    offline: grouped && !preview ? { base: BASE, index: INDEX, covered, groupAddress, groupPart, decodePacked } : null
+  };
 })();

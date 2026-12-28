@@ -381,7 +381,7 @@
   }
 
   function getRecentObs() {
-    return window.GridWildRecentINat?.getRecentObservations?.() || [];
+    return window.GridWildTripFinds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
   }
 
   function showPlaylistToast(message) {
@@ -641,13 +641,15 @@
       genus_name: o.genus_name || "",
       uri: o.uri || null,
       source: o.source || null,
+      inat_observation_id: o.inat_observation_id || null,
+      player_id: o.player_id || null,
       source_observation_id: o.source_observation_id || null,
       party_id: o.party_id || null,
       party_title: o.party_title || "",
       cell_key: o.cell_key || o.cellKey || "",
       time_observed_at: o.time_observed_at || null,
-      lat: Number.isFinite(Number(o.lat)) ? Number(o.lat) : null,
-      lng: Number.isFinite(Number(o.lng)) ? Number(o.lng) : null,
+      lat: o.lat != null && Number.isFinite(Number(o.lat)) ? Number(o.lat) : null,
+      lng: o.lng != null && Number.isFinite(Number(o.lng)) ? Number(o.lng) : null,
       accuracy: Number.isFinite(Number(o.accuracy)) ? Number(o.accuracy) : null,
       place_guess: o.place_guess || ""
     };
@@ -1023,7 +1025,7 @@
     const draftId = String(row?.draftId || row?.draft_id || "").trim();
     const inatMatch = draftId.match(/^inat:(\d+)$/i);
     const observedAt =
-      row?.countedAt ||
+      row?.observedAt || row?.countedAt || row?.createdAt ||
       party.endedAt ||
       party.completedAt ||
       party.startsAt ||
@@ -1035,6 +1037,8 @@
     return {
       id: draftId ? `party:${party.id}:${draftId}` : `party:${party.id}:evidence:${index + 1}`,
       source: "party",
+      player_id: row?.playerId || null,
+      inat_observation_id: row?.inatObservationId || inatMatch?.[1] || null,
       source_observation_id: draftId || null,
       party_id: party.id || null,
       party_title: party.title || "",
@@ -1045,8 +1049,8 @@
       observed_on: /^\d{4}-\d{2}-\d{2}/.test(observedDate) ? observedDate : null,
       time_observed_at: observedAt || null,
       uri: inatMatch ? `https://www.inaturalist.org/observations/${inatMatch[1]}` : null,
-      lat: Number.isFinite(Number(row?.lat)) ? Number(row.lat) : null,
-      lng: Number.isFinite(Number(row?.lng)) ? Number(row.lng) : null,
+      lat: row?.lat != null && Number.isFinite(Number(row?.lat)) ? Number(row.lat) : null,
+      lng: row?.lng != null && Number.isFinite(Number(row?.lng)) ? Number(row.lng) : null,
       cell_key: row?.cellKey || row?.cell_key || "",
       place_guess: party.locationLabel || ""
     };
@@ -1909,7 +1913,7 @@
     };
 
     const pts = observations
-      .filter((o) => Number.isFinite(Number(o.lat)) && Number.isFinite(Number(o.lng)))
+      .filter((o) => window.GridWildTripFinds.located(o) && !(o.source === "party" && !Number(o.lat) && !Number(o.lng)))
       .map((o) => ({
         lat: Number(o.lat),
         lng: Number(o.lng),
@@ -1987,6 +1991,10 @@
     setTimeout(() => miniMap.invalidateSize(), 100);
   }
 
+  window.addEventListener("gwAccountChanged", () => {
+    document.querySelectorAll(".gw-playlist-backdrop").forEach(el => el.remove());
+  });
+
   function openViewer(playlistId) {
     ensureStyles();
     const playlist = getById(playlistId);
@@ -1995,7 +2003,7 @@
       return;
     }
 
-    const observations = playlist.snapshotObservations || [];
+    const observations = window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
     const coverObs = getPlaylistCoverObs(observations, playlist);
     const coverImg =
       coverObs?.photo_medium_url || coverObs?.photo_square_url || coverObs?.photo_url || "";
@@ -2144,6 +2152,12 @@
 
     setTimeout(() => {
       initWildlistMiniMap(playlist.id);
+      window.GridWildTripFinds.hydrate(observations, (i, url) => {
+        const box = modal.querySelectorAll('.gw-wildlist-slide-tile')[i]?.firstElementChild;
+        if (!box) return;
+        const img = new Image(); img.src = url; img.style.cssText = 'width:100%;height:100%;object-fit:cover';
+        box.replaceChildren(img);
+      }, () => modal.isConnected);
     }, 80);
 
     modal.querySelectorAll(".gw-wildlist-slide-tile").forEach((tile) => {
@@ -2201,7 +2215,7 @@
     const playlist = getById(playlistId);
     if (!playlist) return;
 
-    const observations = playlist.snapshotObservations || [];
+    const observations = window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
     if (!observations.length) return;
 
     let idx = Math.max(0, Math.min(startIndex, observations.length - 1));
@@ -2297,6 +2311,10 @@
 
     document.body.appendChild(modal);
     render();
+    window.GridWildTripFinds.hydrate(observations, (i,url) => {
+      observations[i].photo_medium_url = url;
+      if (i === idx) render();
+    }, () => modal.isConnected);
 
     window.addEventListener("keydown", function onKey(e) {
       if (!document.body.contains(modal)) {

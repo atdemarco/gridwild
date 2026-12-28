@@ -34,6 +34,7 @@ function fixture() {
     party_evidence: [],
     party_route_points: [],
     player_presence: [], player_equipment: [], player_state: [],
+    player_quests: [], gridwild_verified_achievements: [], local_niche_stewards: [],
     gridwild_player_inat_accounts: [],
     gridwild_verified_observations: [],
     gridwild_party_links: [],
@@ -364,6 +365,23 @@ test("only members obtain links, only hosts rotate, guest membership requires an
   assert.equal(tables.party_members.length, 3);
   party.status = "ended";
   assert.equal((await social("preview", { invite_token: rotated.token }, guest)).status, 409);
+});
+
+test("Player Info returns the mutual friendship and the same removal ID on both sides",async()=>{
+  const {run,viewer,member}=fixture();
+  const profile=(actor,target)=>run("get-player-info",{target_player_id:target},actor);
+  assert.equal((await profile(viewer,member)).friendship,null);
+  const {interaction}=await run("create-player-interaction",{type:"friend_request",target_player_id:member});
+  assert.equal((await profile(viewer,member)).friendship,"sent");
+  assert.equal((await profile(member,viewer)).friendship,"received");
+  await run("respond-player-interaction",{interaction_id:interaction.id,response:"accept"},member);
+  for(const [who,target] of [[viewer,member],[member,viewer]]) {
+    const result=await profile(who,target);
+    assert.equal(result.friendship,"friends");
+    assert.equal(result.request_id,interaction.id);
+  }
+  await run("respond-player-interaction",{interaction_id:interaction.id,response:"dismiss"},viewer);
+  assert.equal((await profile(member,viewer)).friendship,null);
 });
 
 test("only the recipient accepts a mutual friend request, duplicate requests coalesce, blocks win", async () => {

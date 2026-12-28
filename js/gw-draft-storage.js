@@ -720,6 +720,12 @@
     fieldLocations,
     photoLocation,
     uploadedLocations,
+    // Read-only display data. Share immutable image strings, never clone full originals.
+    displayRows: () => loadedOwner !== owner() ? [] : [...cache.values()].map(d => ({
+      id:d.id, createdAt:d.createdAt, observedAt:d.observedAt, editorSavedAt:d.editorSavedAt, status:d.status,
+      localConflict:!!d.serverMirror?.conflict, handoff:{...d.handoff}, location:{...d.location}, primaryPhotoId:d.primaryPhotoId,
+      photos:(d.photos || []).map(p => ({id:p.id, dataUrl:p.dataUrl}))
+    })),
     get,
     put,
     remove,

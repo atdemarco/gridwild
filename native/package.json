@@ -1,12 +1,12 @@
 {
   "name": "gridwild-mobile",
-  "version": "0.6.2",
+  "version": "0.7.2",
   "private": true,
   "scripts": {
     "bundle": "node bundle.cjs",
     "sync": "npm run bundle && cap sync android",
     "android": "npm run sync && npm test && node build-android.cjs",
-    "test": "node --test test-bundle.cjs test-links.cjs"
+    "test": "node --test test-bundle.cjs test-links.cjs test-backups.cjs"
   },
   "dependencies": {
     "@capacitor/android": "8.7.2",

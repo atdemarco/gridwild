@@ -604,6 +604,9 @@
 
     const cached = playerCache.get(String(playerId)) || {};
     const data = mergePlayerData(cached, initialData);
+    // A relationship is viewer-specific. Wait for this account's fresh lookup.
+    delete data.friendship;
+    delete data.request_id;
     const requestId = `${playerId}:${Date.now()}:${Math.random()}`;
 
     openRoot({
@@ -670,6 +673,15 @@
       const data = currentView.data || {};
       window.GridWildPlayerInteractions?.bindAvatarActions?.(root, {
         targetPlayerId: currentView.playerId,
+        friend: data.friendship === undefined ? null : {
+          player_id: currentView.playerId, friendship: data.friendship, request_id: data.request_id
+        },
+        onFriendChange(friendship, requestId) {
+          if (currentView.data !== data) return;
+          data.friendship = friendship;
+          data.request_id = requestId;
+          refreshOpen();
+        },
         player: data.player,
         presence: data.presence,
         active_party: data.active_party
@@ -691,6 +703,10 @@
   window.addEventListener("gwCharacterChanged", refreshOpen);
   window.addEventListener("gwAchievementsChanged", refreshOpen);
   window.addEventListener("gwPlayerInteractionsChanged", refreshOpen);
+  window.addEventListener("gwAccountChanged", () => {
+    playerCache.clear();
+    if (currentView.kind === "player") close();
+  });
 
   window.GridWildAvatarInspection = {
     open,

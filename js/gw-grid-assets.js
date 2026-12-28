@@ -379,6 +379,10 @@
 
   async function fetchJson(url, label, options = {}) {
     if (!url) return null;
+    if (window.GridWildRegions && window.GridWildOfflineMap.preferSaved()) {
+      const index = await window.GridWildRegions.index(url);
+      if (index) return index;
+    }
 
     const timeoutMs = Math.max(0, Number(options.timeoutMs) || 0);
     const controller = timeoutMs ? new AbortController() : null;

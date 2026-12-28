@@ -13,7 +13,8 @@ const origin = "https://www.gridwild.com";
   try {
     const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     page.setDefaultTimeout(14000);
-    page.on("pageerror",e => console.error(e.message.slice(0,150)));
+    const pageErrors=[];
+    page.on("pageerror",e => pageErrors.push((e.stack || e.message).slice(0,500)));
     await page.route("**/*", r => {
       const u = new URL(r.request().url());
       const file = path.resolve(root, u.pathname === "/" ? "index.html" : u.pathname.slice(1));
@@ -80,7 +81,24 @@ const origin = "https://www.gridwild.com";
           return this.rows.has(id)?structuredClone(this.rows.get(id)):{wifi:this.wifi};
         }
       };
-      window.Capacitor = {isNativePlatform:()=>true,Plugins:{GridWildWalk:plugin,FieldAlerts:alerts,GridWildUploads:uploads}};
+      const backups=window.testBackups={
+        rows:new Map(),addListener(){},bytes:0,
+        async command({action,id,owner,draft,bytes,session,draftId}) {
+          if(action==="account") this.owner=owner;
+          if(owner!==this.owner) throw Error("wrong account");
+          if(action==="list") return {rows:structuredClone([...this.rows.values()])};
+          if(action==="begin"){
+            this.preview=draft.photos[0]?.preview?.dataUrl;
+            this.rows.set(id,{id,draftId:draft.id,version:draft.updatedAt,status:"preparing"});
+          }
+          if(action==="chunk") this.bytes+=atob(bytes).length;
+          if(action==="commit" && session) this.rows.get(id).status="queued";
+          if(action==="forget") this.rows.delete(id);
+          if(action==="delete") for(const row of this.rows.values()) if(row.draftId===draftId) this.rows.delete(row.id);
+          return {};
+        }
+      };
+      window.Capacitor = {isNativePlatform:()=>true,Plugins:{GridWildWalk:plugin,FieldAlerts:alerts,GridWildUploads:uploads,GridWildBackups:backups}};
     });
     await page.goto(origin,{waitUntil:"domcontentloaded"});
     await page.waitForFunction(()=>window.GridWildSheets && window.GridWildWalk);
@@ -386,10 +404,14 @@ const origin = "https://www.gridwild.com";
       GridWildQuests.openQuestConfirmDialog=async()=>true;
       GridWildSheets.open("me");
     });
+    await page.locator("#gwOpenDrafts").evaluate(b=>b.click());
     const progress=page.locator("#gwINatBatchProgress");
     const boxes=page.locator(".gw-select-inat-draft");
     assert.equal(await boxes.count(),4);
-    await boxes.evaluateAll(inputs=>inputs.forEach(input=>input.click()));
+    for(const action of ["all","none","all"]){
+      await page.locator('[data-select-drafts="'+action+'"]').click();
+      assert.equal(await page.locator(".gw-select-inat-draft:checked").count(),action==="all"?4:0);
+    }
     await page.locator("#gwUploadSelectedINat").evaluate(button=>button.click());
     await page.waitForFunction(()=>testUploads.rows.size===4 && !document.querySelector("#gwUploadSelectedINat"));
     assert.match(await progress.textContent(),/0 of 4 uploaded.*4 queued/);
@@ -397,8 +419,8 @@ const origin = "https://www.gridwild.com";
       const rows=[...testUploads.rows.values()];
       testUploads.finish=(row,i)=>Object.assign(row,{status:"completed",uploaded:{[row.photos[0].id]:700+i},
         observationId:600+i,completedAt:Date.now()});
-      testUploads.finish(rows[0],1);
-      testUploads.finish(rows[1],2);
+      // Use the same unique receipt per draft regardless of queue ordering.
+      for(const row of rows.slice(0,2)) testUploads.finish(row,Number(row.draftId.slice(-1)));
       rows[2].status="paused";
       rows[3].status="uploading";
       await GridWildObservationOutbox.process();
@@ -411,7 +433,9 @@ const origin = "https://www.gridwild.com";
     assert.equal(await progress.textContent(),"4 of 4 uploaded to iNaturalist");
     assert.equal(await boxes.count(),0);
     assert.equal(await page.locator("#gwUploadSelectedINat").count(),0);
-    assert.equal(await page.locator(".gw-draft-obs-row").filter({hasText:"Submitted to iNaturalist"}).count(),5);
+    assert.equal(await page.locator(".gw-draft-obs-row").count(),0);
+    assert.equal(await page.locator("#gwRecentINatList [data-draft-edit]").count(),5);
+    await page.locator("#gwDraftPopup header button").click();
     console.log("Four submitted drafts advanced through queued, partial, paused and completed without reloading");
     const acknowledgements=await page.evaluate(async()=>{
       const saved=window.postFunction;
@@ -434,5 +458,60 @@ const origin = "https://www.gridwild.com";
     });
     assert.deepEqual(acknowledgements,[["player1","inbox",["still-pending"]],["player1","handled","handled"]]);
     console.log("Inbox sync and successful dismissal acknowledged, failed and cross-account actions ignored");
+    await page.context().setOffline(true);
+    const privateBackup=await page.evaluate(async()=>{
+      GridWildAccount.getAccount=()=>({playerId:"offline-player"});
+      GridWildAPI.getPlayerId=()=>"offline-player";
+      GridWildAccount.isSignedIn=()=>true;
+      await GridWildDraftStorage.ready();
+      const now=new Date().toISOString();
+      const image=document.createElement("canvas").toDataURL("image/jpeg");
+      const drafts=GridWildDraftObservations;
+      const unsaved=await drafts.upsertDraft({id:"private",createdAt:now,observedAt:now,status:"draft",editorSavedAt:null,
+        photos:[{id:"testphoto",name:"plant.jpg",dataUrl:image}]});
+      const before=testBackups.rows.size;
+      const saved=await drafts.upsertDraft({...unsaved,editorSavedAt:now});
+      const result={before,owner:testBackups.owner,state:[...testBackups.rows.values()][0]?.status,
+        bytes:testBackups.bytes===atob(image.split(",")[1]).length,label:GridWildDraftBackup.status(saved).label,
+        preview:testBackups.preview?.startsWith("data:image/jpeg"),outbox:testUploads.rows.size};
+      await drafts.deleteDraft(saved.id);
+      return {...result,after:testBackups.rows.size};
+    });
+    assert.deepEqual(privateBackup,{before:0,owner:"offline-player",state:"queued",bytes:true,
+      label:"Private backup queued · Wi-Fi only",preview:true,outbox:0,after:0});
+    console.log("Offline Save draft handed off preview and full photo automatically. Deletion canceled the private backup.");
+    await page.evaluate(async()=>{
+      const image=document.createElement("canvas").toDataURL("image/jpeg");
+      const t=Date.now()-60000;
+      for(const i of [-1,0,1]){
+        const observedAt=new Date(t+i*20000).toISOString();
+        await GridWildDraftObservations.upsertDraft({id:"repair"+i,status:"draft",editorSavedAt:observedAt,
+          createdAt:observedAt,observedAt,photos:[{id:"photo"+i,name:"field.jpg",dataUrl:image}],
+          location:i?{lat:38.91+i*.00001,lng:-77.04,source:"gps",recordedAt:observedAt,accuracyMeters:9}
+            :{lat:null,lng:null,source:"missing"}});
+      }
+      GridWildSheets.open("me");
+    });
+    await page.locator("#gwOpenDrafts").evaluate(b=>b.click());
+    const repair=page.locator('[data-draft-repair="repair0"]');
+    await repair.click();
+    const dialog=page.locator("dialog.gw-repair");
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(),/51 m/);
+    assert(await dialog.locator(".leaflet-container").isVisible());
+    await dialog.locator("button[autofocus]").click();
+    await page.locator("#gwObsRepairBtn").click();
+    await dialog.locator("[data-use-estimate]").click();
+    await page.locator("#gwObsRemoveEstimate").waitFor();
+    assert.equal(await page.evaluate(()=>GridWildDraftObservations.getDraft("repair0").location.source),"missing");
+    await page.locator("#gwObsCancelBtn").click();
+    await repair.click();
+    await dialog.locator("[data-use-estimate]").click();
+    await page.locator("#gwObsSaveBtn").click();
+    await page.waitForFunction(()=>GridWildDraftObservations.getDraft("repair0").location.source==="estimated");
+    assert.equal(await page.locator('.gw-select-inat-draft[value="repair0"]').count(),1);
+    assert.equal(await page.evaluate(()=>testUploads.rows.size),0);
+    assert.deepEqual(pageErrors,[]);
+    console.log("Offline estimate map, decline, cancel, save and batch eligibility passed.");
   } finally { await browser.close(); }
 })().catch(e => {console.error(e);process.exitCode=1;});

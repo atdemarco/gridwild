@@ -491,6 +491,10 @@ window.GridWildAPI = {
     return postFunction("get-nearby-parties");
   },
 
+  async savePartyWeather(partyId, sample) {
+    return postFunction("save-party-weather", {player_id:this.getPlayerId(),party_id:partyId,sample});
+  },
+
   async getPartyRoute(partyId) {
     return postFunction("get-party-route", { party_id: partyId });
   },

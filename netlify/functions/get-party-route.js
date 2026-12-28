@@ -1,3 +1,4 @@
+const { readWeather } = require("./_party-weather");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { requirePartyAccess } = require("./_party-access");
@@ -24,7 +25,7 @@ exports.handler = async function (event) {
 
     return {
       statusCode: 200,
-      body: JSON.stringify({ route: data || [] })
+      body: JSON.stringify({ route: data || [], weather: await readWeather(supabase,party_id) })
     };
   } catch (err) {
     return {

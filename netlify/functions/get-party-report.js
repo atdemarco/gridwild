@@ -1,3 +1,5 @@
+const { readWeather } = require("./_party-weather");
+const { resolveFinds, coordinate, routeDistanceMeters } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { applyPartyTiming } = require("./_party-duration");
 
@@ -46,28 +48,6 @@ function partyDurationLabel(party) {
   return Number.isFinite(duration) && duration > 0 ? `${duration} min` : "field session";
 }
 
-function haversineMeters(a, b) {
-  const R = 6371000;
-  const toRad = (d) => (d * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const lat1 = toRad(a.lat);
-  const lat2 = toRad(b.lat);
-  const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(x));
-}
-
-function routeDistanceMeters(points = []) {
-  let total = 0;
-
-  for (let i = 1; i < points.length; i++) {
-    const d = haversineMeters(points[i - 1], points[i]);
-    if (Number.isFinite(d) && d < 500) total += d;
-  }
-
-  return Math.round(total);
-}
-
 function cleanTaxon(value) {
   const label = String(value || "").trim();
   if (!label) return "";
@@ -88,13 +68,16 @@ function evidenceTaxon(row = {}) {
 function evidenceRow(row = {}) {
   return {
     partyId: row.party_id || null,
+    playerId: row.player_id,
+    observedAt: row.observed_at || null,
+    inatObservationId: row.inat_observation_id || /^inat:(\d+)$/.exec(row.draft_id)?.[1] || null,
     draftId: row.draft_id || null,
     taxon: evidenceTaxon(row),
     rawTaxon: row.taxon || null,
     iconicTaxon: row.iconic_taxon || null,
     cellKey: row.cell_key || null,
-    lat: Number(row.lat),
-    lng: Number(row.lng),
+    lat: coordinate(row.lat, 90),
+    lng: coordinate(row.lng, 180),
     createdAt: row.created_at || null,
     status: row.status || "counted"
   };
@@ -104,8 +87,8 @@ function routeRow(row = {}) {
   return {
     party_id: row.party_id || null,
     player_id: row.player_id || null,
-    lat: Number(row.lat),
-    lng: Number(row.lng),
+    lat: coordinate(row.lat, 90),
+    lng: coordinate(row.lng, 180),
     accuracy_meters: row.accuracy_meters ?? null,
     created_at: row.created_at || null
   };
@@ -180,10 +163,11 @@ exports.handler = async function (event) {
     const route = (routeResult.data || [])
       .map(routeRow)
       .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lng));
-    const counted = (evidenceResult.data || [])
+    const finds = await resolveFinds(supabase, evidenceResult.data || []);
+    const counted = finds
       .filter((row) => row.status !== "excluded")
       .map(evidenceRow);
-    const excluded = (evidenceResult.data || [])
+    const excluded = finds
       .filter((row) => row.status === "excluded")
       .map(evidenceRow);
     const leader =
@@ -192,11 +176,13 @@ exports.handler = async function (event) {
 
     const report = {
       kind: "gridwild_party_report",
-      version: 2,
+      version: 3,
+      weather: await readWeather(supabase,party.id),
       exportedAt: new Date().toISOString(),
       party: {
         id: party.id,
         title: party.name || "Field Party",
+        hostId: party.created_by,
         host: leader?.players?.display_name || "GridWild explorer",
         goalLabel: "Open field party",
         linkedQuestTitle: "",
@@ -214,6 +200,7 @@ exports.handler = async function (event) {
       evidence: counted,
       excludedEvidence: excluded,
       members: members.map((row) => ({
+        playerId: row.player_id,
         role: row.role || "member",
         joinedAt: row.joined_at || null,
         displayName: row.players?.display_name || "Explorer"

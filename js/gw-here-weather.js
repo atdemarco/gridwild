@@ -115,7 +115,7 @@
     return { update, stop, status: () => current, summary: () => describe(current) };
   }
 
-  const api = { create, region, openMeteo };
+  const api = { create, region, openMeteo, describe };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GridWildHereWeather = api;
 })(globalThis);

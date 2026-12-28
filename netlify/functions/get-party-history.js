@@ -1,33 +1,9 @@
+const { resolveFinds, coordinate, routeDistanceMeters } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { applyPartyTimingToRows } = require("./_party-duration");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-
-function haversineMeters(a, b) {
-  const R = 6371000;
-  const toRad = (d) => (d * Math.PI) / 180;
-
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const lat1 = toRad(a.lat);
-  const lat2 = toRad(b.lat);
-
-  const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-
-  return 2 * R * Math.asin(Math.sqrt(x));
-}
-
-function routeDistanceMeters(points) {
-  let total = 0;
-
-  for (let i = 1; i < points.length; i++) {
-    const d = haversineMeters(points[i - 1], points[i]);
-    if (Number.isFinite(d) && d < 500) total += d;
-  }
-
-  return Math.round(total);
-}
 
 function getQuestIdFromEvents(events) {
   const linked = (events || []).find((event) => event?.payload?.quest_id);
@@ -84,11 +60,11 @@ exports.handler = async function (event) {
     const historyIds = historyParties.map((p) => p.id);
 
     const [evidenceResult, memberCountResult, routeResult, eventResult] = await Promise.all([
-      supabase.from("party_evidence").select("party_id, status").in("party_id", historyIds),
+      supabase.from("party_evidence").select("party_id, player_id, draft_id, status").in("party_id", historyIds),
       supabase.from("party_members").select("party_id").in("party_id", historyIds),
       supabase
         .from("party_route_points")
-        .select("party_id, lat, lng, created_at")
+        .select("party_id, player_id, lat, lng, created_at")
         .in("party_id", historyIds)
         .order("created_at", { ascending: true })
         .limit(5000),
@@ -117,7 +93,7 @@ exports.handler = async function (event) {
       ])
     );
 
-    for (const row of evidenceResult.data || []) {
+    for (const row of await resolveFinds(supabase, evidenceResult.data || [])) {
       const stats = statsByParty.get(row.party_id);
       if (!stats) continue;
       if (row.status === "excluded") stats.excluded += 1;
@@ -131,10 +107,10 @@ exports.handler = async function (event) {
 
     for (const row of routeResult.data || []) {
       const stats = statsByParty.get(row.party_id);
-      const lat = Number(row.lat);
-      const lng = Number(row.lng);
+      const lat = coordinate(row.lat, 90);
+      const lng = coordinate(row.lng, 180);
       if (!stats || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      stats.route.push({ lat, lng });
+      stats.route.push({ lat, lng, player_id: row.player_id });
     }
 
     for (const row of eventResult.data || []) {

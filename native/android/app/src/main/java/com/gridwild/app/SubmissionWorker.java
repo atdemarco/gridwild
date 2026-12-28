@@ -33,14 +33,17 @@ public final class SubmissionWorker extends Worker implements UploadEngine.Port 
         id=getInputData().getString("id");
     }
 
-    static void schedule(UploadStore store,String id,boolean replace) {
+    static Constraints constraints(boolean wifi) {
         Constraints.Builder limits=new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED);
-        if (store.wifi() && Build.VERSION.SDK_INT>=28)
+        if (wifi && Build.VERSION.SDK_INT>=28)
             limits.setRequiredNetworkRequest(new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),NetworkType.CONNECTED);
+        return limits.build();
+    }
+    static void schedule(UploadStore store,String id,boolean replace) {
         OneTimeWorkRequest task=new OneTimeWorkRequest.Builder(SubmissionWorker.class)
-            .setConstraints(limits.build()).setInputData(new Data.Builder().putString("id",id).build())
+            .setConstraints(constraints(store.wifi())).setInputData(new Data.Builder().putString("id",id).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build();
         WorkManager.getInstance(store.context).enqueueUniqueWork("observation-"+id,
             replace?ExistingWorkPolicy.REPLACE:ExistingWorkPolicy.KEEP,task);
@@ -121,12 +124,12 @@ public final class SubmissionWorker extends Worker implements UploadEngine.Port 
         if(request!=null) request.disconnect();
     }
 
-    private Network network() throws IOException {
-        ConnectivityManager cm=store.context.getSystemService(ConnectivityManager.class);
+    static Network network(Context context,boolean wifi) throws IOException {
+        ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);
         Network network=cm.getActiveNetwork();
         NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
         if(caps==null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                (store.wifi() && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))) throw new IOException();
+                (wifi && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))) throw new IOException();
         return network;
     }
 
@@ -137,7 +140,7 @@ public final class SubmissionWorker extends Worker implements UploadEngine.Port 
             if(wait>0) Thread.sleep(wait);
         }
         synchronized(store){ guard(); }
-        Network network=network();
+        Network network=network(store.context,store.wifi());
         HttpsURLConnection c=(HttpsURLConnection)network.openConnection(new URL(login?LOGIN:API+path));
         current=c;
         try {

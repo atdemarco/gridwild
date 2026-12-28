@@ -214,7 +214,7 @@
       if (window.GridWildUploadOptions && window.GridWildObservationOutbox?.isPending(remote.id))
         continue;
       assertActor(who);
-      if (deleted.has(remote.id)) continue;
+      if (deleted.has(remote.id) || native?.busy(remote.id)) continue;
       const local = drafts().getDraft(remote.id);
       if (!local) {
         await saveSync(remote, who);
@@ -254,6 +254,7 @@
     for (const local of drafts().loadDrafts()) {
       if (
         !available.has(local.id) &&
+        !native?.busy(local.id) &&
         !deleted.has(local.id) &&
         local.serverMirror?.remoteUpdatedAt &&
         !local.serverMirror?.conflict
@@ -287,9 +288,7 @@
     hydration = entry;
     return entry.promise;
   }
-  async function syncOne(id, who) {
-    let local = drafts().getDraft(id);
-    if (!local || !backupStatus(local).pending || local.serverMirror?.conflict) return;
+  async function makePayload(local, who) {
     const payload = await drafts().draftToMirrorPayload(local);
     assertActor(who);
     for (let i = 0; i < payload.photos.length; i++) {
@@ -300,6 +299,13 @@
           : photo.contentSha256;
     }
     payload.serverMirror = local.serverMirror;
+    assertActor(who);
+    return payload;
+  }
+  async function syncOne(id, who) {
+    let local = drafts().getDraft(id);
+    if (!local || !backupStatus(local).pending || local.serverMirror?.conflict) return;
+    const payload = await makePayload(local, who);
     let saved;
     try {
       saved = await window.GridWildAPI.upsertDraftObservationMirrors([payload]);
@@ -357,8 +363,9 @@
       await applyCloud(completed.draft, current, who);
     }
   }
-  async function sync() {
+  async function sync({ automatic = false } = {}) {
     await storage.ready();
+    if (native) return native.sync(!automatic);
     if (!eligible() || window.navigator?.onLine === false) return false;
     if (worker) return worker;
     const who = actor();
@@ -431,7 +438,7 @@
     window.clearTimeout(timer);
     if (!eligible()) return;
     timer = window.setTimeout(() => {
-      sync().catch((error) => {
+      sync({ automatic: true }).catch((error) => {
         state.error = error.message;
         notify();
       });
@@ -526,6 +533,10 @@
     state.deletionConflicts = 0;
     schedule(0);
   }
+  const native = window.GridWildNativeBackups?.({
+    actor, eligible, assertActor, drafts, storage, makePayload, backupStatus, applyCloud,
+    saveSync, hydrate, processDeletions, notify, state, sameTime, schedule
+  });
   window.addEventListener("gwAccountChanged", () => {
     hydratedOwner = null;
     state.error = "";
@@ -542,7 +553,8 @@
     keepBoth,
     recoverChangedDeletions,
     schedule,
-    status: backupStatus,
+    native,
+    status: native?.status || backupStatus,
     getState: () => ({ ...state })
   };
 })();

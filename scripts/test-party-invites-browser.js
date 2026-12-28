@@ -155,6 +155,27 @@ async function withPhone(run) {
   }
 }
 
+test("Player Info confirms removal and switches back to Add friend",async()=>{
+  await withPhone(async({page,click})=>{
+    await page.goto(origin);
+    await page.waitForFunction(()=>window.GridWildAvatarInspection && window.GridWildPlayerInteractions);
+    await page.evaluate(({me,target})=>{
+      window.GridWildAccount.isSignedIn=()=>true;
+      window.GridWildAPI.getPlayerId=()=>me;
+      window.GridWildAPI.getSessionToken=()=>"fixture";
+      window.GridWildAPI.getPlayerInfo=async()=>({player:{id:target,display_name:"River"},
+        friendship:"friends",request_id:"mutual"});
+      window.GridWildAPI.respondPlayerInteraction=async(...args)=>{window.response=args;};
+      window.GridWildAvatarInspection.openPlayer(target);
+    },{me:player,target:friend.player_id});
+    await click("Remove friend");
+    assert.equal(await page.evaluate(()=>window.response),undefined);
+    await click("Confirm removal");
+    await page.getByRole("button",{name:"Add friend",exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.response),["mutual","dismiss"]);
+  });
+});
+
 test("guest invite, signup return, QR, search, in-app and reviewed iNat invitations", async () => {
   await withPhone(async ({ page, calls, lookup, click, shot }) => {
     await page.goto(url);

@@ -1,8 +1,53 @@
-# GridWild for Android · Native 6
+# GridWild for Android · Native 7B
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.6.2. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.7.2. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
+
+## Native 7B field check
+
+1. On Wi-Fi, pan to a destination. Tap the connection pill and find
+   Offline regions. Enter a name, choose 1, 2 or 4 km and tap Save map center.
+   Save quest area uses the active target plus half the selected width on
+   every side. The region names and maps stay on this device across accounts.
+2. Pause, close and reopen the app, then tap Resume on Wi-Fi. Leave the app
+   open until the region says Ready. Add a second destination. The limits are
+   six regions, 64 MB of tiles per region and 192 MB of tiles in total.
+3. Disconnect Wi-Fi and mobile data. Reopen the app and tap View on each
+   region. Check the main map, inset, Explorer heat and 3D elevation. Walk
+   with GPS lock on inside coverage. A phone without service still needs a
+   GPS fix to follow your location.
+4. Remove one region, restart offline and check the other. Previous single
+   basemap downloads remain separate. Clearing app data removes local maps.
+
+The explicit download uses Android Wi-Fi for public GridWild assets only.
+Region downloads pause in the background. Fresh directions, weather,
+metadata-dependent filters and complete species lists still need connectivity.
+This release uses the national fine heat tiles at zoom 16 plus the six
+overview levels. It doesn't download photos or observation histories.
+
+The opt-in `node native/test-regions.cjs --pilot` check needs the packaged
+assets, playwright-core and CHROME_PATH. It reads two small public DC areas,
+caches test fixtures in .netlify/region-pilot, then simulates a cold offline
+restart. Omit --pilot to repeat with local fixtures.
+
+## Native 7A field check
+
+1. Sign in and disable Wi-Fi. Take a photo and tap Save draft. In Me,
+   look for “Private backup queued · Wi-Fi only”. No iNaturalist submission
+   should appear. Edit the notes and save again.
+2. Minimize GridWild and restore Wi-Fi. Leave the phone locked for a few
+   minutes. Android schedules transfers and can defer work in Battery Saver.
+   Avoid Force stop.
+3. On another device signed into the same account, use Back up / recover now.
+   Check the latest notes and restore the full photo. Reopen the first
+   device and check for “Backed up to your account”.
+4. Try deleting a second queued draft while offline. Reconnect and reopen
+   to finish account cleanup. Check that the deleted draft stays gone.
+
+Private uploads use Wi-Fi regardless of the iNaturalist upload preference.
+Recovery, conflict resolution and account deletions run in the open app.
+Signing out removes staged Android jobs. Local drafts remain account-scoped.
 
 ## Install and check
 
@@ -78,7 +123,7 @@ or sign-in return links.
    Reopen GridWild and check Me for the completed upload. For a batch, check
    that the uploaded count advances without restarting and that the submit
    button disappears when no drafts are selectable. Private draft backups
-   still run through the open app.
+   use an independent Wi-Fi-only queue.
 6. If a write loses its response, Android checks for the observation or photo
    by UUID. If it cannot confirm delivery, review the record on iNaturalist
    before authorizing another attempt. An explicit retry can duplicate a

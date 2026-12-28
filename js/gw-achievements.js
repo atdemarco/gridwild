@@ -419,15 +419,14 @@
     const sci = String(obs.scientific_name || obs.taxon || "").trim();
     const genus = String(obs.genus_name || sci.split(/\s+/)[0] || "").trim();
     const date = obs.observed_on ? new Date(obs.observed_on) : null;
+    const located = window.GridWildTripFinds.located(obs);
 
     return {
       id: String(obs.id || ""),
-      lat: Number(obs.lat),
-      lng: Number(obs.lng),
+      lat: located ? Number(obs.lat) : null,
+      lng: located ? Number(obs.lng) : null,
       cellKey:
-        Number.isFinite(Number(obs.lat)) &&
-        Number.isFinite(Number(obs.lng)) &&
-        window.getCellKeyForLatLng
+        located && window.getCellKeyForLatLng
           ? window.getCellKeyForLatLng(obs.lat, obs.lng)
           : "",
       scientific: sci,
@@ -598,7 +597,7 @@
       lat: last.lat ?? null,
       lng: last.lng ?? null,
       cellKey:
-        last.lat && last.lng && window.getCellKeyForLatLng
+        window.GridWildTripFinds.located(last) && window.getCellKeyForLatLng
           ? window.getCellKeyForLatLng(last.lat, last.lng)
           : null
     };

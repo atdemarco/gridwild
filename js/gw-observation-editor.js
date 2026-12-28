@@ -155,6 +155,13 @@
       .gw-obs-btn.danger { background:#a032284d; color:#ffd9d3; }
       .gw-obs-btn:disabled { opacity:.45; cursor:default; }
       .gw-obs-btn:focus-visible { outline:2px solid #ffe082; outline-offset:1px; }
+      dialog.gw-repair { width:min(420px,92vw); box-sizing:border-box; max-height:90dvh; overflow-y:auto; overscroll-behavior:contain; color:#f8eedc; background:#261e17; border:1px solid #a6844c; padding:16px; border-radius:18px; font-size:14px; line-height:1.4; }
+      .gw-repair::backdrop { background:#0b0806bd; }
+      .gw-repair h2 { margin:0; font-size:20px; }
+      .gw-repair :is(h2,strong) { color:#ffdf91; }
+      .gw-repair-map { height:clamp(135px,28dvh,260px); margin-bottom:10px; border-radius:12px; }
+      .gw-repair-actions { display:flex; gap:8px; }
+      .gw-repair-actions button { flex:1; }
       .gw-obs-details { min-height:0; overflow-y:auto; overscroll-behavior:contain; }
       .gw-obs-panel { border-radius:14px; background:#ffffff0d; border:1px solid #d7b77430; padding:10px; margin-bottom:8px; }
       .gw-obs-label { display:block; font-size:11px; font-weight:850; color:#d7b774; margin-bottom:5px; }
@@ -218,7 +225,14 @@
     if (time !== undefined) s.observedAtInput = time;
     if (time && time !== localTime(s.working.observedAt || s.working.createdAt)) {
       const date = new Date(time);
-      if (!Number.isNaN(date.getTime())) s.working.observedAt = date.toISOString();
+      if (!Number.isNaN(date.getTime())) {
+        s.working.observedAt = date.toISOString();
+        if (s.working.location?.source === "estimated" && !s.working.handoff?.observationUUID &&
+            !s.working.handoff?.inatObservationId && s.working.status !== "uploaded") {
+          s.working.location = missingLocation();
+          s.message = "Time changed. Review the location estimate again before submitting.";
+        }
+      }
     }
     const notes = card.querySelector("#gwObsNotes");
     if (notes) s.working.notes = notes.value;
@@ -338,7 +352,7 @@
     }
   }
 
-  async function open(draftId) {
+  async function open(draftId, options = {}) {
     const sequence = ++openSequence;
     const scope = window.GridWildDraftStorage?.owner?.();
     try {
@@ -426,7 +440,7 @@
       selectedPhotoId:
         checkpoint?.snapshot.selectedPhotoId || draft.primaryPhotoId || draft.photos[0]?.id,
       transforms: new Map(checkpoint?.snapshot.transforms || []),
-      tab: checkpoint?.snapshot.tab === "details" ? "details" : "photo",
+      tab: options?.repair || checkpoint?.snapshot.tab === "details" ? "details" : "photo",
       observedAtInput: checkpoint?.snapshot.observedAtInput,
       recovery: recovery()
         ? {
@@ -451,7 +465,7 @@
         recoveryMessage ||
         (store().hasUsableLocation(draft.location)
           ? "Edits save as copies; your original photos stay in the draft."
-          : "Capture location unavailable. In Details, add GPS while you are still where you made the observation."),
+          : "No GPS fix. Check Location in Details for repair options."),
       previousFocus: document.activeElement
     };
     if (asCopy)
@@ -474,6 +488,7 @@
     root.addEventListener("change", () => scheduleRecovery(opened));
     if (checkpoint) await flushRecovery(opened, true);
     root.querySelector(".gw-obs-viewport, #gwObsCancelBtn")?.focus({ preventScroll: true });
+    if (options?.repair && opened === session) await repairLocation();
   }
 
   function render() {
@@ -487,7 +502,7 @@
     const card = s.root.querySelector("#gwObsEditorCard");
     card.dataset.tab = s.tab;
     card.innerHTML = `
-      <header><h2 class="gw-obs-title" id="gwObsEditorTitle">Observation Editor</h2><div class="gw-obs-sub">${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} · ${esc(draft.location?.cellKey || "no cell")}${draft.handoff?.inatObservationId ? ` · <a href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}</div><div class="gw-obs-recovery" role="status" aria-live="polite"></div></header>
+      <header><h2 class="gw-obs-title" id="gwObsEditorTitle">Observation Editor</h2><div class="gw-obs-sub">${draft.photos.length} photo${draft.photos.length === 1 ? "" : "s"} · <span data-obs-cell>${esc(draft.location?.cellKey || "no cell")}</span>${draft.handoff?.inatObservationId ? ` · <a href="https://www.inaturalist.org/observations/${encodeURIComponent(draft.handoff.inatObservationId)}" target="_blank" rel="noopener noreferrer">View on iNaturalist</a>` : ""}</div><div class="gw-obs-recovery" role="status" aria-live="polite"></div></header>
       <div class="gw-obs-tabs" role="tablist" aria-label="Observation editor sections"><button class="gw-obs-btn" type="button" role="tab" id="gwObsPhotoTab" aria-controls="gwObsPhotoPane" aria-selected="${s.tab === "photo"}" data-obs-tab="photo">Photo</button><button class="gw-obs-btn" type="button" role="tab" id="gwObsDetailsTab" aria-controls="gwObsDetailsPane" aria-selected="${s.tab === "details"}" data-obs-tab="details">Details & notes</button></div>
       <div class="gw-obs-body">
         <section class="gw-obs-photo-pane" id="gwObsPhotoPane" aria-label="Photo editor">
@@ -512,11 +527,7 @@
             )
             .join("")}</select></div>
           <div class="gw-obs-panel"><label class="gw-obs-label" for="gwObsNotes">Notes</label><textarea id="gwObsNotes" rows="4" placeholder="Field notes, microhabitat, behavior...">${esc(draft.notes || "")}</textarea></div>
-          <div class="gw-obs-panel"><div class="gw-obs-label">Location</div>${
-            store().hasUsableLocation(draft.location)
-              ? `GPS ${draft.location?.accuracyMeters == null ? "accuracy unavailable" : `±${Math.round(Number(draft.location.accuracyMeters))} m`}<br>Cell: ${esc(draft.location?.cellKey || "unknown")}`
-              : `No confirmed capture location. You can save this draft with its photos and notes.${!draft.handoff?.observationUUID && draft.status !== "uploaded" ? `<br><button class="gw-obs-btn" id="gwObsUseGpsBtn" type="button">Use current GPS location</button><br>Only use this if you are still where you made the observation.` : ""}`
-          }</div>
+          <div class="gw-obs-panel" id="gwObsLocation"><div class="gw-obs-label">Location</div>${locationContent(draft)}</div>
         </section>
       </div>
       <div class="gw-obs-status" role="status" aria-live="polite">${esc(s.message)}</div>
@@ -590,6 +601,88 @@
       el.disabled = busy;
     });
     if (!busy) render();
+  }
+
+  function missingLocation() {
+    return { lat:null, lng:null, accuracyMeters:null, source:"missing", recordedAt:null, cellKey:null };
+  }
+
+  function locationContent(draft) {
+    const locked = draft.handoff?.observationUUID || draft.handoff?.inatObservationId || draft.status === "uploaded";
+    const loc = draft.location;
+    if (store().hasUsableLocation(loc)) {
+      const estimated = loc.source === "estimated";
+      return `${estimated ? "Estimated location" : "GPS"} ${loc.accuracyMeters == null ? "accuracy unavailable" : `±${Math.round(Number(loc.accuracyMeters))} m`}<br>
+        Cell: ${esc(loc.cellKey || "unknown")}
+        ${estimated && !locked ? '<br><button class="gw-obs-btn" id="gwObsRemoveEstimate" type="button">Remove estimate</button>' : ""}`;
+    }
+    if (locked) return "No confirmed capture location.";
+    const repairable = window.GridWildLocationRepair?.neighbors(draft);
+    return `No confirmed capture location. You can still save this draft.
+      ${repairable ? '<br><button class="gw-obs-btn primary" id="gwObsRepairBtn" type="button">Repair location</button><br>Review an estimate from nearby photos.' : ""}
+      <br><button class="gw-obs-btn" id="gwObsUseGpsBtn" type="button">Use current GPS location</button><br>Only use this if you are still where you made the observation.`;
+  }
+
+  function bindLocation(card, s) {
+    const repair = card.querySelector("#gwObsRepairBtn");
+    if (repair) repair.onclick = repairLocation;
+    const remove = card.querySelector("#gwObsRemoveEstimate");
+    if (remove) remove.onclick = () => {
+      readFields(s);
+      s.working.location = missingLocation();
+      scheduleRecovery(s);
+      notify("Estimate removed. Save draft to keep this change.");
+      render();
+    };
+    const gps = card.querySelector("#gwObsUseGpsBtn");
+    if (gps) gps.onclick = useCurrentGps;
+  }
+
+  async function repairLocation() {
+    const s = session, repair = window.GridWildLocationRepair;
+    if (!s || s.busy || s.confirming || !repair) return;
+    readFields(s);
+    const pair = repair.neighbors(s.working);
+    if (!pair || s.observedAtInput === "") {
+      notify("No reliable estimate for this observation time. Keep the draft for later.");
+      render();
+      return;
+    }
+    const who = window.GridWildAPI?.getPlayerId?.();
+    setBusy(s,true);
+    try {
+      notify("Checking nearby locations…");
+      const route = await repair.trackFor(pair.at,who);
+      if (session !== s || who !== window.GridWildAPI?.getPlayerId?.()) return;
+      const suggestion = repair.estimate(pair,route,who);
+      if (!suggestion) {
+        notify("The walk track and nearby photos disagree. Location left unchanged.");
+        return;
+      }
+      const accepted = await repair.review(s.working,suggestion);
+      if (session !== s || who !== window.GridWildAPI?.getPlayerId?.()) return;
+      if (!accepted) {
+        notify("Location unchanged.");
+        return;
+      }
+      const current = repair.estimate(repair.neighbors(s.working),route,who);
+      if (!current || JSON.stringify(current) !== JSON.stringify(suggestion)) {
+        notify("The nearby observations changed. Review the location again.");
+        return;
+      }
+      const { lat, lng, accuracyMeters } = suggestion;
+      s.working.location = {lat,lng,accuracyMeters,source:"estimated", recordedAt:null,
+        cellKey:window.getCellKeyForLatLng?.(lat,lng) || null};
+      scheduleRecovery(s);
+      notify(`Estimated location ±${accuracyMeters} m. Save draft to keep it.`);
+    } catch {
+      if (session === s) notify("Unable to review a location right now. Your draft is unchanged.");
+    } finally {
+      if (session === s) {
+        setBusy(s,false);
+        s.root.querySelector("#gwObsLocation")?.scrollIntoView?.({block:"nearest"});
+      }
+    }
   }
 
   async function useCurrentGps() {
@@ -726,8 +819,17 @@
     card.querySelector("#gwObsCancelBtn").onclick = requestCancel;
     card.querySelector("#gwObsSaveBtn").onclick = save;
     card.querySelector("#gwObsSendBtn").onclick = submit;
-    const gps = card.querySelector("#gwObsUseGpsBtn");
-    if (gps) gps.onclick = useCurrentGps;
+    const time = card.querySelector("#gwObsObservedAt");
+    time.onchange = () => {
+      readFields(s);
+      scheduleRecovery(s);
+      const panel = card.querySelector("#gwObsLocation");
+      panel.innerHTML = `<div class="gw-obs-label">Location</div>${locationContent(s.working)}`;
+      card.querySelector("[data-obs-cell]").textContent = s.working.location?.cellKey || "no cell";
+      card.querySelector(".gw-obs-status").textContent = s.message;
+      bindLocation(card, s);
+    };
+    bindLocation(card, s);
     bindGestures(card, s);
     const selected = getSelectedPhoto(s);
     if (selected && !selected.serverPreview && s.working.status !== "uploaded")
@@ -948,9 +1050,10 @@
     if (!s.working.handoff?.inatObservationId && !store().hasUsableLocation(s.working.location)) {
       s.tab = "details";
       notify(
-        "Add a confirmed capture location before submitting. Use current GPS only if you are still where you made the observation. You can also save the draft for later."
+        "Review the location options before submitting. You can also save the draft for later."
       );
       render();
+      s.root.querySelector("#gwObsLocation")?.scrollIntoView?.({block:"nearest"});
       return;
     }
     setBusy(s, true);

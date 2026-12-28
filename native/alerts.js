@@ -137,6 +137,7 @@
       await window.GridWildDraftStorage?.ready?.();
       if (who !== player()) return;
       sheets.open("me");
+      document.getElementById("gwOpenDrafts")?.click();
       const list = document.getElementById("gwDraftObservationsList");
       const draft = list?.querySelector('[data-draft-id="'+CSS.escape(id)+'"]');
       (draft || list)?.scrollIntoView({block:"center"});
