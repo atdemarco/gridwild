@@ -1,10 +1,11 @@
+/* global module */
 // Optional full-screen layer. Consume only the signed-in HUD's current response.
 // A party roster can decorate a visible explorer, never supply a location.
 (function () {
   const LIMIT = 8;
   const ONLINE_MS = 120000; // get-nearby-player-presence
   const events = ["gwNearbyPresenceChanged", "gwActivePartyChanged", "gwPartiesChanged",
-    "offline", "pagehide"];
+    "offline", "pagehide", "gwChatCuesChanged"];
   function eligible(rows, self, now) {
     if (!self) return [];
     return rows.filter(row => row?.player_id && row.player_id !== self &&
@@ -165,6 +166,7 @@
       for (const [id, marker] of markers) {
         if (placed.some(p => p.id === id)) continue;
         marker.el.remove();
+        marker.cues?.remove();
         markers.delete(id);
       }
       for (const p of placed) {
@@ -190,6 +192,13 @@
         m.group = p;
         m.el.style.transform = "translate(" + Math.round(p.x) + "px," + Math.round(p.y) + "px)";
         m.el.style.setProperty("--explorer-scale", p.size.toFixed(3));
+        m.cues = window.GridWildChatCues?.mount(layer, p.members, m.cues);
+        if (m.cues) {
+          const half = Math.min(60, m.cues.childElementCount * 20);
+          const x = Math.max(half, Math.min(window.innerWidth - half, p.x));
+          const y = Math.max(40, p.y - 48 * p.size - (p.party ? 22 : 0));
+          m.cues.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px) translate(-50%, -100%)";
+        }
       }
     }
 
@@ -249,7 +258,7 @@
     }
     function reserveLabels(reserve, scale) {
       for (const p of placed) {
-        const height = 48 * p.size + (p.party ? 22 : 0);
+        const height = 48 * p.size + (p.party ? 22 : 0) + (markers.get(p.id)?.cues ? 40 : 0);
         reserve(p.x / scale, (p.y - height / 2) / scale, 32 / scale, (height / 2 + 6) / scale);
       }
     }

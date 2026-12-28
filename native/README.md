@@ -1,7 +1,7 @@
 # GridWild for Android · Native 5
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.5.0. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.5.1. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
 
 ## Install and check

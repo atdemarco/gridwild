@@ -635,6 +635,12 @@
   }
 
   function notificationText(row) {
+    if (row.type === "chat_unread") {
+      const name = row.sender_name || "An explorer";
+      return row.room_type === "party"
+        ? [row.party_name || "Field Party", name + " sent a party message."]
+        : ["Chat with " + name, "New private message"];
+    }
     if (row.type === "quest_assignment") {
       const patchName = row.payload?.patchName || "a subscribed Patch";
       return [
@@ -697,6 +703,8 @@
 
   function inboxNotifications() {
     const rows = [...visibleQuestAssignments(), ...(state.notifications || [])];
+    for (const row of window.GridWildChatCues?.reminders() || [])
+      rows.push({ ...row, type: "chat_unread" });
     return rows.sort((a, b) => questAssignmentTime(b) - questAssignmentTime(a));
   }
 
@@ -717,6 +725,8 @@
   }
 
   function renderNotificationActions(row) {
+    if (row.type === "chat_unread")
+      return `<button class="gw-player-inbox-action" type="button" data-gw-unread-chat="${esc(window.GridWildChatCues.room(row))}">${row.room_type === "party" ? "Open party chat" : "Open chat"}</button>`;
     if (row.type === "quest_assignment") {
       return `
         <button class="gw-player-inbox-action" type="button" data-gw-quest-assignment-action="start" data-assignment-id="${esc(row.id)}">
@@ -1009,6 +1019,13 @@
       }
     });
 
+    root.querySelectorAll("[data-gw-unread-chat]").forEach(button => {
+      button.onclick = () => {
+        inboxOpen = false;
+        renderHud();
+        window.GridWildChatCues.open(button.dataset.gwUnreadChat);
+      };
+    });
     root.querySelectorAll("[data-gw-vista-mail]").forEach((button) => {
       button.addEventListener("click", () => {
         if (!window.GridWildVistas) return toast("Vistas is unavailable.");
@@ -1194,6 +1211,7 @@
     const mutedQuestAssignments = state.mutedQuestAssignments || [];
 
     if (!isOnlineGameplayReady() || !isSignedIn() || !window.GridWildAPI?.getPlayerInteractions) {
+      if (!isSignedIn()) window.GridWildChatCues?.reset();
       if (hasLiveAccountSession() && !isSignedIn()) {
         window.requestGridWildResumeBootstrap?.("inbox-auth");
       }
@@ -1213,7 +1231,10 @@
 
     refreshInFlight = true;
     try {
-      const result = await window.GridWildAPI.getPlayerInteractions();
+      const request = window.GridWildChatCues?.request();
+      const result = await window.GridWildAPI.getPlayerInteractions(request?.seen);
+      if (request && !request.current()) return state;
+      request?.accept(result?.unread_chats);
       state = {
         notifications: result?.notifications || [],
         conversations: result?.conversations || [],
@@ -1265,7 +1286,12 @@
     renderHud();
     updateMessagesSection();
   });
+  window.addEventListener("gwChatCuesChanged", () => {
+    if (!refreshInFlight) renderHud();
+  });
   window.addEventListener("gwAccountChanged", () => {
+    window.GridWildChatCues?.reset();
+    closeDirectChat();
     state = {
       notifications: [],
       conversations: [],

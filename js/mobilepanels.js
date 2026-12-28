@@ -15,6 +15,10 @@
   } catch {}
   window.gridWildDetailedTerrain = () => reliefAvailable && reliefEnabled;
   const windKey = "gw_here_plant_wind";
+  const cameraInfoKey = "gw_here_camera_info";
+  let cameraInfoEnabled = false;
+  try { cameraInfoEnabled = localStorage.getItem(cameraInfoKey) === "1"; } catch {}
+  window.gridWildCameraInfo = () => cameraInfoEnabled;
   const natureParams = new URLSearchParams(window.location.search);
   const windAvailable =
     (natureParams.get("foliage3d") !== "classic" && natureParams.get("vegetation3d") !== "off") ||
@@ -1823,6 +1827,7 @@
         ${reliefAvailable ? layerToggle("toggleDetailedTerrain", "Detailed 3D terrain", "Shows finer hills, valleys and ridgelines in Here, full-screen 3D and the Survey Designer. Downloads up to 3 MiB of elevation tiles per day and caches them on this device. Turn off to use the original terrain.", reliefEnabled) : ""}
         ${weatherAvailable ? layerToggle("toggleLiveWeather", "Live weather", "Full-screen 3D uses local conditions for clouds, light and fog. With 3D nature motion on, you may see brief showers, snow or wind when you pause. GridWild sends the center of the roughly 5 km area you’re viewing to Open-Meteo and reuses estimates for 20 minutes.", weatherEnabled) : ""}
         ${windAvailable ? layerToggle("togglePlantWind", "3D nature motion", "When you pause in full-screen 3D, plants sway and water ripples. Decorative wildlife reflects the season, habitat and local records saved on this device. These illustrations don’t represent sightings. Turn this off or use reduced motion to stop these effects. Reflections stay visible.", windEnabled) : ""}
+        ${layerToggle("toggleCameraInfo", "3D camera info", "Show heading, tilt, zoom, base field of view and framing in full-screen 3D. Scene zoom includes automatic framing. Focus is the target’s distance from the top of the screen.", cameraInfoEnabled)}
         <div class="gw-layer-option gw-render-distance">
           <label for="gwRenderDistance">3D render distance
             <output id="gwRenderDistanceLabel" for="gwRenderDistance"></output>
@@ -2358,6 +2363,11 @@
       });
     }
     const wind = $("togglePlantWind_clone");
+    $("toggleCameraInfo_clone")?.addEventListener("change", (event) => {
+      cameraInfoEnabled = event.target.checked;
+      try { localStorage.setItem(cameraInfoKey, cameraInfoEnabled ? "1" : "0"); } catch {}
+      window.dispatchEvent(new CustomEvent("gridwild:camerainfo"));
+    });
     if (wind && !wind.dataset.bound) {
       wind.dataset.bound = "true";
       wind.addEventListener("change", () => {

@@ -125,6 +125,18 @@ module.exports = async function checkFeatures(page, webgl) {
   await card.getByText("Raise", { exact: true }).tap();
   await page.waitForSelector(viewport + ' [data-layer="patch-outline"][aria-label="New park"] path[stroke-width="7"]');
   await card.getByText("Ground square").waitFor();
+  const raised = layer("patch-outline").locator('path[stroke-width="7"]');
+  const middle = await raised.first().evaluate(path => {
+    const box = path.getBoundingClientRect();
+    return [box.left + box.width/2, box.top + box.height/2];
+  });
+  await tap(...middle);
+  await page.waitForTimeout(500);
+  assert.ok(await raised.count(), "Inspecting the interior keeps the patch raised");
+  await tap(90, 401);
+  await raised.first().waitFor({state:"detached"});
+  assert.equal(await layer("patch-outline").count(), 2, "Saved outlines remain");
+  await card.waitFor();
   await page.evaluate(() => {
     window.GridWildPatches.setVisible(false);
   });

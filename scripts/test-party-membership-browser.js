@@ -129,7 +129,7 @@ async function phone(browser, me, oldEnd = false) {
     },
     { me, oldEnd }
   );
-  for (const file of ["gw-links", "gw-chat", "gw-party-live", "gw-party"])
+  for (const file of ["gw-links", "gw-chat", "gw-chat-cues", "gw-party-live", "gw-party"])
     await page.addScriptTag({ path: path.join(root, "js", file + ".js") });
   await page.evaluate(async () => {
     await GridWildPartyLive.loadParty({ forceNearby: true });
@@ -164,6 +164,20 @@ async function phone(browser, me, oldEnd = false) {
     assert.match(await a.textContent("#gwPartyCoverMemberCount"), /2 joined/);
     assert.match(await a.textContent("#gwPartyCoverActivityLive"), /GridCain joined the party/);
     assert.equal(await c.textContent(action), "Leave");
+    await c.evaluate(() => {
+      window.ensureGridWildPartyLoaded = async () => GridWildParty;
+      const cues = window.GridWildChatCues;
+      cues.request().accept([{room_type:"party",room_id:"walk",sender_player_id:"adam",
+        message_id:1,party_name:"Test walk",created_at:new Date().toISOString()}]);
+      cues.mount(document.body,[{id:"adam"}]);
+    });
+    await c.tap('[data-chat-kind="party"]');
+    await c.waitForFunction(() => {
+      const list = document.querySelector("#gwPartyCoverChat [data-chat-messages]");
+      return list?.textContent.includes("Welcome!") && list.getBoundingClientRect().bottom <= window.innerHeight
+        && !window.GridWildChatCues.reminders().length;
+    });
+    await c.click("#gwPartyCoverRoot [data-party-close]");
     await c.evaluate(() => {
       window.approve = false;
       document.querySelector("#gwActivePartyEndBtn").click();

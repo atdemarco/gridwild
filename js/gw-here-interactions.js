@@ -249,8 +249,20 @@
       const patches = window.GridWildPatches;
       return (
         patches?.locationPatches?.previewed?.().find((row) => row.id === raisedId) ||
-        patches?.getPatch?.(raisedId)
+        patches?.getPatch?.(raisedId) ||
+        scene?.world.patches?.find(row => row.patch.id === raisedId)?.patch
       );
+    }
+    function lowerOutside(hit) {
+      if (!raisedId) return;
+      const api = window.GridWildPatches?.locationPatches;
+      const patch = raised();
+      if (hit?.matches?.some(f => f.kind === "patch" && f.value.patch.id === raisedId)) return;
+      if (hit?.latlng && patch && api?.pointInRings?.(hit.latlng, api.patchRings(patch))) return;
+      const id = raisedId;
+      raisedId = null;
+      api?.lower?.(id);
+      redraw();
     }
     function actions(hit) {
       if (!hit?.latlng) return;
@@ -501,13 +513,17 @@
       if (start.previous) return void raise(start.previous.hit);
       if (scene.view.presence?.tap(start.x, start.y, e.pointerType)) return close();
       const hit = pick(host, scene, start.x, start.y, true);
-      if (!hit) return close();
+      if (!hit) {
+        lowerOutside(null);
+        return close();
+      }
       if (hit.ground) feedback?.tap(host, scene, hit.ground);
       tap = {
         ...start,
         hit,
         timer: setTimeout(() => {
           tap = null;
+          lowerOutside(hit);
           if (hit.cell) feedback?.inspect(hit.cell.key);
           inspect(hit);
         }, 300)

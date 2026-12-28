@@ -1,4 +1,4 @@
-/* global window, HTMLCanvasElement */
+/* global window, document, HTMLCanvasElement, getComputedStyle, requestAnimationFrame */
 const assert = require("node:assert/strict");
 
 // Use the real shell loader, including the optional terrain script's error path.
@@ -49,6 +49,38 @@ module.exports = async function checkRenderer(page, addr) {
     await page.evaluate(() => window.GridWildHerePanel.setImmersed(true));
     await checkView("#gwHereImmersiveViewport", accelerated);
     assert.equal(await page.evaluate(() => window.terrainAttempts), attempts, query);
+    if (!query) {
+      const full = "#gwHereImmersiveViewport";
+      const map = page.locator("#map");
+      assert.equal(await map.evaluate(el => getComputedStyle(el).visibility), "hidden");
+      const input = await page.context().newCDPSession(page);
+      const touch = (type, x) => input.send("Input.dispatchTouchEvent", {
+        type, touchPoints: x ? [{ x, y: 425, id: 1 }] : []
+      });
+      await touch("touchStart", 110);
+      await touch("touchMove", 210);
+      const frames = await page.locator(full).evaluate(async host => {
+        const canvas = host.querySelector("canvas");
+        const extension = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+        if (!extension) throw new Error("Cannot simulate a graphics interruption");
+        const ready = () => !!host.querySelector("[data-character]") &&
+          !!host.querySelector('[data-layer="terrain"] polygon');
+        return new Promise(resolve => {
+          canvas.addEventListener("webglcontextlost", () => {
+            const immediate = ready();
+            requestAnimationFrame(() => resolve([immediate, ready()]));
+          }, { once: true });
+          extension.loseContext();
+        });
+      });
+      assert.deepEqual(frames, [true, true], "Missing SVG scene on WebGL loss during orbit");
+      await touch("touchEnd");
+      await input.detach();
+      await checkView(full, false);
+      await page.evaluate(() => window.GridWildHerePanel.setImmersed(false));
+      await map.waitFor({ state: "visible" });
+      console.log("Touch orbit preserved the scene during context loss and restored the 2D map on exit");
+    }
     console.log(query || "Default", accelerated ? "WebGL" : "SVG", "in Here and full screen");
   }
 };

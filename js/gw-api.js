@@ -710,10 +710,11 @@ window.GridWildAPI = {
     });
   },
 
-  async getPlayerInteractions() {
+  async getPlayerInteractions(seenMessages = []) {
     const owner = this.getPlayerId(),
       since = Date.now();
     const result = await postFunction("get-player-interactions", {
+      seen_messages: seenMessages,
       player_id: owner,
       session_token: this.getPlayerSessionToken()
     });

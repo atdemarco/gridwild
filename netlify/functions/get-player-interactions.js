@@ -46,12 +46,16 @@ exports.handler = async function (event) {
       sessionToken: body.session_token
     });
 
+    const seen = Array.isArray(body.seen_messages) ? body.seen_messages.slice(0, 64).filter(
+      id => typeof id === "string" && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id)
+    ) : [];
     const [
       pendingResult,
       declinedSentResult,
       conversationsSentResult,
       conversationsReceivedResult,
-      blocksResult
+      blocksResult,
+      unreadResult
     ] = await Promise.all([
       supabase
         .from(INTERACTIONS_TABLE)
@@ -87,7 +91,8 @@ exports.handler = async function (event) {
         .from(BLOCKS_TABLE)
         .select("*")
         .eq("blocker_player_id", playerId)
-        .order("created_at", { ascending: false })
+        .order("created_at", { ascending: false }),
+      supabase.rpc("gw_chat_unread", { p_player: playerId, p_seen: seen })
     ]);
 
     [
@@ -115,13 +120,19 @@ exports.handler = async function (event) {
         Date.parse(a.updated_at || a.created_at || "")
     );
     const blockRows = blocksResult.data || [];
+    // Keep the existing inbox usable during a rolling migration.
+    const unread = unreadResult.data || [];
+    if (unreadResult.error && unreadResult.error.code !== "PGRST202")
+      console.warn("Chat reminders unavailable", unreadResult.error.code);
 
     const allRows = [...activePendingRows, ...declinedRows, ...conversationRows];
     const playerIds = [
+      ...unread.map(row => row.sender_player_id),
       ...allRows.flatMap((row) => [row.sender_player_id, row.recipient_player_id]),
       ...blockRows.map((row) => row.blocked_player_id)
     ];
     const partyIds = allRows.map((row) => row.party_id).filter(Boolean);
+    partyIds.push(...unread.filter(row => row.room_type === "party").map(row => row.room_id));
     const [playersById, partiesById] = await Promise.all([
       fetchPlayersById(supabase, playerIds),
       fetchPartiesById(supabase, partyIds)
@@ -131,6 +142,11 @@ exports.handler = async function (event) {
     return {
       statusCode: 200,
       body: JSON.stringify({
+        unread_chats: unreadResult.error ? undefined : unread.map(row => ({
+          ...row,
+          sender_name: playersById.get(row.sender_player_id)?.display_name,
+          party_name: row.room_type === "party" ? partiesById.get(row.room_id)?.name : undefined
+        })),
         notifications: [
           ...activePendingRows.map((row) => decorateInteraction(row, maps, playerId)),
           ...declinedRows.map((row) => decorateInteraction(row, maps, playerId))

@@ -26,6 +26,14 @@ module.exports = async function checkLayers(page, webgl) {
   assert.equal(await root.locator("canvas").count(), webgl ? 1 : 0);
   await page.evaluate(() => document.querySelector('[aria-label="Open settings"]').click());
   await page.waitForSelector("#toggleSuperchunkHeat_clone", {state:"attached"});
+  const info = page.locator("#gwCameraInfo");
+  assert.equal(await info.count(), 0);
+  await toggle("CameraInfo", true);
+  assert.match(await info.innerText(), /Heading .*Tilt .*Zoom .*Scene .*Base FOV .*Focus/s);
+  assert.equal(await info.evaluate(el => window.getComputedStyle(el).pointerEvents), "none");
+  assert.ok((await info.innerText()).includes(webgl ? "WebGL" : "SVG"));
+  await toggle("CameraInfo", false);
+  assert.equal(await info.count(), 0);
   assert.ok(await page.evaluate(() => window.getGridWildCoarseHeatState().autoEnabled));
   assert.equal(await page.locator("#toggleSuperchunkHeat_clone").isDisabled(), false);
   assert.equal(await page.locator("#toggleSuperchunkHeat_clone").isChecked(), false);
@@ -115,10 +123,13 @@ module.exports = async function checkLayers(page, webgl) {
     await page.evaluate(() => window.GridWildHudActionMenu.hapticFeedback());
     assert.deepEqual(await page.evaluate(() => window.vibrations), enabled ? [18] : []);
   }
+  await toggle("CameraInfo", true);
+  await info.waitFor();
   await page.evaluate(() => {
     map.setZoom(13.25, { animate: false });
     document.getElementById("gwHudViewSwitch").click();
   });
+  await info.waitFor({state:"detached"});
   await page.waitForFunction(() => document.getElementById("toggleSuperchunkHeat").disabled);
   console.log({ webgl, layers: "manual heat, GPS accuracy, lines, fog, God’s Eye, sparkle and 2D return passed" });
 };

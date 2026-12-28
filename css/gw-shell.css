@@ -1981,6 +1981,24 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   text-decoration: none;
 }
 /* Here 3D explorers. Touch stays on the viewport for pan, orbit and pinch. */
+#gwCameraInfo {
+  position: fixed;
+  z-index: 1189;
+  left: max(10px, env(safe-area-inset-left));
+  bottom: calc(114px + env(safe-area-inset-bottom));
+  padding: 6px 9px;
+  border: 1px solid #dbc28d99;
+  border-radius: 10px;
+  background: #211911e6;
+  color: #ffdf97;
+  white-space: pre;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  #gwCameraInfo { left: 82px; bottom: calc(74px + env(safe-area-inset-bottom)); }
+}
 #gwHereExplorers {
   position: fixed;
   inset: 0;
@@ -1988,7 +2006,35 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   pointer-events: none;
   overflow: hidden;
 }
-#gwHereExplorers button {
+.gw-chat-cues {
+  display: flex;
+  position: absolute;
+  top: 0;
+  left: 0;
+  flex-wrap: wrap;
+  max-width: 120px;
+  width: max-content;
+  justify-content: center;
+  z-index: 2;
+}
+.gw-presence-marker .gw-chat-cues {
+  left: 50%;
+  transform: translate(-50%, -100%);
+}
+.gw-chat-cues button {
+  border: none;
+  background: transparent;
+  width: 40px;
+  height: 40px;
+  padding: 2px;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+  filter: drop-shadow(0 2px 2px #27180866);
+}
+.gw-chat-cues svg { width: 100%; height: 100%; fill: #ffdf8e; }
+.gw-chat-cues [data-chat-kind="party"] svg { fill: #88ebca; }
+#gwHereExplorers > button {
   position: absolute;
   top: -48px;
   left: -26px;
@@ -2000,7 +2046,7 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
   color: #ffe3a4;
   font: 700 11px/16px system-ui, sans-serif;
 }
-#gwHereExplorers button::before {
+#gwHereExplorers > button::before {
   content: "";
   position: absolute;
   inset: 43px 8px 0;
@@ -2011,7 +2057,7 @@ body:has(#gwHereInspect, #gwHereNavigation.is-arrived, #gwPaths:not([hidden])) #
 #gwHereExplorers .is-party::before {
   box-shadow: 0 0 0 1px #46290e, inset 0 0 0 2px #ffdb78;
 }
-#gwHereExplorers svg {
+#gwHereExplorers > button > svg {
   position: absolute;
   width: 62px;
   height: 62px;

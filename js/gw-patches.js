@@ -2960,6 +2960,10 @@
   const locationPatches = {
     saved: () => state.patches,
     previewed: () => state.peekRows.flatMap((row) => [row, ...(row.child_patches || [])]),
+    lower(id) {
+      if (state.selectedPatchId === String(id)) selectPatchHudLabel(null);
+      if (locationPatches.previewed().some(row => row.id === id)) clearLocalPatchHighlights();
+    },
     namedPatchesAt,
     orderedPatchChoices,
     patchTitle,

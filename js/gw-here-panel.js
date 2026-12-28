@@ -400,6 +400,15 @@
         background: rgba(8, 10, 9, 0.56);
       }
 
+      /* Keep Leaflet sized and updating behind the HUD, without painting
+         the street map or the light page through a lost compositor layer. */
+      html:has(> body.gw-here-3d-immersed), body.gw-here-3d-immersed {
+        background-color: #10130f;
+      }
+      body.gw-here-3d-immersed > #map {
+        visibility: hidden;
+      }
+
       .gw-here-immersive-viewport {
         position: fixed;
         inset: 0;
@@ -408,7 +417,8 @@
         pointer-events: auto;
         background:
           radial-gradient(circle at 50% 18%, rgba(240,209,138,0.12), transparent 42%),
-          linear-gradient(180deg, rgba(12,18,17,0.98), rgba(5,7,7,0.99));
+          linear-gradient(180deg, #0c1211, #050707) #10130f;
+        -webkit-tap-highlight-color: transparent;
         touch-action: none;
         overscroll-behavior: contain;
         user-select: none;
@@ -2725,6 +2735,19 @@
     scheduleHereMapOnlyRefresh();
   }
 
+  function onHereTerrainLoss(event) {
+    // A context loss arrives between draws. Waiting for the scheduled refresh
+    // would present an empty viewport. Reuse the last orbit pose immediately.
+    const { host, lastDraw, controls } = terrainScene || {};
+    const visible = lastDraw && host.contains(event.target);
+    disableHereTerrain();
+    if (visible) drawHereSvg(host, lastDraw, controls);
+  }
+
+  function drawHereSvg(host, scene, controls) {
+    host.innerHTML = (scene ? window.GridWildHereSvg.render(scene.world, scene.view) : "") + controls;
+  }
+
   function drawHereViewport3d(host, bounds, selection, immersive, cameraOnly) {
     const controls = immersive ? "" : renderHere3dControls();
     const backend = !terrainDisabled && window.GridWildHereWebGL;
@@ -2851,9 +2874,11 @@
     }
     if (backend && scene) {
       try {
-        terrainRenderer ||= backend.create(disableHereTerrain);
+        terrainRenderer ||= backend.create(onHereTerrainLoss);
         if (terrainRenderer) {
           terrainRenderer.draw(host, scene, controls);
+          terrainScene.lastDraw = scene;
+          terrainScene.controls = controls;
           return;
         }
       } catch (error) {
@@ -2861,7 +2886,7 @@
       }
       disableHereTerrain();
     }
-    host.innerHTML = (scene ? window.GridWildHereSvg.render(scene.world, scene.view) : "") + controls;
+    drawHereSvg(host, scene, controls);
   }
 
   function renderImmersionIcon() {
@@ -3986,6 +4011,30 @@
     if (options.refresh !== false) scheduleRefresh(10);
   }
 
+  let cameraInfo;
+  function updateCameraInfo() {
+    const view = immersiveCamera?.view;
+    if (!window.gridWildCameraInfo?.() || !view || !hereMap3dImmersed) {
+      cameraInfo?.remove();
+      cameraInfo = null;
+      return;
+    }
+    if (!cameraInfo) {
+      cameraInfo = document.createElement("div");
+      cameraInfo.id = "gwCameraInfo";
+      document.body.append(cameraInfo);
+    }
+    const focusRatio = view.targetRatio ?? (immersiveCamera.world.detail.largeFrame ? 0.62 : 0.66);
+    const text = [
+      "Heading " + ((Math.round(view.headingDeg) % 360 + 360) % 360) + "° · Tilt " + view.pitchDeg.toFixed(1) + "°",
+      "Zoom " + hereMap3dZoom.toFixed(2) + "× · Scene " + view.zoom.toFixed(2) + "×",
+      "Base FOV " + view.fovDeg.toFixed(1) + "° · Focus " + Math.round(focusRatio * 100) + "%",
+      (terrainRenderer ? "WebGL" : "SVG") + " · " + (["Standard", "Far", "Horizon"][window.GridWildRenderDistance?.level?.()] || "Standard")
+    ].join("\n");
+    if (cameraInfo.textContent !== text) cameraInfo.textContent = text;
+  }
+  window.addEventListener("gridwild:camerainfo", updateCameraInfo);
+
   function syncHereImmersiveViewport(bounds = null, selectedContext = null, cameraOnly = false) {
     const viewport = ensureImmersiveViewport();
     const active = Boolean(hereMap3dImmersed && bounds);
@@ -3994,6 +4043,8 @@
     document.body.classList.toggle("gw-here-3d-immersed", active);
 
     if (!active) {
+      cameraInfo?.remove();
+      cameraInfo = null;
       window.GridWildOverviewMap?.hideHereView?.();
       discovery?.stop();
       presence?.stop();
@@ -4006,6 +4057,7 @@
       selectedContext = null;
     }
     drawHereViewport3d(viewport, bounds, selectedContext, true, cameraOnly);
+    updateCameraInfo();
     if (interactions && immersiveCamera) feedback?.draw(viewport, immersiveCamera);
   }
 

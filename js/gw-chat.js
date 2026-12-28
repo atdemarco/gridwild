@@ -779,7 +779,7 @@
 
       if (controllers.get(controller.container) !== controller) return false;
       renderMessages(controller, result?.messages || []);
-      if (window.GridWildAlerts?.acknowledge && !document.hidden && result?.messages?.length) {
+      if (!document.hidden && result?.messages?.length) {
         const list = controller.container.querySelector("[data-chat-messages]");
         const rect = list?.getBoundingClientRect();
         if (
@@ -789,13 +789,15 @@
           list.scrollHeight - list.scrollTop - list.clientHeight < 48
         ) {
           const { roomType, roomId } = controller.options;
-          if (roomType === "party" || roomType === "direct")
-            window.GridWildAlerts.acknowledge({
+          if (roomType === "party" || roomType === "direct") {
+            window.GridWildChatCues?.read(controller.myPlayerId, roomType, roomId, result.messages);
+            window.GridWildAlerts?.acknowledge?.({
               owner: controller.myPlayerId,
               since,
               kind: roomType === "party" ? "party_chat" : "direct",
               id: roomId
             });
+          }
         }
       }
       setStatus(controller, "Live");

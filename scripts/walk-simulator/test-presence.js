@@ -1,4 +1,4 @@
-/* global window, document */
+/* global window, document, CustomEvent */
 const assert = require("node:assert/strict");
 
 module.exports = async function checkPresence(page, webgl) {
@@ -60,6 +60,36 @@ module.exports = async function checkPresence(page, webgl) {
   await page.waitForFunction(() => document.querySelectorAll("#gwHereExplorers button svg path").length > 20,
     null, { timeout: 5000 });
   assert.deepEqual(await figures.locator("span").allTextContents(), ["Willow", ""]);
+  await page.evaluate(async () => {
+    const unread = (room_type, room_id, sender_player_id) =>
+      ({room_type,room_id,sender_player_id,message_id:room_id,sender_name:sender_player_id});
+    window.incoming = [unread("direct","dm","Sage"), unread("party","test","Willow")];
+    window.GridWildAPI.getPlayerInteractions = async (seen = []) => {
+      window.incoming = window.incoming.filter(row => !seen.includes(row.message_id));
+      return {unread_chats:window.incoming};
+    };
+    await window.GridWildPlayerInteractions.refresh();
+  });
+  const cues = page.locator("#gwHereExplorers [data-chat-kind]");
+  assert.equal(await cues.count(), 2);
+  assert.equal(await page.locator(".gw-presence-marker [data-chat-kind]").count(), 2);
+  assert.deepEqual(await cues.allTextContents(), ["",""]);
+  await page.evaluate(() => {
+    window.GridWildAPI.getChatMessages = async () => ({messages: [
+      {id:"dm",body:"Hi",sender_player_id:"Sage",created_at:new Date().toISOString()}
+    ]});
+  });
+  await page.locator('#gwHereExplorers [data-chat-kind="direct"]').tap({timeout:4000});
+  await page.locator(".gw-direct-chat-modal").waitFor({timeout:4000});
+  await page.waitForFunction(() => window.incoming.length === 1, null, {timeout:4000});
+  assert.equal(await cues.count(),1);
+  assert.equal(await cues.first().getAttribute("data-chat-kind"),"party");
+  await page.evaluate(async () => {
+    window.GridWildPlayerInteractions.closeDirectChat();
+    window.incoming = [];
+    await window.GridWildPlayerInteractions.refresh();
+  });
+  await cues.first().waitFor({state:"detached",timeout:4000});
   const marker = page.locator("#gwHereExplorers button.is-party");
   const dimensions = () => marker.evaluate(el => ({
     figure: el.querySelector("svg").getBoundingClientRect().width,
@@ -135,5 +165,37 @@ module.exports = async function checkPresence(page, webgl) {
   assert.equal(await figures.count(), 0);
   await page.evaluate(() => window.GridWildHerePanel.setImmersed(false));
   assert.equal(await page.locator("#gwHereExplorers").count(), 0);
+  await page.evaluate(async () => {
+    const api = window.GridWildAPI;
+    api.getNearbyPlayerPresence = async () => ({ presences: [window.partyRow] });
+    await window.GridWildPresence.pollNearby({force:true});
+    const chat = {room_type:"direct",room_id:"willow",sender_player_id:"Willow",message_id:"second"};
+    api.getPlayerInteractions = async (seen = []) => {
+      if (seen.includes("second")) window.receivedRead = true;
+      return {unread_chats:window.receivedRead ? [] : [chat]};
+    };
+    api.getChatMessages = async () => ({messages:[
+      {id:"second",body:"Hello",sender_player_id:"Willow",created_at:new Date().toISOString()}
+    ]});
+    await window.GridWildPlayerInteractions.refresh();
+  });
+  const bubble = page.locator('.gw-presence-marker [data-chat-kind="direct"]');
+  await bubble.tap({timeout:5000});
+  await page.waitForFunction(() => window.receivedRead, null, {timeout:5000});
+  assert.equal(await bubble.count(),0);
+  await page.evaluate(async () => {
+    window.GridWildPlayerInteractions.closeDirectChat();
+    window.GridWildPresence.clearLayer();
+    window.receivedRead = false;
+    await window.GridWildPlayerInteractions.openInbox();
+  });
+  assert.equal(await bubble.count(),0);
+  const reminder = page.locator('[data-gw-unread-chat="direct:willow"]');
+  await reminder.waitFor({timeout:4000});
+  await page.evaluate(async () => {
+    window.receivedRead = true; // read on a different device
+    await window.GridWildPlayerInteractions.refresh();
+  });
+  await reminder.waitFor({state:"detached",timeout:4000});
   console.log({webgl, filtered: true, grouped: true, profiles: true, cleared: true});
 };

@@ -281,12 +281,20 @@
     markerElement?.addEventListener(
       "dblclick",
       (event) => {
+        if (event.target.closest?.(".gw-chat-cues")) return;
         stopPresenceDoubleClick(event);
         openPresencePlayer(presence);
       },
       { capture: true }
     );
   }
+
+  function syncChatCue(marker) {
+    const el = marker.getElement?.();
+    if (el && marker.chatSender)
+      window.GridWildChatCues?.mount(el, [marker.chatSender], el.querySelector(".gw-chat-cues"));
+  }
+  window.addEventListener("gwChatCuesChanged", () => presenceLayer?.eachLayer(syncChatCue));
 
   function renderLayer(presences = []) {
     injectStyles();
@@ -323,6 +331,10 @@
       });
 
       marker.addTo(layer);
+      if (status === "online" && presence.visibility === "visible") {
+        marker.chatSender = { id: presence.player_id };
+        syncChatCue(marker);
+      }
       bindPresenceMarkerDoubleClick(marker, presence);
     });
   }
