@@ -1058,22 +1058,18 @@ window.GridWildHudCompactLegend = (function () {
     const styles = window.GridWildHudLegend?.sampleStyles?.(lens) || [];
     const fogBar = $("gwHudCompactFogBar");
 
-    $("gwHudCompactLegendTitle").textContent = copy.title || lensLabels[lens] || "Overlay";
+    const title = copy.title || lensLabels[lens] || "Overlay";
+    $("gwHudCompactCategoryTitle").textContent = title;
     if (fogBar) fogBar.hidden = !fogIsEnabled();
 
     const categorical = window.GridWildLifeLegend?.paint($("gwHudCompactLegendBar"), {
       lens
     });
-    const categoryTitle = $("gwHudCompactCategoryTitle");
-    if (categoryTitle) {
-      categoryTitle.hidden = !categorical;
-      categoryTitle.textContent = copy.title || lensLabels[lens] || "Overlay";
-    }
     root.setAttribute(
       "aria-label",
       categorical
         ? "Open lens picker. " + $("gwHudCompactLegendBar").getAttribute("aria-label")
-        : "Open lens picker"
+        : "Open lens picker. " + title
     );
     if (!categorical && styles.length >= 3) {
       $("gwHudCompactLegendBar").style.background = window.GridWildHudLegend.gradient(styles);

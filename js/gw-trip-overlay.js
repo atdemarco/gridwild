@@ -13,8 +13,7 @@
     }
     return cell;
   }
-  function perspective({ world, view }) {
-    const { project } = window.GridWildHereSvg.projection(world, view);
+  function perspective({ world, view, project }) {
     const bounds = world.groundBounds || world.renderBounds;
     return (point) => {
       const { x, y } = grid(point);
@@ -36,14 +35,16 @@
   function create(root, pause) {
     const layer = root.querySelector("[data-trail]");
     const info = root.querySelector("[data-info]");
-    const canvas = document.createElement("canvas");
-    canvas.setAttribute("aria-hidden", "true");
-    layer.append(canvas);
-    const ctx = canvas.getContext("2d");
+    const flatTrail = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    flatTrail.setAttribute("aria-hidden", "true");
+    layer.append(flatTrail);
     const markers = new Map();
-    // The 2D replay stays at zoom 17. Only the pixel origin changes as it pans.
-    const pixels = new WeakMap();
+    let pixels = new WeakMap(), pixelZoom;
     function flatMap(map) {
+      if (pixelZoom !== map.getZoom()) {
+        pixelZoom = map.getZoom();
+        pixels = new WeakMap();
+      }
       const offset = map.layerPointToContainerPoint([0, 0]).subtract(map.getPixelOrigin());
       return (point) => {
         let pixel = pixels.get(point);
@@ -178,45 +179,22 @@
     function draw(track, time, current, map, camera) {
       const w = layer.clientWidth,
         h = layer.clientHeight;
-      if (!w || !h) return;
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
-        canvas.width = Math.round(w * ratio);
-        canvas.height = Math.round(h * ratio);
-      }
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      ctx.clearRect(0, 0, w, h);
+      if (!w || !h) return "";
       const project = map ? flatMap(map) : perspective(camera);
       const walker = project(current);
-      ctx.lineJoin = ctx.lineCap = "round";
-      ctx.beginPath();
+      const xy = (p) => p.x.toFixed(1) + " " + p.y.toFixed(1);
+      let route = "", stems = "";
       let previous;
       // Never bridge GPS gaps or draw the rest of the recorded route in advance.
       for (let i = 0; i <= current.index; i++) {
         const point = track.points[i];
         if (point.time > time) break;
         const p = project(point);
-        if (p) {
-          if (previous && !point.broken) ctx.lineTo(p.x, p.y);
-          else ctx.moveTo(p.x, p.y);
-        }
+        if (p) route += (previous && !point.broken ? "L" : "M") + xy(p);
         previous = p;
       }
-      if (walker && previous && !current.gap) ctx.lineTo(walker.x, walker.y);
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = "#39230fdd";
-      ctx.stroke();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "#ffca55";
-      ctx.stroke();
-      if (walker) {
-        ctx.beginPath();
-        ctx.arc(walker.x, walker.y, map ? 9 : 5, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffda72";
-        ctx.fill();
-        ctx.strokeStyle = "#41290d";
-        ctx.stroke();
-      }
+      if (walker && previous && !current.gap && time > track.points[current.index].time)
+        route += "L" + xy(walker);
 
       const groups = [];
       const top = info.offsetTop + info.offsetHeight + 26;
@@ -238,15 +216,7 @@
       const visible = new Set();
       for (const { x, y, anchor, i, items } of groups) {
         visible.add(i);
-        ctx.beginPath();
-        ctx.moveTo(anchor.x, anchor.y);
-        ctx.lineTo(x, y);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "#452d16";
-        ctx.stroke();
-        ctx.lineWidth = 1.4;
-        ctx.strokeStyle = "#ffe68a";
-        ctx.stroke();
+        stems += "M" + xy(anchor) + "L" + xy({ x, y });
         let btn = markers.get(i);
         if (!btn) {
           btn = document.createElement("button");
@@ -278,12 +248,24 @@
           markers.delete(index);
         }
       }
+      // Pins use CSS pixels. In 3D paint their leaders and the track in the
+      // renderer's coordinate space, immediately before it paints the walker.
+      const stroke = (d, width, color) =>
+        d ? `<path d="${d}" stroke-width="${width}" stroke="${color}"/>` : "";
+      const svg = `<g data-layer="replay-trail" fill="none" stroke-linecap="round"
+        stroke-linejoin="round" transform="scale(${map ? 1 : 1 / camera.view.screenScale})">
+        ${stroke(route, 6, "#39230fdd")}${stroke(route, 3, "#ffca55")}
+        ${stroke(stems, 3, "#452d16")}${stroke(stems, 1.4, "#ffe68a")}
+        ${map && walker ? `<circle cx="${walker.x}" cy="${walker.y}" r="9" fill="#ffda72" stroke="#41290d" stroke-width="3"/>` : ""}
+      </g>`;
+      if (map) flatTrail.innerHTML = svg;
+      else return svg;
     }
     function clear() {
       dismiss();
       markers.forEach((btn) => btn.remove());
       markers.clear();
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      flatTrail.replaceChildren();
     }
     return { draw, clear, inspect, photo: (index, url) => photo(markers.get(index), url) };
   }

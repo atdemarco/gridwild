@@ -71,6 +71,72 @@
     };
   }
 
+  // Keep offsets relative to the recorded heading. No gesture can change
+  // the geographic focus, scrub the clock or move the live HUD.
+  function followCamera(root, stage, mode, refresh) {
+    const home = { zoom: 1, pitch: 51, orbit: 0 };
+    const pose = { ...home, mapZoom: 17 };
+    const pointers = new Map();
+    let pending = 0;
+    function update() {
+      if (!pending) pending = requestAnimationFrame(() => {
+        pending = 0;
+        refresh();
+      });
+    }
+    function zoom(steps) {
+      if (mode() === "3d") pose.zoom = clamp(pose.zoom * 2 ** steps, 0.5, 2.65);
+      else {
+        const before = Math.round(pose.mapZoom);
+        pose.mapZoom = clamp(pose.mapZoom + steps, 12, 20);
+        if (Math.round(pose.mapZoom) === before) return;
+      }
+      update();
+    }
+    root.querySelector("[data-home]").onclick = () => {
+      if (mode() === "3d") Object.assign(pose, home);
+      else pose.mapZoom = 17;
+      update();
+    };
+    for (const button of root.querySelectorAll("[data-zoom]"))
+      button.onclick = () => zoom(Number(button.dataset.zoom) * (mode() === "3d" ? 0.32 : 1));
+    stage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const unit = e.deltaMode === 0 ? 1 : e.deltaMode === 1 ? 16 : stage.clientHeight;
+      zoom(clamp(-e.deltaY * unit / 100, -1, 1) * (mode() === "3d" ? 0.25 : 1));
+    }, { passive: false });
+    stage.onpointerdown = (e) => {
+      if (e.button !== 0 || pointers.size >= 2 || e.target.closest("a,button")) return;
+      stage.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, e);
+    };
+    stage.onpointermove = (e) => {
+      const last = pointers.get(e.pointerId);
+      if (!last) return;
+      pointers.set(e.pointerId, e);
+      if (pointers.size === 2) {
+        const other = [...pointers.values()].find((p) => p.pointerId !== e.pointerId);
+        const span = (p) => Math.max(8, Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY));
+        zoom(Math.log2(span(e) / span(last)));
+      } else if (mode() === "3d") {
+        pose.orbit = (pose.orbit + (e.clientX - last.clientX) * 0.45) % 360;
+        pose.pitch = clamp(pose.pitch + (e.clientY - last.clientY) * 0.32, 16, 78);
+        update();
+      }
+    };
+    stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = (e) => {
+      pointers.delete(e.pointerId);
+    };
+    return {
+      pose,
+      cancel() {
+        pointers.clear();
+        cancelAnimationFrame(pending);
+        pending = 0;
+      }
+    };
+  }
+
   function landscape(stage, refresh, fail) {
     const shadow = stage.attachShadow({ mode: "open" });
     shadow.innerHTML =
@@ -101,7 +167,7 @@
     ready().catch(() => {
       if (!closed) fail();
     });
-    function draw(loc, heading, time, weather, playing) {
+    function draw(loc, heading, time, weather, playing, pose, trail) {
       if (!here || closed || !stage.clientWidth || !stage.clientHeight) return;
       if (!center || center.distanceTo(loc) > 64 || Math.abs(epoch - time) > 300000) {
         epoch = time;
@@ -124,18 +190,20 @@
       const pt = window.map.options.crs.project(loc),
         m = window.GridWildGrid.gridSizeM;
       const focus = { ix: pt.x / m, iy: pt.y / m };
+      const headingDeg = (heading + pose.orbit + 720) % 360;
       const view = {
         w,
         h,
         screenScale: scale,
-        headingDeg: heading,
-        pitchDeg: 51,
+        headingDeg,
+        pitchDeg: pose.pitch,
         targetRatio: 0.59,
-        zoom: 1,
+        zoom: pose.zoom,
         fovDeg: (2 * Math.atan(w / 500) * 180) / Math.PI,
         optimizeCamera: true,
         walk: { focus, point: focus, heading, following: true },
-        weather: window.GridWildHereWeatherArt?.plan(weather, heading),
+        replayTrail: (project) => trail({ world, view, project }),
+        weather: window.GridWildHereWeatherArt?.plan(weather, headingDeg),
         breezeMs:
           playing && weather && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
             ? time % 8000
@@ -144,14 +212,13 @@
       if (renderer) {
         try {
           renderer.draw(host, { world, view });
-          return { world, view };
+          return;
         } catch {
           renderer.dispose();
           renderer = null;
         }
       }
       host.innerHTML = window.GridWildHereSvg.render(world, view);
-      return { world, view };
     }
     function ground() {
       if (!world || closed) return;
@@ -179,7 +246,13 @@
     root.innerHTML = `
       <header><strong>▶ REPLAY</strong><select aria-label="Follow walker" data-walker></select>
         <button data-view>2D</button><button data-close aria-label="Close replay">✕</button></header>
-      <main><div data-stage></div><div data-trail></div><div data-info><b></b><span></span></div></main>
+      <main><div data-stage></div><div data-trail></div><div data-info><b></b><span></span></div>
+        <div data-camera role="group" aria-label="Replay camera">
+          <button data-zoom="-1" aria-label="Zoom out">−</button>
+          <button data-home title="Restore original view">Home</button>
+          <button data-zoom="1" aria-label="Zoom in">+</button>
+        </div>
+      </main>
       <footer>
         <button data-caption disabled></button><div data-film></div>
         <div class="gw-trip-time"><time></time><input type="range" min="0" step="1" aria-label="Replay time"></div>
@@ -208,6 +281,7 @@
       map,
       active = -2,
       closed = false;
+    const camera = followCamera(root, stage, () => mode, () => render(active));
     for (const id of tracks.keys()) {
       const member = report.members?.find((m) => m.playerId === id);
       const name =
@@ -246,6 +320,7 @@
       reset();
     }
     function reset() {
+      camera.cancel();
       overlay.clear();
       scene?.close();
       scene = null;
@@ -272,7 +347,7 @@
           boxZoom: false
         });
         const p = position(track.points, time);
-        map.setView([p.lat, p.lng], 17);
+        map.setView([p.lat, p.lng], Math.round(camera.pose.mapZoom));
         const base =
           window.createGridWildOsmBasemapLayer?.({
             targetMap: map,
@@ -282,6 +357,10 @@
         base?.addTo(map);
       }
       get("[data-view]").textContent = mode === "3d" ? "2D" : "3D";
+      stage.dataset.mode = mode;
+      stage.title = mode === "3d"
+        ? "Drag to orbit and tilt · Pinch or scroll to zoom"
+        : "Pinch or scroll to zoom";
       render();
     }
     function render(selected) {
@@ -299,12 +378,13 @@
             .slice(1, 3)
             .join(" · ") || Math.round(sample.tempC) + " °C"
         : "Weather unavailable";
-      let camera;
       if (map) {
-        map.setView(loc, 17, { animate: false });
+        map.setView(loc, Math.round(camera.pose.mapZoom), { animate: false });
+        overlay.draw(track, time, p, map);
       } else {
         try {
-          camera = scene?.draw(loc, p.heading, time, sample, playing);
+          scene?.draw(loc, p.heading, time, sample, playing, camera.pose,
+            (projection) => overlay.draw(track, time, p, null, projection));
         } catch (e) {
           console.warn("Replay switched to 2D", e);
           mode = "2d";
@@ -312,7 +392,6 @@
           return;
         }
       }
-      if (map || camera) overlay.draw(track, time, p, map, camera);
       bar.value = time - start;
       get("time").textContent = clock.format(time);
       const list = track.pictures;
@@ -401,6 +480,7 @@
     window.addEventListener("gwAccountChanged", close);
     root.onclose = () => {
       closed = true;
+      camera.cancel();
       pause();
       overlay.clear();
       resize.disconnect();

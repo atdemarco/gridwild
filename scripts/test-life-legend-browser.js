@@ -65,6 +65,31 @@ async function main() {
       });
       await tab.evaluate("map.invalidateSize();GridWildHudCompactLegend.refresh();true");
       check(
+        `each HUD lens has a single title above the same compact bar at ${width}px`,
+        await tab.evaluate(`(()=>{
+          const state = window.__gwState, saved = state.activeLens;
+          const root = document.getElementById('gwHudCompactLegend');
+          const title = document.getElementById('gwHudCompactCategoryTitle');
+          const bar = document.getElementById('gwHudCompactLegendBar');
+          const cards = [...document.querySelectorAll('.gw-lens-card[data-lens]')];
+          try {
+            return cards.length > 0 && cards.every(card => {
+              state.activeLens = card.dataset.lens;
+              GridWildHudCompactLegend.refresh();
+              const t = title.getBoundingClientRect(), b = bar.getBoundingClientRect();
+              const style = getComputedStyle(root);
+              return !!title.textContent.trim() && t.height > 0 && t.bottom <= b.top &&
+                title.scrollWidth <= title.clientWidth && !bar.querySelector('.gw-hud-compact-bar-label') &&
+                getComputedStyle(bar).height === '23px' && style.paddingTop === '4px' &&
+                style.paddingBottom === '4px';
+            });
+          } finally {
+            state.activeLens = saved;
+            GridWildHudCompactLegend.refresh();
+          }
+        })()`)
+      );
+      check(
         `all six icons fit inside their own color segments at ${width}px`,
         await tab.evaluate(
           "(()=>{const b=document.getElementById('gwHudCompactLegend').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&[...document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment')].every(e=>{const r=e.getBoundingClientRect(),s=e.querySelector('svg').getBoundingClientRect();return s.width>=16&&s.height>=16&&s.left>=r.left&&s.right<=r.right&&s.top>=r.top&&s.bottom<=r.bottom;});})()"
@@ -80,7 +105,7 @@ async function main() {
     check(
       "switching to Explorer restores its continuous colorbar without stray icons",
       await tab.evaluate(
-        "document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment').length===0&&document.getElementById('gwHudCompactCategoryTitle').hidden&&getComputedStyle(document.getElementById('gwHudCompactLegendBar')).backgroundImage.includes('linear-gradient')&&getComputedStyle(document.getElementById('gwHudCompactLegendTitle')).display!=='none'"
+        "document.querySelectorAll('#gwHudCompactLegendBar .gw-life-segment').length===0&&document.getElementById('gwHudCompactCategoryTitle').textContent==='Explorer'&&getComputedStyle(document.getElementById('gwHudCompactLegendBar')).backgroundImage.includes('linear-gradient')"
       )
     );
     await tab.evaluate(
@@ -149,7 +174,7 @@ async function main() {
     check(
       "switching back to Explorer removes month categories and restores its continuous scale",
       await tab.evaluate(
-        "!document.querySelector('#gwHudCompactLegendBar .gw-life-segments')&&!document.getElementById('gwHudCompactLegendBar').classList.contains('gw-month-colorbar')&&document.getElementById('gwHudCompactCategoryTitle').hidden&&getComputedStyle(document.getElementById('gwHudCompactLegendBar')).backgroundImage.includes('linear-gradient')"
+        "!document.querySelector('#gwHudCompactLegendBar .gw-life-segments')&&!document.getElementById('gwHudCompactLegendBar').classList.contains('gw-month-colorbar')&&document.getElementById('gwHudCompactCategoryTitle').textContent==='Explorer'&&getComputedStyle(document.getElementById('gwHudCompactLegendBar')).backgroundImage.includes('linear-gradient')"
       )
     );
     assert.deepEqual(tab.errors, []);

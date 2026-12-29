@@ -2174,6 +2174,7 @@
         ${questMarker}
         ${centerMarker}${inspection}
         ${discovery}
+        ${view.replayTrail?.(project) || ""}
         ${userAvatar}
         <rect x="0" y="0" width="${w}" height="${h}" fill="url(#gwHereViewportVignette)"></rect>
         ${elevationModel.hasElevation ? `<text x="${w - 4}" y="${h - 4}" text-anchor="end" font-size="5.2" fill="rgba(239,230,211,0.34)">${elevationModel.simulated ? "Simulated hills" : elevationModel.detailed ? "Mapzen · USGS et al." : "Copernicus DEM"}</text>` : ""}

@@ -525,8 +525,8 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   display: none;
 }
 
-.gw-hud-legend-compact {
-  padding: 6px;
+.gw-hud-legend.gw-hud-legend-compact {
+  padding: 4px 6px;
 }
 
 .gw-hud-compact-scale {
@@ -545,9 +545,7 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
 }
 
 .gw-hud-compact-lens-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  height: 23px;
 }
 
 .gw-hud-compact-fog-bar {
@@ -585,18 +583,13 @@ html.gw-map-night.gw-heat-contrast-underlay #gwOsmBuildingCanvas {
   text-align: center;
   text-transform: uppercase;
 }
-.gw-hud-category-title[hidden] {
-  display: none;
-}
 .gw-life-colorbar {
   position: relative;
   overflow: hidden;
 }
-.gw-hud-compact-lens-bar.gw-life-colorbar,
 .gw-hud-legend-bar.gw-life-colorbar {
   height: 24px;
 }
-.gw-life-colorbar > .gw-hud-compact-bar-label,
 .gw-hud-legend.is-categorical .gw-hud-legend-labels,
 .gw-hud-legend.is-categorical .gw-hud-legend-chips,
 .gw-life-colorbar + .gw-legend-axislabels {
@@ -3597,17 +3590,27 @@ body.gw-here-3d-immersed :is(.gw-bottomnav, .gw-sheet-card) {
 #gwTripReplay [data-walker] { flex:1; }
 #gwTripReplay main { position:relative; background:#c6cec6; overflow:hidden; }
 #gwTripReplay [data-stage], #gwTripReplay [data-stage]>div { position:absolute; inset:0; }
+#gwTripReplay [data-stage] { touch-action:none; isolation:isolate; }
+#gwTripReplay [data-stage][data-mode="3d"] { cursor:grab; }
+#gwTripReplay [data-stage][data-mode="3d"]:active { cursor:grabbing; }
+#gwTripReplay [data-camera] {
+  position:absolute; top:10px; right:10px; z-index:1000; display:flex; gap:3px;
+}
+#gwTripReplay [data-camera] button { height:44px; padding:0 7px; background:#291f15f5; }
+#gwTripReplay [data-camera] [data-zoom] { width:44px; font-size:22px; }
 #gwTripReplay [data-info] {
-  position:absolute; top:10px; left:10px; max-width:85%; pointer-events:none;
+  position:absolute; top:10px; left:10px; max-width:calc(100% - 190px); pointer-events:none;
+  box-sizing:border-box;
   z-index:1000; background:#211910e6; border-radius:12px; padding:7px 11px;
 }
+#gwTripReplay [data-info] b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #gwTripReplay [data-info] span { display:block; font-size:12px; color:#fff4db; }
 #gwTripReplay [data-caption] {
   display:block; width:100%; height:26px; font-size:13px; text-align:left; overflow:hidden;
   text-overflow:ellipsis; white-space:nowrap; padding:0 4px; background:none; border:0; opacity:1;
 }
 #gwTripReplay [data-trail] { position:absolute; inset:0; z-index:950; pointer-events:none; overflow:hidden; }
-#gwTripReplay [data-trail] canvas { position:absolute; inset:0; width:100%; height:100%; }
+#gwTripReplay [data-trail] > svg { position:absolute; inset:0; width:100%; height:100%; }
 #gwTripReplay .gw-trip-pin {
   position:absolute; top:0; left:0; width:44px; height:44px; border:2px solid #ffda83;
   background:#2d2116; padding:2px; box-shadow:0 0 0 1.5px #362513,0 3px 7px #24150675;

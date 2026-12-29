@@ -49,8 +49,8 @@ const origin = "https://www.gridwild.com";
         for (const player_id of ["guest", "host"])
           route.push({
             player_id,
-            lat: 38.91 + i / 10000,
-            lng: player_id === "host" ? -77.04 : -77.03,
+            lat: 38.91 + Math.min(i, 4) / 10000,
+            lng: (player_id === "host" ? -77.04 : -77.03) + Math.max(i - 4, 0) / 10000,
             created_at: at(i * 10)
           });
       const report = (window.fixture = {
@@ -105,28 +105,23 @@ const origin = "https://www.gridwild.com";
     assert.match(await d.innerText(), /Weather unavailable/);
     assert.equal(await d.locator("[data-film] button").count(), 3);
     const pins = d.locator(".gw-trip-pin");
-    const trailPixels = () =>
-      d.locator("[data-trail] canvas").evaluate((canvas) => {
-        const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4)
-          if (data[i] === 255 && data[i + 1] === 202 && data[i + 2] === 85) count++;
-        return count;
-      });
+    const trail = d.locator('[data-layer="replay-trail"]');
+    const trailLength = () => trail.evaluate((g) => g.querySelector("path")?.getTotalLength() || 0);
     const scrub = (ms) =>
       d.locator("input").evaluate((bar, value) => {
         bar.value = value;
         bar.dispatchEvent(new Event("input"));
       }, ms);
     assert.equal(await pins.count(), 0);
-    assert.equal(await trailPixels(), 0);
+    assert.equal(await trailLength(), 0);
     await d.locator("[data-next]").click();
     assert.equal(await d.locator("input").inputValue(), "12000");
     await pins.locator("img").waitFor({ state: "visible" });
-    assert((await trailPixels()) > 0);
+    assert((await trailLength()) > 0);
+    assert(await trail.evaluate((g) => g.nextElementSibling?.getAttribute("aria-label") === "Avatar in viewport"));
     await scrub(0);
     assert.equal(await pins.count(), 0);
-    assert.equal(await trailPixels(), 0);
+    assert.equal(await trailLength(), 0);
     await scrub(12000);
     await page.evaluate(() =>
       Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true })
@@ -142,19 +137,76 @@ const origin = "https://www.gridwild.com";
     assert.equal(await d.locator("input").inputValue(), "12000");
     if (process.env.REPLAY_PREVIEW)
       await page.screenshot({ path: process.env.REPLAY_PREVIEW + "-3d.png" });
+    const avatar = d.locator('[aria-label="Avatar in viewport"]');
+    const pose = () => avatar.evaluate((el) => {
+      const m = el.transform.baseVal.consolidate().matrix;
+      return { x: m.e, y: m.f, scale: m.a, yaw: el.dataset.yaw };
+    });
+    const settle = () => page.evaluate(() =>
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const home = d.locator("[data-home]");
+    const touch = await page.context().newCDPSession(page);
+    const pinch = async () => {
+      const send = (type, xs) => touch.send("Input.dispatchTouchEvent", {
+        type, touchPoints: xs.map((x, id) => ({ id, x, y: 260 }))
+      });
+      await send("touchStart", [150, 240]);
+      await send("touchMove", [105, 285]);
+      await send("touchEnd", []);
+      await settle();
+    };
+    const original = await pose();
+    await pinch();
+    assert((await pose()).scale > original.scale, "pinch zooms in 3D");
+    await page.mouse.move(30, 255);
+    await page.mouse.down();
+    await page.mouse.move(350, 290, {steps: 4});
+    await page.mouse.up();
+    await settle();
+    const turned = await pose();
+    assert.notEqual(turned.yaw, original.yaw);
+    assert.equal(turned.x, original.x);
+    // The feet are projected just above the terrain, so pitch can shift them a fraction of a pixel.
+    assert(Math.abs(turned.y - original.y) < 1);
+    await scrub(54000);
+    assert.deepEqual(await pose(), turned, "same relative angle around a turn in the route");
+    if (process.env.REPLAY_PREVIEW)
+      await page.screenshot({ path: process.env.REPLAY_PREVIEW + "-orbit.png" });
+    await home.click();
+    await settle();
+    assert.deepEqual(await pose(), original);
+    assert.equal(await d.locator("input").inputValue(), "54000");
+    await scrub(12000);
     await d.locator("[data-film] button").nth(1).click();
     assert.match(await d.innerText(), /Rain/);
     await d.locator("[data-view]").click();
     await d.locator(".leaflet-container").waitFor();
     await pins.getByText("2").waitFor();
+    const flatLength = await trailLength();
+    const center = () => trail.locator("circle").evaluate((el) => [el.cx.baseVal.value,el.cy.baseVal.value]);
+    const before = await center();
+    await pinch();
+    assert((await trailLength()) > flatLength * 1.8, "pinch reprojects the 2D route");
+    assert.deepEqual(await center(), before);
+    await page.mouse.move(145, 265);
+    await page.mouse.wheel(0, 100);
+    await settle();
+    assert.equal(await trailLength(), flatLength);
+    await d.locator('[data-zoom="-1"]').click();
+    await settle();
+    assert((await trailLength()) < flatLength);
+    await home.click();
+    await settle();
+    assert.equal(await trailLength(), flatLength);
+    assert.equal(await d.locator("input").inputValue(), "22000");
     await pins.first().click();
     await detail.locator(".gw-trip-choice").first().click();
     assert.match(await detail.innerText(), /no linked iNaturalist/);
     await detail.locator("button").first().click();
-    assert((await trailPixels()) > 0);
+    assert((await trailLength()) > 0);
     await scrub(0);
     assert.equal(await pins.count(), 0);
-    assert.equal(await trailPixels(), 0);
+    assert.equal(await trailLength(), 0);
     await scrub(12000);
     await page.evaluate(() => {
       window.Capacitor = {
@@ -171,8 +223,19 @@ const origin = "https://www.gridwild.com";
     await scrub(22000);
     if (process.env.REPLAY_PREVIEW)
       await page.screenshot({ path: process.env.REPLAY_PREVIEW + "-2d.png" });
+    await d.locator("[data-view]").click();
+    await avatar.waitFor();
+    await d.locator('[data-rate]').selectOption("1");
     await d.locator("[data-play]").click();
     await page.waitForFunction(() => +gwTripReplay.querySelector("input").value > 22000);
+    await d.locator('[data-zoom="1"]').click();
+    await settle();
+    assert((await pose()).scale > original.scale);
+    await home.click();
+    await settle();
+    assert.deepEqual(await pose(), original);
+    assert.match(await d.locator("[data-play]").innerText(), /Pause/);
+    console.log("Anchored pinch, orbit through a turn, wheel zoom, trail layering and Home during playback passed.");
     await d.locator("[data-walker]").selectOption("guest");
     assert.equal(await pins.count(), 0);
     assert.equal(await d.locator("[data-film] button").count(), 0);
@@ -189,7 +252,7 @@ const origin = "https://www.gridwild.com";
     await scrub(5000);
     assert.match(await d.innerText(), /GPS gap/);
     await scrub(10000);
-    assert.equal(await trailPixels(), 0, "do not draw across an interrupted GPS track");
+    assert.equal(await trailLength(), 0, "do not draw across an interrupted GPS track");
     await d.locator("[data-close]").click();
     await d.waitFor({ state: "detached" });
     console.log(
