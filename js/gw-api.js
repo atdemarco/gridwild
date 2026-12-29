@@ -570,7 +570,8 @@ window.GridWildAPI = {
   async getDraftObservationMirrors(options = {}) {
     return postFunction("get-draft-observations", {
       player_id: this.getPlayerId(),
-      offset: options.offset || 0
+      offset: options.offset || 0,
+      receipt_ids: options.receipt_ids
     });
   },
 
@@ -581,11 +582,12 @@ window.GridWildAPI = {
     });
   },
 
-  async deleteDraftObservationMirror(draftId, remoteUpdatedAt) {
+  async deleteDraftObservationMirror(draftId, remoteUpdatedAt, receipt) {
     return postFunction("delete-draft-observation", {
       player_id: this.getPlayerId(),
       draft_id: draftId,
-      remote_updated_at: remoteUpdatedAt
+      remote_updated_at: remoteUpdatedAt,
+      receipt
     });
   },
   async draftPhotoBackup(payload) {

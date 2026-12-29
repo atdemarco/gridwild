@@ -552,6 +552,10 @@
     };
     for (const id of inatBatchIds) {
       const draft = byId.get(id);
+      if (!draft && window.GridWildDraftStorage?.hasUploadReceipt?.(id)) {
+        counts.uploaded++;
+        continue;
+      }
       if (!draft) return "";
       const status = jobs.get(id)?.status;
       if (draft.status === "uploaded" || status === "completed") counts.uploaded++;
@@ -774,7 +778,7 @@
     const jobs = window.GridWildObservationOutbox?.getJobs() || [];
     if (opener) {
       opener.onclick = openDrafts;
-      opener.textContent = `Open drafts (${drafts.length}) · ${jobs.length} in outbox`;
+      opener.textContent = `Open drafts (${drafts.length}) · ${jobs.filter(job => job.status !== "completed").length} in outbox`;
     }
     if (!el) return;
     const byDraft = new Map(jobs.map((job) => [job.draftId, job]));
@@ -978,6 +982,7 @@
       selectedINatDrafts.clear();
       inatBatchIds = [];
       inatBatchProgress = "";
+      renderRecentINatList();
     });
 
     window.addEventListener("gwDraftObservationsChanged", () => {
@@ -993,6 +998,7 @@
       renderRecentINatList();
     });
     window.addEventListener("gwRecentINatUpdated", renderRecentINatList);
+    window.addEventListener("gwRecentUploadsUpdated", renderRecentINatList);
   }
 
   if (!window.__gwQuestEvidenceListenerBound) {
@@ -1013,6 +1019,7 @@
     if (!el) return;
 
     const obs = window.GridWildTripFinds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
+    window.GridWildTripFinds?.ensureUploads?.(obs.slice(0, recentLimit));
 
     if (!obs.length) {
       el.innerHTML = `<div class="gw-muted">No recent observations loaded yet.</div>`;
@@ -1038,7 +1045,11 @@
             data-genus="${escapeHtmlLocal(genus)}"
             style="cursor:${genus ? "pointer" : "default"};"
           >
-            ${renderObservationPhotoSlot(o, "recent")}
+            <a href="https://www.inaturalist.org/observations/${encodeURIComponent(o.id)}"
+               target="_blank" rel="noopener noreferrer" class="gw-recent-inat-link"
+               aria-label="View ${escapeHtmlLocal(displayName)} on iNaturalist" title="View on iNaturalist">
+              ${renderObservationPhotoSlot(o, "recent")}
+            </a>
 
             <span style="min-width:0;flex:1 1 0;">
               <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
@@ -1046,7 +1057,7 @@
               </span>
 
               <span class="gw-muted" style="font-size:11px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${escapeHtmlLocal(sci || (o.localCopy ? "Submitted to iNaturalist" : "no scientific name"))} · ${escapeHtmlLocal(o.observed_on || "unknown date")} ${o.accuracy != null ? "· ±" + Math.round(o.accuracy) + "m" : ""}
+                ${escapeHtmlLocal(sci || (o.awaitingINat ? "Uploaded" : "iNaturalist"))} · ${escapeHtmlLocal(o.observed_on || "unknown date")} ${o.accuracy != null ? "· ±" + Math.round(o.accuracy) + "m" : ""}
               </span>
             </span>
 
@@ -1073,11 +1084,6 @@
               </span>
             </span>
           </div>
-          ${o.localCopy ? `<details><summary class="gw-muted">Saved copy</summary>
-            <a class="gw-mini-btn" href="https://www.inaturalist.org/observations/${encodeURIComponent(o.id)}" target="_blank" rel="noopener">View iNaturalist</a>
-            <button class="gw-mini-btn" data-draft-edit="${escapeHtmlLocal(o.localCopy)}">Open copy</button>
-            ${o.localConflict ? `<button class="gw-mini-btn" data-draft-keep-both="${escapeHtmlLocal(o.localCopy)}">Keep both</button>` : ""}
-            <button class="gw-mini-btn" data-draft-delete="${escapeHtmlLocal(o.localCopy)}">Delete copy</button></details>` : ""}
         `;
         })
         .join("")}
@@ -1103,14 +1109,13 @@
     </div>
   `;
 
-    bindDraftStorageControls(el);
-
     el.querySelector("[data-more-recent]")?.addEventListener("click", () => {
       recentLimit += 30;
       renderRecentINatList();
     });
     el.querySelectorAll(".gw-genus-open-row").forEach((row) => {
-      row.addEventListener("click", () => {
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("a,button")) return;
         const genus = row.dataset.genus || "";
         if (!genus) return;
         window.GridWildGenusCodex?.open?.(genus);

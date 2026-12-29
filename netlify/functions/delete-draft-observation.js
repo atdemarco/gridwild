@@ -21,6 +21,23 @@ exports.handler = async function (event) {
       .maybeSingle();
     if (existing.error) throw existing.error;
     let row = existing.data;
+    // The same deletion marker prevents stale restores and links trip finds to
+    // verified observations. Never copy draft text, GPS or media into this link.
+    const receipt = body.receipt;
+    if (receipt && (receipt.gridwildPlayerId !== playerId ||
+        !/^[1-9]\d*$/.test(String(receipt.inatObservationId)) ||
+        !/^[1-9]\d*$/.test(String(receipt.inatUserId)) ||
+        !Number.isFinite(Date.parse(receipt.uploadedAt))))
+      return reply(400, { error: "Invalid upload receipt." });
+    if (receipt && row?.handoff?.inatObservationId &&
+        String(row.handoff.inatObservationId) !== String(receipt.inatObservationId))
+      return reply(409, { error: "The account draft has a different iNaturalist observation." });
+    const link = receipt ? {
+      inatObservationId: String(receipt.inatObservationId),
+      inatUserId: String(receipt.inatUserId),
+      uploadedAt: new Date(receipt.uploadedAt).toISOString()
+    } : row?.metadata?.cleanupComplete ? row.handoff : {};
+    const observed = receipt?.observedAt || row?.observed_at;
     if (row && row.status !== "deleted" && body.remote_updated_at !== row.updated_at)
       return reply(409, {
         error: "The account draft changed elsewhere. Its copy and photos have been kept."
@@ -69,22 +86,20 @@ exports.handler = async function (event) {
           error: "Private photo cleanup is pending. It will retry after reconnection."
         });
     }
-    // Retain an opaque marker so stale devices cannot recreate this ID.
+    // Keep the storage paths until removal succeeds, so an interrupted delete can retry.
     const cleared = await supabase
       .from(TABLE)
       .update({
         status: "deleted",
         notes: "",
+        captive_cultivated: null,
         location: null,
         suggested_id: null,
-        observed_at: null,
-        handoff: {},
+        observed_at: link?.inatObservationId && Number.isFinite(Date.parse(observed))
+          ? new Date(observed).toISOString() : null,
+        handoff: link,
         primary_photo_id: null,
-        photos: (row.photos || []).map((photo) => ({
-          id: photo.id,
-          contentSha256: photo.contentSha256,
-          backup: photo.backup
-        })),
+        photos: [],
         metadata: { deletedAt: new Date().toISOString(), cleanupComplete: true }
       })
       .eq("player_id", playerId)

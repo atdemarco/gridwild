@@ -21,7 +21,8 @@
     const drafts = coverage
       ? window.GridWildDraftStorage?.uploadedLocations?.()
       : window.GridWildDraftObservations?.loadDrafts?.();
-    const owned = (drafts || []).filter(
+    const links = window.GridWildDraftStorage?.uploadReceipts?.() || [];
+    const owned = [...(drafts || []), ...links].filter(
       (d) =>
         /^[1-9][0-9]*$/.test(String(d.handoff?.inatObservationId || "")) &&
         d.handoff.gridwildPlayerId === who.playerId &&
@@ -140,24 +141,24 @@
           searchError = error;
         }
         if (request !== generation || !sameOwner(who)) return [];
-        for (const raw of data?.results || []) {
+        const uploadIds = new Set(uploadedDrafts(who).map(d => String(d.handoff.inatObservationId)));
+        const uploaded = [];
+        function collect(raw) {
           const obs = normalize(raw, who);
-          if (obs) next.set(obs.id, obs);
+          if (!obs) return;
+          next.set(obs.id, obs);
+          if (uploadIds.has(obs.id)) uploaded.push(raw);
         }
+        for (const raw of data?.results || []) collect(raw);
         // Receipt IDs recover uploads even before they appear in the recent search index.
-        const missing = [
-          ...new Set(uploadedDrafts(who).map((d) => String(d.handoff.inatObservationId)))
-        ].filter((id) => !next.has(id));
+        const missing = [...uploadIds].filter((id) => !next.has(id));
         for (let i = 0; i < missing.length; i += 50) {
           try {
             const details = await read(
               `https://api.inaturalist.org/v1/observations/${missing.slice(i, i + 50).join(",")}`
             );
             if (request !== generation || !sameOwner(who)) return [];
-            for (const raw of details?.results || []) {
-              const obs = normalize(raw, who);
-              if (obs) next.set(obs.id, obs);
-            }
+            for (const raw of details?.results || []) collect(raw);
           } catch (error) {
             searchError ||= error;
           }
@@ -165,6 +166,7 @@
         if (request !== generation || !sameOwner(who)) return [];
         cacheOwner = key(who);
         observations = next;
+        window.GridWildTripFinds?.acceptUploads?.(uploaded);
         state = {
           loading: false,
           error: searchError

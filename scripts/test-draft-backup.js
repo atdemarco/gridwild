@@ -46,6 +46,10 @@ function database() {
         filters.push([field, value, true]);
         return api;
       },
+      in(field, values) {
+        filters.push([field, values]);
+        return api;
+      },
       update(value) {
         action = "update";
         values = value;
@@ -77,7 +81,7 @@ function database() {
         }
         const selected = [...rows.entries()].filter(([, row]) =>
           filters.every(([field, value, inverse]) =>
-            inverse ? row[field] !== value : row[field] === value
+            Array.isArray(value) ? value.includes(row[field]) : inverse ? row[field] !== value : row[field] === value
           )
         );
         if (action === "update")
@@ -354,6 +358,26 @@ if (require.main === module) {
         .status,
       409
     );
+  });
+  test("upload cleanup removes private photos, preserving just the trip link across retries", async () => {
+    const fixture = database(), row = fixture.seed(), run = handler("delete-draft-observation.js", fixture);
+    const path = photoPath(account, "draft-1", "photo-1", sha256, "image/png");
+    row.photos[0].backup = {path, sha256, mimeType:"image/png", byteLength:3};
+    fixture.files.set(path, Buffer.from("abc"));
+    const receipt = {gridwildPlayerId:account, inatObservationId:515, inatUserId:12,
+      uploadedAt:"2026-12-06T12:00:00.000Z", observedAt:"2026-12-06T11:00:00.000Z", notes:"private"};
+    const payload = {draft_id:"draft-1", remote_updated_at:row.updated_at, receipt};
+    assert.equal((await run({...payload,receipt:{...receipt,gridwildPlayerId:"other"}})).status,400);
+    assert(fixture.files.has(path));
+    assert.equal((await run(payload)).status,200);
+    assert.equal((await run({draft_id:"draft-1"})).status,200);
+    const deleted = fixture.rows.get(`${account}/draft-1`);
+    assert(!fixture.files.has(path));
+    assert.deepEqual(deleted.photos,[]);
+    assert.equal(deleted.notes,"");
+    assert.equal(deleted.location,null);
+    assert.equal(deleted.observed_at,receipt.observedAt);
+    assert.deepEqual(deleted.handoff,{inatObservationId:"515",inatUserId:"12",uploadedAt:receipt.uploadedAt});
   });
   test("failed photo deletion retains references for retry and blocks stale draft resurrection", async () => {
     const fixture = database(),

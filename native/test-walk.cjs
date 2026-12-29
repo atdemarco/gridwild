@@ -434,7 +434,23 @@ const origin = "https://www.gridwild.com";
     assert.equal(await boxes.count(),0);
     assert.equal(await page.locator("#gwUploadSelectedINat").count(),0);
     assert.equal(await page.locator(".gw-draft-obs-row").count(),0);
-    assert.equal(await page.locator("#gwRecentINatList [data-draft-edit]").count(),5);
+    await page.waitForFunction(()=>GridWildDraftStorage.uploadReceipts().length===5);
+    assert.equal(await progress.textContent(),"4 of 4 uploaded to iNaturalist");
+    assert.equal(await page.locator("#gwRecentINatList [data-draft-edit]").count(),0);
+    assert.equal(await page.locator("#gwRecentINatList .gw-recent-inat-link").count(),5);
+    assert.doesNotMatch(await page.locator("#gwRecentINatList").textContent(),/saved copy/i);
+    await page.evaluate(async()=>{
+      const store=GridWildDraftStorage;
+      await store.retry();
+      if(store.get("fixture") || store.uploadReceipts().length!==5 ||
+        JSON.stringify(store.uploadReceipts()).includes("base64")) throw Error("Uploaded draft retained");
+      if(GridWildTripFinds.resolve([{draftId:"fixture"}])[0].inatObservationId!=="55")
+        throw Error("Missing trip receipt");
+      GridWildTripFinds.acceptUploads([{id:55,user:{id:123},observed_on:"2026-12-06",
+        taxon:{name:"Quercus alba",preferred_common_name:"White oak"},photos:[]}]);
+    });
+    assert.match(await page.locator("#gwRecentINatList").textContent(),/White oak/i);
+    assert.equal(await page.locator('#gwRecentINatList a[href$="/observations/55"]').count(),1);
     await page.locator("#gwDraftPopup header button").click();
     console.log("Four submitted drafts advanced through queued, partial, paused and completed without reloading");
     const acknowledgements=await page.evaluate(async()=>{

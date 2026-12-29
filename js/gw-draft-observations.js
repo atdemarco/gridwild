@@ -317,7 +317,7 @@
         };
         const saved = await storage.put(next);
         window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
-        if (options.mirror !== false) {
+        if (options.mirror !== false && !storage.confirmedUpload?.(saved)) {
           const native = window.GridWildDraftBackup?.native;
           if (native) await native.queue(saved.id);
           else scheduleServerMirror();
@@ -561,19 +561,64 @@
     return upsertDraft(draft);
   }
 
-  function deleteDraft(draftId) {
+  function deleteDraft(draftId, { retire = false, synced, revision } = {}) {
     if (storage)
       return (async () => {
+        const scope = storage.owner();
         await ready();
+        if (scope !== storage.owner()) return;
         const draft = getDraft(draftId);
-        if (draft) await storage.remove(draftId, draft._storageRevision);
+        if (draft) await storage.remove(draftId, revision ?? draft._storageRevision, retire, synced);
+        if (scope !== storage.owner()) return;
         if (draft) await window.GridWildDraftBackup?.native?.remove(draftId);
+        if (scope !== storage.owner()) return;
         await window.GridWildEditorRecovery?.forgetDeleted?.(draftId).catch(() => {});
-        scheduleServerMirror();
+        if (!retire && !synced) scheduleServerMirror();
         window.dispatchEvent(new CustomEvent("gwDraftObservationsChanged"));
       })();
     saveDrafts(loadDrafts().filter((d) => d.id !== draftId));
     deleteServerMirror(draftId);
+  }
+
+  // Both the web uploader and Android write the final draft before the outbox
+  // finishes. Recheck the stored revision and outbox together inside remove().
+  let cleanupTimer, cleaning = false;
+  async function retireUploads() {
+    if (cleaning) return;
+    cleaning = true;
+    const scope = storage.owner();
+    let changed = false;
+    try {
+      for (const row of storage.displayRows()) {
+        if (scope !== storage.owner()) break;
+        if (!storage.confirmedUpload(row)) continue;
+        const job = window.GridWildObservationOutbox?.getJob(row.id);
+        if (job && (job.status !== "completed" || job.nativeBusy)) continue;
+        if (window.GridWildEditorRecovery?.has(row.id)) continue;
+        try {
+          await deleteDraft(row.id, { retire: true });
+          changed = true;
+        } catch (error) {
+          console.warn("Keeping upload until cleanup can finish", error.message);
+        }
+      }
+    } finally {
+      cleaning = false;
+      if (changed && scope === storage.owner()) window.GridWildDraftBackup?.schedule();
+    }
+  }
+  if (storage?.confirmedUpload) {
+    const schedule = () => {
+      if (cleanupTimer) return;
+      cleanupTimer = window.setTimeout(() => {
+        cleanupTimer = null;
+        retireUploads().catch(error => console.warn("Upload cleanup deferred", error.message));
+      }, 350);
+    };
+    window.addEventListener("gwDraftStorageChanged", schedule);
+    window.addEventListener("gwEditorRecoveryChanged", schedule);
+    window.addEventListener("gwObservationOutboxChanged", schedule);
+    schedule();
   }
 
   function removePhoto(draftId, photoId) {

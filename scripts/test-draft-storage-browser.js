@@ -35,7 +35,7 @@ if(fixtureAccount!=='device')localStorage.setItem('gwAccount',JSON.stringify({pl
 window.GridWildAccount={getAccount:()=>JSON.parse(localStorage.getItem('gwAccount')||'null'),isSignedIn:()=>fixtureAccount!=='device'&&!pauseCloud,renderAccountCardHtml:()=>''};
 const actualFetch=window.fetch.bind(window);window.fetch=(address,options)=>{if(new URL(address,location.href).origin!==location.origin)throw Error('External fixture requests are disabled');return actualFetch(address,options);};
 window.fixtureCall=async(name,body={})=>{const response=await fetch('/.netlify/functions/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,player_id:fixtureAccount,session_token:'session:'+fixtureAccount})});const result=await response.json();if(!response.ok){const error=new Error(result.error);error.status=response.status;throw error;}return result;};
-window.GridWildAPI={getPlayerId:()=>fixtureAccount,getSessionToken:()=> 'session:'+fixtureAccount,getDraftObservationMirrors:(options={})=>fixtureCall('get-draft-observations',options),upsertDraftObservationMirrors:drafts=>fixtureCall('upsert-draft-observations',{drafts}),deleteDraftObservationMirror:(id,at)=>fixtureCall('delete-draft-observation',{draft_id:id,remote_updated_at:at}),draftPhotoBackup:payload=>fixtureCall('draft-photo',payload)};
+window.GridWildAPI={getPlayerId:()=>fixtureAccount,getSessionToken:()=> 'session:'+fixtureAccount,getDraftObservationMirrors:(options={})=>fixtureCall('get-draft-observations',options),upsertDraftObservationMirrors:drafts=>fixtureCall('upsert-draft-observations',{drafts}),deleteDraftObservationMirror:(id,at,receipt)=>fixtureCall('delete-draft-observation',{draft_id:id,remote_updated_at:at,receipt}),draftPhotoBackup:payload=>fixtureCall('draft-photo',payload)};
 window.GridWildINatAuth={refresh:async()=>({user:{id:42,login:'fixture'}}),getUser:()=>({id:42}),getUsername:()=> 'fixture',isConnected:()=>true};window.GridWildQuests={openQuestConfirmDialog:async()=>true};window.showGridWildToast=message=>window.lastToast=message;
 window.makeDraft=id=>{const canvas=document.createElement('canvas');canvas.width=200;canvas.height=200;const c=canvas.getContext('2d');c.fillStyle='#4c7752';c.fillRect(0,0,200,200);const dataUrl=canvas.toDataURL('image/png');return {id,status:'draft',editorSavedAt:new Date().toISOString(),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),observedAt:new Date().toISOString(),notes:'Original field note',location:{lat:38.9,lng:-77,accuracyMeters:8},suggestedId:{kingdom:'Unknown'},captiveCultivated:'unsure',primaryPhotoId:'photo-1',photos:[{id:'photo-1',name:'leaf.png',dataUrl},{id:'photo-2',name:'detail.png',dataUrl}],handoff:{status:'not_sent'}};};
 if(new URLSearchParams(location.search).has('legacy')&&!localStorage.getItem('fixture-seeded')){const guest=makeDraft('legacy-guest'),other=makeDraft('other-account');other.handoff.gridwildPlayerId='account-b';localStorage.setItem('gw_draft_observations_v1',JSON.stringify([guest,other]));localStorage.setItem('fixture-original-image',guest.photos[0].dataUrl);localStorage.setItem('fixture-seeded','true');}
@@ -348,6 +348,8 @@ async function runDraftStorageChecks() {
         mobile: true
       });
       await active.evaluate("initGridWildMobilePanels();true");
+      await waitFor(active, '!!document.getElementById("gwOpenDrafts")?.onclick');
+      await active.evaluate("document.getElementById('gwOpenDrafts').click();true");
       await waitFor(active, "!!document.querySelector('[data-draft-backup-now]')");
       for (const selector of ["[data-draft-backup-now]", "[data-draft-delete]"]) {
         const accessible = await active.evaluate(
@@ -542,8 +544,12 @@ async function runDraftStorageChecks() {
     await active.evaluate(
       `pauseCloud=true;window.uploadFixture=makeDraft('receipt-fixture');uploadFixture.location={lat:38.9,lng:-77,accuracyMeters:8,source:'gps',confirmed:true};GridWildDraftObservations.upsertDraft(uploadFixture)`
     );
+    await active.evaluate("pauseCloud=false;GridWildDraftBackup.sync()");
+    await second.evaluate("pauseCloud=false;GridWildDraftBackup.hydrate({force:true})");
+    check("Another phone has the private copy before submission",
+      await second.evaluate("!!GridWildDraftObservations.getDraft('receipt-fixture')"));
     await active.evaluate(
-      `window.inatCalls=[];GridWildINatAuth.getAPIToken=async()=> 'fixture-token';GridWildINatAuth.apiFetch=async(url,options)=>{inatCalls.push(url);const latest=GridWildDraftObservations.getDraft('receipt-fixture');latest.serverMirror={...latest.serverMirror,lastError:null};await GridWildDraftObservations.upsertDraft(latest,{preserveUpdatedAt:true,mirror:false});if(url.includes('observation_photos')&&inatCalls.length===3)throw Error('Fixture interrupted photo');return new Response(JSON.stringify({id:url.includes('observation_photos')?600+inatCalls.length:501}),{status:200});};GridWildDraftObservations.uploadToINaturalist('receipt-fixture').catch(error=>error.message)`
+      `pauseCloud=true;window.inatCalls=[];GridWildINatAuth.getAPIToken=async()=> 'fixture-token';GridWildINatAuth.apiFetch=async(url,options)=>{inatCalls.push(url);const latest=GridWildDraftObservations.getDraft('receipt-fixture');latest.serverMirror={...latest.serverMirror,lastError:null};await GridWildDraftObservations.upsertDraft(latest,{preserveUpdatedAt:true,mirror:false});if(url.includes('observation_photos')&&inatCalls.length===3)throw Error('Fixture interrupted photo');return new Response(JSON.stringify({id:url.includes('observation_photos')?600+inatCalls.length:501}),{status:200});};GridWildDraftObservations.uploadToINaturalist('receipt-fixture').catch(error=>error.message)`
     );
     check(
       "Background backup acknowledgements cannot block durable partial upload receipts",
@@ -552,12 +558,29 @@ async function runDraftStorageChecks() {
       )
     );
     await active.evaluate("GridWildDraftObservations.uploadToINaturalist('receipt-fixture')");
+    await waitFor(active, "GridWildDraftStorage.hasUploadReceipt('receipt-fixture')");
     check(
       "Retry resumes only the remaining photo after a durable partial upload",
       await active.evaluate(
-        "inatCalls.length===4&&GridWildDraftObservations.getDraft('receipt-fixture').status==='uploaded'"
+        "inatCalls.length===4&&!GridWildDraftObservations.getDraft('receipt-fixture')"
       )
     );
+    await active.evaluate(`(async()=>{
+      pauseCloud=false;
+      const api=GridWildAPI, get=api.getDraftObservationMirrors;
+      api.getDraftObservationMirrors=async options=>({...await get(options),uploadCleanup:false});
+      await GridWildDraftBackup.sync();
+      api.getDraftObservationMirrors=get;
+    })()`);
+    check("An older server cannot discard the trip link during rollout",
+      fixture.rows.get("account-a/receipt-fixture")?.status !== "deleted");
+    await active.evaluate("GridWildDraftBackup.sync()");
+    const removed = fixture.rows.get("account-a/receipt-fixture");
+    check("Cleanup removed private photos and saved the trip link",
+      removed?.status === "deleted" && !removed.photos.length && removed.handoff.inatObservationId === "501");
+    await second.evaluate("GridWildDraftBackup.hydrate({force:true})");
+    check("An unchanged account copy becomes an observation link on the other phone",
+      await second.evaluate("!GridWildDraftStorage.get('receipt-fixture') && GridWildDraftStorage.hasUploadReceipt('receipt-fixture')"));
     assert.deepEqual(active.errors, []);
     assert.deepEqual(second.errors, []);
     second.socket.close();

@@ -366,8 +366,8 @@
 
   function normalizeObs(obs, options = {}) {
     const includePhotos = options.includePhotos !== false;
-    const coords = getObservationCoords(obs);
-    if (!coords) return null;
+    const coords = options.displayOnly && !isOpenObservation(obs) ? null : getObservationCoords(obs);
+    if (!coords && !options.displayOnly) return null;
 
     const taxon = obs?.taxon || {};
     const scientificName = taxon.name || "";
@@ -380,9 +380,9 @@
 
     return {
       id: obs.id,
-      lat: coords.lat,
-      lng: coords.lng,
-      accuracy: Number(obs.positional_accuracy),
+      lat: coords?.lat ?? null,
+      lng: coords?.lng ?? null,
+      accuracy: coords && obs.positional_accuracy != null ? Number(obs.positional_accuracy) : null,
       hasPhoto: Array.isArray(obs.photos) ? obs.photos.length > 0 : undefined,
       surveyOrder: window.GridWildSurveyRules?.orders.find(order =>
         window.GridWildSurveyRules.taxonMatches({taxon: order}, taxon)
@@ -478,9 +478,9 @@
     return sortObservationsNewestFirst(merged);
   }
 
-  async function fetchObservationPhotoBatch(ids) {
+  async function fetchObservationBatch(ids) {
     const cleaned = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
-    if (!cleaned.length) return new Map();
+    if (!cleaned.length) return [];
 
     const url = new URL("https://api.inaturalist.org/v1/observations");
     url.searchParams.set("id", cleaned.join(","));
@@ -488,12 +488,16 @@
 
     const resp = await fetch(url.toString());
     if (!resp.ok) {
-      throw new Error(`iNaturalist thumbnail request failed: HTTP ${resp.status}`);
+      throw new Error(`iNaturalist observation request failed: HTTP ${resp.status}`);
     }
 
     const data = await resp.json();
+    return Array.isArray(data?.results) ? data.results : [];
+  }
+
+  async function fetchObservationPhotoBatch(ids) {
+    const results = await fetchObservationBatch(ids);
     const photoById = new Map();
-    const results = Array.isArray(data?.results) ? data.results : [];
 
     for (const obs of results) {
       const id = String(obs?.id || "");
@@ -1116,6 +1120,10 @@
     getRecentObservations,
     ensureObservationPhotos,
     fetchObservationPhotoBatch,
+    fetchObservationBatch,
+    // Displaying a confirmed upload must not relax the precision or privacy
+    // criteria for fog, survey progress or map coverage.
+    forDisplay: raw => normalizeObs(raw, { displayOnly: true }),
     applyRecentObservationsToFog,
     ready: () => storeReadyPromise.then(currentCache),
     getCache: currentCache

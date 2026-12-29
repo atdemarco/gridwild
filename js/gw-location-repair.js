@@ -38,10 +38,13 @@
     const who = player();
     const sources = rows || window.GridWildDraftStorage?.displayRows?.() || store().loadDrafts();
     let before, after;
-    for (const d of sources) {
+    // Verified photo uploads still bracket a missing fix after their draft
+    // images have been discarded. Only use the original device GPS reading.
+    const links = window.GridWildDraftStorage?.uploadReceipts?.() || [];
+    for (const d of [...sources, ...links]) {
       if (
         d.id === draft.id ||
-        !d.photos?.length ||
+        (!d.photos?.length && !window.GridWildDraftStorage?.hasUploadReceipt?.(d.id)) ||
         d.editorSavedAt === null ||
         (d.handoff?.gridwildPlayerId && d.handoff.gridwildPlayerId !== who) ||
         d.location?.source !== "gps"

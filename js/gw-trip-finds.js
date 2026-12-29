@@ -1,6 +1,75 @@
 // Join display copies only. Never serialize a local image into a Wildlist or report.
 (function () {
   const publicPhotos = new Map();
+  // Only fill gaps in the normal recent cache. An upload may be outside its
+  // seven-day window, lack coordinates, or still be waiting for indexing.
+  const receipts = new Map();
+  const attempts = new Map();
+  let ownerKey, timer, generation = 0;
+  function owner() {
+    const player = window.GridWildAPI?.getPlayerId?.();
+    const user = window.GridWildINatAuth?.getUser?.()?.id;
+    return player && user ? player + "/" + user : "";
+  }
+  function reset() {
+    generation++;
+    clearTimeout(timer);
+    timer = null;
+    receipts.clear();
+    attempts.clear();
+    ownerKey = owner();
+  }
+  function acceptUploads(rows) {
+    if (ownerKey !== owner()) reset();
+    if (!ownerKey || !rows.length) return;
+    const user = window.GridWildINatAuth.getUser().id;
+    let changed = false;
+    for (const raw of rows) {
+      const id = String(raw.id);
+      if (String(raw.user?.id) !== String(user)) continue;
+      const obs = window.GridWildRecentINat?.forDisplay?.(raw);
+      if (!obs) continue;
+      receipts.set(id, obs);
+      changed = true;
+    }
+    if (changed) window.dispatchEvent(new CustomEvent("gwRecentUploadsUpdated"));
+  }
+  // Give the existing quest evidence lookup first chance to supply details.
+  // On cold start or a missed receipt, fetch visible gaps together, once plus
+  // one delayed retry. No background polling or GridWild server requests.
+  function ensureUploads(visible) {
+    if (ownerKey !== owner()) reset();
+    clearTimeout(timer);
+    if (!ownerKey || window.navigator?.onLine === false) return;
+    const missing = visible.filter(o => o.awaitingINat && !receipts.has(String(o.id)));
+    const ids = missing.map(o => String(o.id)).filter(id => !attempts.has(id));
+    const retry = !ids.length;
+    if (retry) ids.push(...missing.map(o => String(o.id)).filter(id => attempts.get(id) === 1));
+    if (!ids.length) return;
+    const token = generation;
+    timer = setTimeout(async () => {
+      const current = () => token === generation && ownerKey === owner();
+      if (!current() || window.navigator?.onLine === false) return;
+      const batch = ids.filter(id => !receipts.has(id)).slice(0, 50);
+      if (!batch.length) return;
+      for (const id of batch) attempts.set(id, 2);
+      try {
+        const rows = await window.GridWildRecentINat.fetchObservationBatch(batch);
+        if (current()) acceptUploads(rows.filter(row => batch.includes(String(row.id))));
+      } catch {
+        // Keep the confirmed iNaturalist link during network or indexing delays.
+      }
+      if (!current()) return;
+      if (!retry) for (const id of batch) if (!receipts.has(id)) attempts.set(id, 1);
+      ensureUploads(visible);
+    }, retry ? 12000 : 1500);
+  }
+  window.addEventListener("gwAccountChanged", reset);
+  window.addEventListener("gwINatDisconnected", reset);
+  window.addEventListener("online", () => {
+    attempts.clear();
+    window.dispatchEvent(new CustomEvent("gwRecentUploadsUpdated"));
+  });
   function located(o) {
     return [o?.lat, o?.lng].every(
       (v, i) => v != null && String(v).trim() && Math.abs(Number(v)) <= (i ? 180 : 90)
@@ -15,26 +84,31 @@
     ).filter((d) => !d.handoff?.gridwildPlayerId || d.handoff.gridwildPlayerId === me);
   }
   function recent() {
+    if (ownerKey !== owner()) reset();
+    const user = window.GridWildINatAuth?.getUser?.()?.id;
     const records = new Map(
       (window.GridWildRecentINat?.getRecentObservations?.() || []).map((o) => [String(o.id), o])
     );
-    for (const d of drafts()) {
-      const id = d.handoff?.inatObservationId;
-      if (d.status !== "uploaded" || !id) continue;
+    const links = window.GridWildDraftStorage?.uploadReceipts?.() || [];
+    const player = window.GridWildAPI?.getPlayerId?.();
+    for (const d of [...links, ...drafts().filter(row => row.status === "uploaded")]) {
+      if (!player || d.handoff?.gridwildPlayerId !== player) continue;
+      if (!user && window.navigator?.onLine !== false) continue;
+      const id = String(d.handoff?.inatObservationId || "");
+      if (!/^[1-9]\d*$/.test(id) || records.has(id)) continue;
+      if (user && d.handoff.inatUserId && String(d.handoff.inatUserId) !== String(user)) continue;
+      if (receipts.has(id)) {
+        records.set(id, receipts.get(id));
+        continue;
+      }
       const time = d.observedAt || d.createdAt;
-      const point = located(d.location) ? d.location : {};
-      records.set(String(id), {
+      records.set(id, {
         id,
+        taxon: "iNaturalist #" + id,
         time_observed_at: time,
         observed_on: time?.slice(0, 10),
-        lat: point.lat ?? null,
-        lng: point.lng ?? null,
-        accuracy: point.accuracyMeters,
         uri: "https://www.inaturalist.org/observations/" + id,
-        ...records.get(String(id)),
-        localCopy: d.id,
-        localConflict: d.localConflict,
-        preview: photo(d)
+        awaitingINat: true
       });
     }
     return [...records.values()].sort(
@@ -49,7 +123,8 @@
   }
   function resolve(rows) {
     const me = window.GridWildAPI?.getPlayerId?.();
-    const local = new Map(drafts().map((d) => [d.id, d]));
+    const links = window.GridWildDraftStorage?.uploadReceipts?.() || [];
+    const local = new Map([...drafts(), ...links].map((d) => [d.id, d]));
     const seen = new Set();
     const copies = rows.map((o) => {
       const draft = o.draftId || o.source_observation_id;
@@ -106,5 +181,5 @@
       } // Offline reports retain their local previews.
     }
   }
-  window.GridWildTripFinds = { located, recent, resolve, hydrate, photo };
+  window.GridWildTripFinds = { located, recent, resolve, hydrate, photo, acceptUploads, ensureUploads };
 })();

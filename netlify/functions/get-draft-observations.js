@@ -20,6 +20,23 @@ exports.handler = async function (event) {
       sessionToken: body.session_token
     });
 
+    // A second device may still hold a previously synced version. Only
+    // disclose completed links for this account and those specific drafts.
+    if (Array.isArray(body.receipt_ids)) {
+      const ids = body.receipt_ids.filter(id => typeof id === "string" && id.length <= 180).slice(0, 30);
+      const {data, error} = await supabase.from(TABLE)
+        .select("client_draft_id,client_updated_at,observed_at,handoff,metadata")
+        .eq("player_id", playerId).eq("status", "deleted").in("client_draft_id", ids);
+      if (error) throw error;
+      const receipts = data.filter(r => r.metadata?.cleanupComplete && r.handoff?.inatObservationId)
+        .map(r => ({
+          id: r.client_draft_id, clientUpdatedAt: r.client_updated_at, observedAt: r.observed_at,
+          gridwildPlayerId: playerId, inatObservationId: r.handoff.inatObservationId,
+          inatUserId: r.handoff.inatUserId, uploadedAt: r.handoff.uploadedAt
+        }));
+      return {statusCode: 200, headers, body: JSON.stringify({receipts})};
+    }
+
     const { data, error } = await supabase
       .from(TABLE)
       .select("*")
@@ -55,6 +72,7 @@ exports.handler = async function (event) {
       headers,
       body: JSON.stringify({
         drafts,
+        uploadCleanup: true,
         hasMore: (data || []).length === 20 || drafts.length < (data || []).length,
         nextOffset: offset + drafts.length
       })

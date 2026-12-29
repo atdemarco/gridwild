@@ -27,6 +27,7 @@
   }
   function backupStatus(draft) {
     if (!draft) return { label: "Loading drafts…", pending: false };
+    if (storage.confirmedUpload?.(draft)) return { label: "Uploaded to iNaturalist", pending: false };
     if (draft.serverMirror?.conflict)
       return {
         label: "Account copy changed — keep both versions to resolve",
@@ -152,12 +153,14 @@
       serverMirror: { ...remote.serverMirror, lastError: null, conflict: false }
     };
   }
+  let uploadCleanup = false;
   async function cloudRows(who) {
     const rows = new Map();
     let offset = 0;
     for (;;) {
       const result = await window.GridWildAPI.getDraftObservationMirrors({ offset });
       assertActor(who);
+      uploadCleanup = result?.uploadCleanup === true;
       if (result?.unavailable)
         throw new Error("Account draft backup is unavailable. Your local drafts have been kept.");
       for (const draft of result?.drafts || []) rows.set(draft.id, draft);
@@ -184,6 +187,9 @@
     state.deletionConflicts = 0;
     for (const tombstone of await storage.deletions()) {
       assertActor(who);
+      // Older servers clear the trip link along with the draft. Leave this
+      // request queued until the account endpoint supports upload receipts.
+      if (tombstone.receipt && !uploadCleanup) continue;
       const remote = rows.find((row) => row.id === tombstone.draftId);
       if (
         remote &&
@@ -193,9 +199,16 @@
         state.deletionConflicts++;
         continue;
       }
+      if (tombstone.receipt && remote?.handoff?.inatObservationId &&
+          String(tombstone.receipt.inatObservationId) !== String(remote.handoff.inatObservationId)) {
+        state.error = "An account copy has a different iNaturalist link. It has been kept.";
+        state.deletionConflicts++;
+        continue;
+      }
       const result = await window.GridWildAPI.deleteDraftObservationMirror(
         tombstone.draftId,
-        remote?.serverMirror?.remoteUpdatedAt || tombstone.remoteUpdatedAt
+        remote?.serverMirror?.remoteUpdatedAt || tombstone.remoteUpdatedAt,
+        tombstone.receipt && { ...tombstone.receipt, observedAt: tombstone.observedAt }
       );
       if (result?.unavailable) throw new Error("Account draft cleanup is temporarily unavailable.");
       assertActor(who);
@@ -251,14 +264,30 @@
       }
     }
     const available = new Set(rows.map((row) => row.id));
-    for (const local of drafts().loadDrafts()) {
-      if (
+    const missing = drafts().loadDrafts().filter(local =>
         !available.has(local.id) &&
         !native?.busy(local.id) &&
         !deleted.has(local.id) &&
+        !storage.confirmedUpload?.(local) &&
+        !window.GridWildObservationOutbox?.isPending(local.id) &&
         local.serverMirror?.remoteUpdatedAt &&
         !local.serverMirror?.conflict
-      )
+    );
+    for (let i = 0; i < missing.length; i += 30) {
+      const batch = missing.slice(i, i + 30);
+      const {receipts = []} = uploadCleanup ? await window.GridWildAPI.getDraftObservationMirrors({
+        receipt_ids: batch.map(d => d.id)
+      }) : {};
+      assertActor(who);
+      for (const local of batch) {
+        const link = receipts.find(r => r.id === local.id);
+        if (link && !local.handoff?.inatObservationId &&
+            sameTime(local.updatedAt, local.serverMirror.clientUpdatedAt) &&
+            sameTime(local.updatedAt, link.clientUpdatedAt) &&
+            !window.GridWildEditorRecovery?.has(local.id)) {
+          await drafts().deleteDraft(local.id, { synced: link, revision: local._storageRevision });
+          continue;
+        }
         await saveSync(
           {
             ...local,
@@ -271,6 +300,7 @@
           },
           who
         );
+      }
     }
     assertActor(who);
     hydratedOwner = who;
@@ -378,6 +408,7 @@
         await processDeletions(rows, who);
         for (const draft of drafts().loadDrafts()) {
           assertActor(who);
+          if (storage.confirmedUpload?.(draft)) continue;
           try {
             await syncOne(draft.id, who);
           } catch (error) {
@@ -406,7 +437,8 @@
       } finally {
         state.running = false;
         notify();
-        const pendingDeletions = who === actor() ? (await storage.deletions()).length : 0;
+        const pendingDeletions = who === actor()
+          ? (await storage.deletions()).filter(row => uploadCleanup || !row.receipt).length : 0;
         if (
           who === actor() &&
           eligible() &&

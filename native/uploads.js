@@ -123,12 +123,16 @@ window.GridWildNativeUploads = function ({load,change,getJob,signature,drafts,si
     const changes={native:true,nativeReady:true,nativeBusy:!!row.busy,status:row.status,
       error:row.error||"",uncertain:!!row.uncertain,observationId:row.observationId||null};
     if(complete) changes.completedAt=new Date(row.completedAt).toISOString();
+    if(complete) changes.nativeBusy=true; // Keep the job until Android releases its staged photos.
     if(Object.keys(changes).some(k=>job[k]!==changes[k])) await update(job,changes);
     if(complete && owner()===job.playerId) {
       if(announce) window.dispatchEvent(new CustomEvent("gwINatObservationUploaded",{detail:{
         draftId:job.draftId,observationId:String(row.observationId),inatUserId:job.inatUserId,playerId:job.playerId
       }}));
-      if(!row.busy) await send(job,"forget");
+      if(!row.busy) {
+        await send(job,"forget");
+        await update(job,{nativeBusy:false});
+      }
     }
   }
   async function run(focus,action) {
@@ -150,6 +154,7 @@ window.GridWildNativeUploads = function ({load,change,getJob,signature,drafts,si
       let row=list.rows.find(r=>r.id===job.id);
       if(job.status==="completed") {
         if(row?.status==="completed" && !row.busy) await send(job,"forget");
+        if(job.nativeBusy && !row?.busy) await update(job,{nativeBusy:false});
         continue;
       }
       const op=focus? action:null;

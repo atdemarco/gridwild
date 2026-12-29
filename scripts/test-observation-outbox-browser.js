@@ -118,6 +118,8 @@ harness.configure({
         mobile: true
       });
       await tab.evaluate("initGridWildMobilePanels();true");
+      await harness.waitFor(tab, '!!document.getElementById("gwOpenDrafts")?.onclick');
+      await tab.evaluate("document.getElementById('gwOpenDrafts').click();true");
       await harness.waitFor(
         tab,
         '!!document.querySelector(\'[data-draft-id="outbox-field"] [data-outbox-action="remove"]\')'
@@ -172,7 +174,7 @@ harness.configure({
     );
     await harness.waitFor(
       tab,
-      'GridWildObservationOutbox.getJob("outbox-field")?.status==="completed"'
+      'GridWildDraftStorage.hasUploadReceipt("outbox-field")'
     );
     check(
       "Restart recovers an interrupted submission without creating another observation",
@@ -185,9 +187,9 @@ harness.configure({
       calls.filter((row) => row.kind === "photo").length === 3 && calls[2].uuid === calls[3].uuid
     );
     check(
-      "The completed outbox displays the iNaturalist receipt",
+      "The completed outbox keeps a durable observation link without a saved copy",
       await tab.evaluate(
-        'GridWildObservationOutbox.status("outbox-field").label==="Submitted to iNaturalist"&&GridWildDraftObservations.getDraft("outbox-field").status==="uploaded"'
+        'GridWildDraftStorage.uploadReceipts().some(r=>r.id==="outbox-field"&&r.handoff.inatObservationId===501&&!r.photos&&!r.notes)'
       )
     );
     check(
@@ -196,14 +198,29 @@ harness.configure({
         'GridWildDraftObservations.getDraft("save-only").status==="draft"&&!GridWildObservationOutbox.getJob("save-only")'
       )
     );
-    await tab.evaluate('GridWildDraftObservations.deleteDraft("outbox-field")');
     await tab.evaluate("GridWildObservationOutbox.load()");
     check(
-      "Deleting a completed draft also removes its local submission history",
+      "A confirmed upload automatically removes the draft and finished job",
       await tab.evaluate(
         '!GridWildDraftObservations.getDraft("outbox-field")&&!GridWildObservationOutbox.getJob("outbox-field")'
       )
     );
+    await tab.evaluate(`(async()=>{
+      for (const id of ["historical","incomplete","wrong-account","conflict"]) {
+        const draft=makeDraft(id);
+        draft.status="uploaded";
+        draft.handoff={gridwildPlayerId:id==="wrong-account"?"other":fixtureAccount,
+          inatUserId:42,inatObservationId:700,status:"uploaded",uploadedAt:new Date().toISOString(),
+          uploadedPhotoIds:Object.fromEntries(draft.photos.map((p,i)=>[p.id,901+i]))};
+        if(id==="incomplete") delete draft.handoff.uploadedPhotoIds[draft.photos[0].id];
+        if(id==="conflict") draft.serverMirror={conflict:true};
+        await GridWildDraftObservations.upsertDraft(draft,{mirror:false});
+      }
+    })()`);
+    await harness.waitFor(tab,'GridWildDraftStorage.hasUploadReceipt("historical")');
+    check("Old confirmed uploads retire, incomplete, conflicting or other-account drafts stay",
+      await tab.evaluate(`!GridWildDraftStorage.get("historical") &&
+        ["incomplete","wrong-account","conflict"].every(id=>GridWildDraftStorage.get(id)?.photos[0]?.dataUrl)`));
     await tab.evaluate(
       `fixtureHoldUploads=true;localStorage.setItem('fixtureHoldUploads','1');window.cancelled=makeDraft('remove-me');cancelled.location.source='gps';GridWildDraftObservations.upsertDraft(cancelled)`
     );

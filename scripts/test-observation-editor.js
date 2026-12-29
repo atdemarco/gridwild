@@ -722,6 +722,16 @@ function repairHarness() {
   return {app,repair,target,rows,iso};
 }
 
+test("A completed upload can still bracket a location repair without keeping its photo",()=>{
+  const {app,repair,target,rows}=repairHarness();
+  const [after,,before]=rows;
+  app.window.GridWildDraftStorage={
+    uploadReceipts:()=>[{id:after.id,observedAt:after.observedAt,location:after.location}],
+    hasUploadReceipt:id=>id===after.id
+  };
+  assert.ok(repair.neighbors(target,[before]));
+});
+
 test("Repair requires two recent independent GPS photos from this player",()=>{
   const {repair,target,rows,iso}=repairHarness();
   const [after,,before]=rows;

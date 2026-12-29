@@ -17,6 +17,7 @@
     readyPromise,
     loadedOwner = null,
     cache = new Map(),
+    receipts = new Map(),
     serial = Promise.resolve();
   const state = {
     loading: true,
@@ -226,6 +227,7 @@
   }
   async function reload(scope) {
     if (state.mode === "legacy") {
+      receipts = new Map(JSON.parse(localStorage.getItem(metaKey(scope, "receipts")) || "[]"));
       const rows = legacyRows();
       state.guestDrafts = rows.filter((row) => legacyOwner(row) === "device").length;
       if (scope === owner())
@@ -240,18 +242,20 @@
       return;
     }
     const db = await openDb(),
-      tx = db.transaction(["drafts", "photos"], "readonly"),
+      tx = db.transaction(["drafts", "photos", "meta"], "readonly"),
       completion = done(tx);
     const index = tx.objectStore("drafts").index("owner");
     const rowsPromise = request(index.getAll(scope)),
       guestPromise = request(index.count("device"));
     const photoPromise = request(tx.objectStore("photos").index("owner").getAll(scope));
-    const [rows, guests, blobs] = await Promise.all([rowsPromise, guestPromise, photoPromise]);
+    const links = request(tx.objectStore("meta").index("owner").getAll("receipts:" + scope));
+    const [rows, guests, blobs, uploads] = await Promise.all([rowsPromise, guestPromise, photoPromise, links]);
     await completion;
     const photos = new Map(blobs.map((item) => [item.key, item.blob]));
     const drafts = await Promise.all(rows.map((row) => decoded(row, photos)));
     if (scope !== owner()) return;
     cache = new Map(drafts.map((draft) => [draft.id, draft]));
+    receipts = new Map(uploads.map(row => [row.value.id, row.value]));
     state.guestDrafts = guests;
     state.photoRecoveryNeeded = drafts.reduce(
       (sum, draft) => sum + (draft.photos || []).filter((photo) => photo.localPhotoMissing).length,
@@ -263,6 +267,7 @@
     if (readyPromise && scope === loadedOwner) return readyPromise;
     loadedOwner = scope;
     cache = new Map();
+    receipts = new Map();
     state.loading = true;
     state.error = "";
     readyPromise = enqueue(async () => {
@@ -435,16 +440,55 @@
       return clone(saved);
     });
   }
-  async function remove(id, revision) {
+  // A receipt is a link to an observation, never a recoverable draft. Keep
+  // the existing location fallback for offline personal coverage on this device.
+  function confirmedUpload(draft) {
+    const h = draft?.handoff;
+    const valid = value => /^[1-9]\d*$/.test(String(value ?? ""));
+    return draft?.status === "uploaded" && h?.status === "uploaded" &&
+      !!h.gridwildPlayerId && owner() === "player:" + h.gridwildPlayerId &&
+      valid(h.inatUserId) && valid(h.inatObservationId) && !!Date.parse(h.uploadedAt) &&
+      !draft.serverMirror?.conflict && !draft.localConflict &&
+      (draft.photos || []).every(p => valid(h.uploadedPhotoIds?.[p.id])) &&
+      Object.values(h.uploadedPhotoIds || {}).some(valid);
+  }
+  function uploadLink(draft) {
+    const { gridwildPlayerId, inatUserId, inatObservationId, uploadedAt } = draft.handoff;
+    const { lat, lng, accuracyMeters, source, recordedAt } = draft.location || {};
+    return {
+      id: draft.id, observedAt: draft.observedAt || draft.createdAt,
+      handoff: { gridwildPlayerId, inatUserId, inatObservationId, uploadedAt },
+      location: { lat, lng, accuracyMeters, source, recordedAt }
+    };
+  }
+  async function remove(id, revision, retire = false, synced) {
     const scope = owner();
     await ready();
     assertOwner(scope);
     return enqueue(async () => {
       assertOwner(scope);
+      let receipt;
+      const check = draft => {
+        if (synced) {
+          if (synced.id !== id || "player:" + synced.gridwildPlayerId !== scope ||
+              !/^[1-9]\d*$/.test(synced.inatObservationId) || !/^[1-9]\d*$/.test(synced.inatUserId) ||
+              !Date.parse(synced.uploadedAt) || draft.handoff?.inatObservationId ||
+              draft.serverMirror?.conflict || Date.parse(synced.clientUpdatedAt) !== Date.parse(draft.updatedAt))
+            throw conflict();
+          receipt = uploadLink({...draft, observedAt: synced.observedAt, handoff: synced});
+          return;
+        }
+        if (!retire) return;
+        if (!confirmedUpload(draft)) throw conflict();
+        receipt = uploadLink(draft);
+      };
       if (state.mode === "legacy") {
+        const current = legacyRows().find(row => row.id === id && legacyOwner(row) === scope);
+        if ((retire || synced) && (current?._storageRevision || 1) !== revision) throw conflict();
+        check(current);
         const pending = JSON.parse(
           localStorage.getItem(metaKey(scope, "observation-outbox")) || "null"
-        )?.jobs?.some((job) => job.draftId === id && job.status !== "completed");
+        )?.jobs?.some((job) => job.draftId === id && (job.status !== "completed" || job.nativeBusy));
         if (pending)
           throw new Error("Remove this observation from the outbox before deleting its draft.");
         const outboxKey = metaKey(scope, "observation-outbox"),
@@ -453,12 +497,15 @@
           outbox.jobs = outbox.jobs.filter((job) => job.draftId !== id);
           localStorage.setItem(outboxKey, JSON.stringify(outbox));
         }
-        localStorage.setItem(
-          LEGACY_KEY,
-          JSON.stringify(
-            legacyRows().filter((row) => !(row.id === id && legacyOwner(row) === scope))
-          )
-        );
+        if (receipt) {
+          localStorage.setItem(metaKey(scope, "receipts"), JSON.stringify([...new Map(receipts).set(id, receipt)]));
+          if (!synced) localStorage.setItem(metaKey(scope, "delete:" + id), JSON.stringify({
+            draftId: id, clientUpdatedAt: current.updatedAt, receipt: receipt.handoff, observedAt: receipt.observedAt
+          }));
+        }
+        localStorage.setItem(LEGACY_KEY, JSON.stringify(
+          legacyRows().filter((row) => !(row.id === id && legacyOwner(row) === scope))
+        ));
       } else {
         const db = await openDb(),
           tx = db.transaction(["drafts", "photos", "meta"], "readwrite"),
@@ -471,7 +518,7 @@
             try {
               if (
                 outbox.result?.value?.jobs?.some(
-                  (job) => job.draftId === id && job.status !== "completed"
+                  (job) => job.draftId === id && (job.status !== "completed" || job.nativeBusy)
                 )
               ) {
                 failure = new Error(
@@ -487,6 +534,12 @@
                 tx.abort();
                 return;
               }
+              check(row.draft);
+              // Commit the link, backup cleanup request and removal of all local
+              // photo blobs in the same transaction, including on cold-start cleanup.
+              if (receipt) tx.objectStore("meta").put({
+                key: "receipt:" + row.key, owner: "receipts:" + scope, value: receipt
+              });
               if (outbox.result)
                 tx.objectStore("meta").put({
                   ...outbox.result,
@@ -495,13 +548,14 @@
                     jobs: outbox.result.value.jobs.filter((job) => job.draftId !== id)
                   }
                 });
-              if (row.draft.editorSavedAt !== null || row.draft.handoff?.inatObservationId)
+              if (!synced && (row.draft.editorSavedAt !== null || row.draft.handoff?.inatObservationId))
                 tx.objectStore("meta").put({
                   key: `delete:${row.key}`,
                   owner: scope,
                   draftId: id,
                   remoteUpdatedAt: row.draft.serverMirror?.remoteUpdatedAt || null,
                   clientUpdatedAt: row.draft.updatedAt,
+                  ...(receipt ? {receipt: receipt.handoff, observedAt: receipt.observedAt} : {}),
                   deletedAt: new Date().toISOString()
                 });
               for (const photo of row.draft.photos || [])
@@ -519,7 +573,10 @@
           throw failure || error;
         }
       }
-      if (scope === owner()) cache.delete(id);
+      if (scope === owner()) {
+        cache.delete(id);
+        if (receipt) receipts.set(id, receipt);
+      }
       window.dispatchEvent(
         new CustomEvent("gwDraftMetaChanged", { detail: { name: "observation-outbox" } })
       );
@@ -536,7 +593,9 @@
   }
   async function deletions() {
     await ready();
-    if (state.mode === "legacy") return [];
+    if (state.mode === "legacy") return [...receipts.keys()].map(id =>
+      JSON.parse(localStorage.getItem(metaKey(owner(), "delete:" + id)) || "null")
+    ).filter(Boolean);
     const db = await openDb(),
       tx = db.transaction("meta", "readonly"),
       completion = done(tx);
@@ -546,7 +605,7 @@
   }
   async function finishDeletion(id) {
     await ready();
-    if (state.mode === "legacy") return;
+    if (state.mode === "legacy") return localStorage.removeItem(metaKey(owner(), "delete:" + id));
     const db = await openDb(),
       tx = db.transaction("meta", "readwrite"),
       completion = done(tx);
@@ -720,6 +779,9 @@
     fieldLocations,
     photoLocation,
     uploadedLocations,
+    confirmedUpload,
+    uploadReceipts: () => loadedOwner === owner() ? [...receipts.values()] : [],
+    hasUploadReceipt: id => loadedOwner === owner() && receipts.has(id),
     // Read-only display data. Share immutable image strings, never clone full originals.
     displayRows: () => loadedOwner !== owner() ? [] : [...cache.values()].map(d => ({
       id:d.id, createdAt:d.createdAt, observedAt:d.observedAt, editorSavedAt:d.editorSavedAt, status:d.status,
