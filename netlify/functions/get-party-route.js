@@ -1,4 +1,5 @@
 const { readWeather } = require("./_party-weather");
+const { readPartyRoute } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { requirePartyAccess } = require("./_party-access");
@@ -14,14 +15,7 @@ exports.handler = async function (event) {
     if (!party_id) throw new Error("party_id is required");
     await requirePartyAccess(supabase, { partyId: party_id, playerId: player_id });
 
-    const { data, error } = await supabase
-      .from("party_route_points")
-      .select("*")
-      .eq("party_id", party_id)
-      .order("created_at", { ascending: true })
-      .limit(5000);
-
-    if (error) throw error;
+    const data = await readPartyRoute(supabase, party_id);
 
     return {
       statusCode: 200,

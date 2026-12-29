@@ -1,4 +1,4 @@
-const { resolveFinds, coordinate, routeDistanceMeters } = require("./_trip-finds");
+const { resolveFinds, readPartyEvidence } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { applyPartyTimingToRows } = require("./_party-duration");
@@ -59,15 +59,10 @@ exports.handler = async function (event) {
 
     const historyIds = historyParties.map((p) => p.id);
 
-    const [evidenceResult, memberCountResult, routeResult, eventResult] = await Promise.all([
-      supabase.from("party_evidence").select("party_id, player_id, draft_id, status").in("party_id", historyIds),
+    // Each finished party already carries its distance, including late batches.
+    const [evidenceResult, memberCountResult, eventResult] = await Promise.all([
+      readPartyEvidence(supabase, historyIds, "party_id, player_id, draft_id, status"),
       supabase.from("party_members").select("party_id").in("party_id", historyIds),
-      supabase
-        .from("party_route_points")
-        .select("party_id, player_id, lat, lng, created_at")
-        .in("party_id", historyIds)
-        .order("created_at", { ascending: true })
-        .limit(5000),
       supabase
         .from("party_events")
         .select("party_id, payload, created_at")
@@ -75,9 +70,7 @@ exports.handler = async function (event) {
         .order("created_at", { ascending: true })
     ]);
 
-    if (evidenceResult.error) throw evidenceResult.error;
     if (memberCountResult.error) throw memberCountResult.error;
-    if (routeResult.error) throw routeResult.error;
     if (eventResult.error) throw eventResult.error;
 
     const statsByParty = new Map(
@@ -87,13 +80,12 @@ exports.handler = async function (event) {
           progress: 0,
           excluded: 0,
           memberCount: 0,
-          route: [],
           events: []
         }
       ])
     );
 
-    for (const row of await resolveFinds(supabase, evidenceResult.data || [])) {
+    for (const row of await resolveFinds(supabase, evidenceResult)) {
       const stats = statsByParty.get(row.party_id);
       if (!stats) continue;
       if (row.status === "excluded") stats.excluded += 1;
@@ -103,14 +95,6 @@ exports.handler = async function (event) {
     for (const row of memberCountResult.data || []) {
       const stats = statsByParty.get(row.party_id);
       if (stats) stats.memberCount += 1;
-    }
-
-    for (const row of routeResult.data || []) {
-      const stats = statsByParty.get(row.party_id);
-      const lat = coordinate(row.lat, 90);
-      const lng = coordinate(row.lng, 180);
-      if (!stats || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      stats.route.push({ lat, lng, player_id: row.player_id });
     }
 
     for (const row of eventResult.data || []) {
@@ -130,7 +114,6 @@ exports.handler = async function (event) {
           member_count: Number(stats.memberCount || 0),
           progress: Number(stats.progress || 0),
           excluded_count: Number(stats.excluded || 0),
-          route_distance_meters: routeDistanceMeters(stats.route || []),
           linked_quest_id: getQuestIdFromEvents(stats.events || []),
           my_role: membership.role || null,
           my_joined_at: membership.joined_at || null

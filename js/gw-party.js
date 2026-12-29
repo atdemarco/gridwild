@@ -233,7 +233,7 @@
       endedAt: p.ended_at || p.endedAt || null,
       completedAt: p.ended_at || p.completedAt || null,
       durationMinutes: Number(p.duration_minutes || 60),
-      routeDistanceMeters: Number(p.route_distance_meters || p.routeDistanceMeters || 0),
+      routeDistanceMeters: p.route_distance_meters ?? p.routeDistanceMeters ?? null,
       linkedQuestId: p.linked_quest_id || p.linkedQuestId || null,
       linkedQuestTitle: p.linked_quest_title || p.linkedQuestTitle || "",
       locationMode,
@@ -277,10 +277,11 @@
       rows.push(p);
     }
 
+    // A stale nearby/snapshot entry may predate the finished summary.
+    historyParties.forEach(addParty);
     addParty(activeParty);
 
     nearbyParties.forEach(addParty);
-    historyParties.forEach(addParty);
     snapshotParties.forEach(addParty);
 
     return rows;
@@ -1515,10 +1516,7 @@
   }
 
   function getRouteDistanceMeters(points) {
-    if (!Array.isArray(points) || points.length < 2) {
-      const fallback = Number(points?.routeDistanceMeters);
-      return Number.isFinite(fallback) ? fallback : 0;
-    }
+    if (!Array.isArray(points) || points.length < 2) return 0;
 
     let total = 0;
 
@@ -1532,6 +1530,12 @@
     }
 
     return total;
+  }
+
+  function tripDistance(party, route) {
+    const saved = party?.routeDistanceMeters;
+    if (saved != null && Number.isFinite(Number(saved))) return Number(saved);
+    return getRouteDistanceMeters(route);
   }
 
   function formatDistance(meters) {
@@ -1635,7 +1639,7 @@
   function partyShareText(p, id, shareUrl) {
     const route = loadPartyRoutes()[id] || [];
     const counted = countEvidenceForParty(id);
-    const distance = formatDistance(getRouteDistanceMeters(route));
+    const distance = formatDistance(tripDistance(p, route));
 
     return [
       `GridWild Party Report: ${p.title}`,
@@ -1671,7 +1675,7 @@
     const text = [
       `Counted observations: ${countEvidenceForParty(id)}`,
       `Duration: ${getPartyDurationLabel(p)}`,
-      `Route: ${formatDistance(getRouteDistanceMeters(loadPartyRoutes()[id] || []))}`
+      `Route: ${formatDistance(tripDistance(p, loadPartyRoutes()[id] || []))}`
     ]
       .filter(Boolean)
       .join("\n");
@@ -1693,6 +1697,8 @@
 
   function partyINatSyncToast(result = {}) {
     const imported = Number(result.imported || 0);
+    const updated = Number(result.updated || 0);
+    if (updated) return `${imported ? imported + " new · " : ""}${updated} identification${updated === 1 ? "" : "s"} updated`;
     if (imported > 0) {
       return `Synced ${imported} iNaturalist observation${imported === 1 ? "" : "s"}`;
     }
@@ -1701,7 +1707,7 @@
     if (!linked) return "No linked iNaturalist accounts in this party";
 
     const matched = Number(result.matched || 0);
-    if (matched > 0) return "Those party-time iNaturalist observations were already synced";
+    if (matched > 0) return "No new observations or identification changes";
 
     return "No new party-time iNaturalist observations found";
   }
@@ -1722,11 +1728,24 @@
 
     try {
       const result = await window.GridWildAPI.syncPartyINatObservations(id);
-      const route = loadPartyRoutes()[id] || [];
-      if (result?.party?.id) {
-        rememberPartySnapshot({ ...result, route });
+      const state = window.__gwState;
+      if (result?.party?.id === id && Array.isArray(result.evidence)) {
+        // Sync returns the refreshed evidence. Preserve the current track and
+        // weather instead of downloading the entire walk again.
+        const previous = state?.partySnapshotsById?.[id];
+        rememberPartySnapshot({
+          ...result, route: previous?.route || loadPartyRoutes()[id] || [],
+          weather: previous?.weather || []
+        });
+        if (state?.party?.id === id) {
+          state.partyEvidence = result.evidence;
+          state.partyProgress = result.progress;
+        }
+        const summary = state?.partyHistory?.find(p => p.id === id);
+        if (summary) Object.assign(summary, result.party, {progress:result.progress});
+      } else {
+        await hydratePartySnapshot(id, { force: true });
       }
-      await hydratePartySnapshot(id, { force: true });
 
       window.GridWildPartyLive?.refreshPartySheet?.();
       refreshMapBeacon();
@@ -2766,7 +2785,7 @@
         startsAt: p.startsAt,
         endedAt: p.endedAt || p.completedAt || null,
         durationLabel: getPartyDurationLabel(p),
-        routeDistanceMeters: Math.round(getRouteDistanceMeters(route)),
+        routeDistanceMeters: Math.round(tripDistance(p, route)),
         countedCount: counted.length,
         excludedCount: excluded.length
       },
@@ -2998,8 +3017,9 @@
     return rows
       .map((p) => {
         const evidenceCount = Math.max(Number(p.progress || 0), countEvidenceForParty(p.id));
-        const route = loadPartyRoutes()[p.id] || [];
-        route.routeDistanceMeters = Number(p.routeDistanceMeters || 0);
+        const route = p.routeDistanceMeters == null ? loadPartyRoutes()[p.id] : null;
+        const distance = p.routeDistanceMeters == null && !route?.length
+          ? "Route unavailable" : formatDistance(tripDistance(p, route)) + " route";
 
         return `
       <div class="gw-party-row">
@@ -3009,7 +3029,7 @@
             ${esc(formatWhen(p.startsAt || p.createdAt))} · ${getPartyDurationLabel(p)}
           </div>
           <div class="gw-party-goal">
-            ${evidenceCount} counted · ${formatDistance(getRouteDistanceMeters(route))} route
+            ${evidenceCount} counted · ${distance}
           </div>
         </div>
 
@@ -3102,7 +3122,30 @@
     });
   }
 
+  function tripFindLabel(e) {
+    const id = String(e.inatObservationId || /^inat:(\d+)$/.exec(e.draftId)?.[1] || "");
+    const name = esc(e.taxon || "Observation");
+    const text = `<span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${name}</span>
+      <span class="gw-muted" style="font-size:11px;">${esc(e.cellKey || "no cell")}</span>`;
+    if (!/^[1-9]\d{0,18}$/.test(id)) return `<span style="min-width:0;">${text}</span>`;
+    return `<a href="https://www.inaturalist.org/observations/${id}" data-trip-inat="${id}"
+      target="_blank" rel="noopener noreferrer" aria-label="View ${name} on iNaturalist"
+      style="min-width:0;flex:1;color:inherit;text-decoration:none;padding:4px 0;">
+      ${text} <span style="color:#f3d891;font-size:11px;">iNaturalist ↗</span></a>`;
+  }
+
   function bindReplay(root, payload, route = []) {
+    root.addEventListener("click", async event => {
+      const link = event.target.closest("a[data-trip-inat]");
+      const native = window.Capacitor?.Plugins?.GridWildLinks;
+      if (!link || !native?.openObservation || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      try {
+        await native.openObservation({ id: link.dataset.tripInat });
+      } catch {
+        window.open(link.href, "_blank", "noopener,noreferrer");
+      }
+    });
     const btn = root.querySelector("[data-trip-replay]");
     btn.disabled = !route.some(p => hasCoordinates(p) && routePointTimeMs(p));
     if (btn.disabled) btn.textContent = "No recorded track";
@@ -3117,10 +3160,10 @@
     const p = getParty(id);
     if (!p) return;
 
-    const evidence = getPartyEvidenceRows(id);
-    const excludedEvidence = getExcludedPartyEvidenceRows(id);
+    const evidence = window.GridWildTripFinds.resolve(getPartyEvidenceRows(id));
+    const excludedEvidence = window.GridWildTripFinds.resolve(getExcludedPartyEvidenceRows(id));
     const route = loadPartyRoutes()[id] || [];
-    const distance = getRouteDistanceMeters(route);
+    const distance = tripDistance(p, route);
 
     const root = document.createElement("div");
     root.className = "gw-party-backdrop";
@@ -3177,14 +3220,7 @@
               .map(
                 (e) => `
                 <div class="gw-rowline gw-party-evidence-row">
-                <span style="min-width:0;">
-                    <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                    ${esc(e.taxon || "Observation")}
-                    </span>
-                    <span class="gw-muted" style="font-size:11px;">
-                    ${esc(e.cellKey || "no cell")}
-                    </span>
-                </span>
+                ${tripFindLabel(e)}
 
                 <button
                     class="gw-mini-btn gw-party-evidence-exclude-btn"
@@ -3210,14 +3246,7 @@
               .map(
                 (e) => `
                 <div class="gw-rowline gw-party-evidence-row excluded">
-                <span style="min-width:0;">
-                    <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                    ${esc(e.taxon || "Observation")}
-                    </span>
-                    <span class="gw-muted" style="font-size:11px;">
-                    ${esc(e.cellKey || "no cell")}
-                    </span>
-                </span>
+                ${tripFindLabel(e)}
 
                 <button
                     class="gw-mini-btn gw-party-evidence-reinclude-btn"
@@ -4257,8 +4286,7 @@
                   .map(
                     (e) => `
                   <div class="gw-rowline">
-                    <span>${esc(e.taxon || "Observation")}</span>
-                    <span class="gw-muted">${esc(e.cellKey || "no cell")}</span>
+                    ${tripFindLabel(e)}
                   </div>
                 `
                   )

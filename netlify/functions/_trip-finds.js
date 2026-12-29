@@ -36,13 +36,20 @@ async function resolveFinds(db, rows = []) {
     const d = receipts.get(r.player_id + ":" + r.draft_id);
     const copy = d?.inat_id && imported.get(key(r, d.inat_id));
     if (copy) merged.add(key(copy, copy.draft_id));
-    if (!d) return { ...r };
+    if (!d) {
+      const id = /^inat:([1-9]\d*)$/.exec(r.draft_id)?.[1];
+      return id ? { ...r, inat_observation_id: id } : { ...r };
+    }
     return {
       ...r,
       observed_at: d.observed_at || null,
       ...(copy
         ? {
             inat_observation_id: d.inat_id,
+            // Prefer the public, synced ID. The original draft owns the
+            // evidence key, so exclusions and existing Wildlists still work.
+            taxon: copy.taxon || r.taxon,
+            iconic_taxon: copy.iconic_taxon || r.iconic_taxon,
             status: copy.status === "excluded" ? "excluded" : r.status
           }
         : {})
@@ -108,4 +115,26 @@ function routeDistanceMeters(points = []) {
   return Math.round(total);
 }
 
-module.exports = { resolveFinds, coordinate, routeDistanceMeters };
+// PostgREST caps each response even when a higher limit is requested.
+// A stable tie-breaker matters when fixes or finds arrive together.
+async function readPages(query) {
+  const rows = [];
+  const pageSize = 1000;
+  for (;;) {
+    const { data, error } = await query().order("id", { ascending: true })
+      .range(rows.length, rows.length + pageSize - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
+  }
+}
+
+function readPartyRoute(db, partyId) {
+  return readPages(() => db.from("party_route_points").select("*")
+    .eq("party_id", partyId).order("created_at", { ascending: true }));
+}
+function readPartyEvidence(db, partyIds, columns = "*") {
+  return readPages(() => db.from("party_evidence").select(columns)
+    .in("party_id", partyIds).order("created_at", { ascending: false }));
+}
+module.exports = { resolveFinds, coordinate, routeDistanceMeters, readPartyRoute, readPartyEvidence };

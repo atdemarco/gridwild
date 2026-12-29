@@ -1,4 +1,4 @@
-const { resolveFinds } = require("./_trip-finds");
+const { resolveFinds, readPartyEvidence } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { applyPartyTimingToRows } = require("./_party-duration");
@@ -86,13 +86,7 @@ exports.handler = async function (event) {
 
     if (partyEventsError) throw partyEventsError;
 
-    const { data: rawEvidence, error: evidenceError } = await supabase
-      .from("party_evidence")
-      .select("*")
-      .eq("party_id", party.id)
-      .order("created_at", { ascending: false });
-
-    if (evidenceError) throw evidenceError;
+    const rawEvidence = await readPartyEvidence(supabase, [party.id]);
 
     const evidence = await resolveFinds(supabase, rawEvidence || []);
     const progress = (evidence || []).filter((row) => row.status !== "excluded").length;

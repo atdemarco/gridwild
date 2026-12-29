@@ -32,6 +32,7 @@ function fixture() {
     player_blocks: [],
     party_events: [],
     party_evidence: [],
+    draft_observations: [],
     party_route_points: [],
     player_presence: [], player_equipment: [], player_state: [],
     player_quests: [], gridwild_verified_achievements: [], local_niche_stewards: [],
@@ -81,6 +82,9 @@ function fixture() {
         limit() {
           return this;
         },
+        range() {
+          return this;
+        },
         neq(k,v) { tests.push(r => r[k] !== v); return this; },
         gte(k,v) { tests.push(r => r[k] >= v); return this; },
         lte(k,v) { tests.push(r => r[k] <= v); return this; },
@@ -124,6 +128,18 @@ function fixture() {
       };
     },
     async rpc(name, args) {
+      if (name === "gw_refresh_party_taxa") {
+        let n = 0;
+        for (const row of args.p_rows) {
+          const match = tables.party_evidence.find(e => e.player_id === row.player_id &&
+            e.party_id === args.p_party && e.draft_id === row.draft_id);
+          if (match) {
+            Object.assign(match,{taxon:row.taxon,iconic_taxon:row.iconic_taxon});
+            n++;
+          }
+        }
+        return {data:n};
+      }
       if (name === "gw_walk_nearby") {
         return { data: args.p_viewer === viewer && args.p_party === party.id ? remote.markers : [] };
       }
@@ -347,6 +363,39 @@ test("iNaturalist recap skips pre-start observations, even within five minutes",
   party.status = "scheduled";
   assert.equal((await run("sync-party-inat-observations", {})).skipped.future_party, true);
   assert.equal(calls.length, 1);
+});
+
+test("Sync refreshes existing public IDs without importing twice or resetting exclusions", async () => {
+  const {run, viewer, party, tables, remote} = fixture();
+  const t = Date.now() - 120000;
+  party.created_at = new Date(t).toISOString();
+  tables.gridwild_player_inat_accounts.push({player_id:viewer,inat_user_id:42,inat_login:"robin"});
+  tables.draft_observations.push({player_id:viewer,client_draft_id:"a",inat_id:"7"});
+  const base = {party_id:party.id,player_id:viewer,status:"counted",taxon:"Unknown"};
+  tables.party_evidence.push({...base,draft_id:"a"}, {...base,draft_id:"inat:7",taxon:"Life"},
+    {...base,draft_id:"inat:8",status:"excluded"}, {...base,draft_id:"inat:9"});
+  remote.observations = [7,8,9].map(id=>({id, user:{id:42}, geojson:{coordinates:[-77,38]},
+    time_observed_at:new Date(t+1000).toISOString(), obscured:id===9,
+    taxon:{name:"Hedera helix",preferred_common_name:"Common ivy",iconic_taxon_name:"Plantae"}}));
+  const result = await run("sync-party-inat-observations",{});
+  assert.equal(result.status,200,result.error);
+  assert.equal(result.updated,2);
+  assert.equal(result.imported,0);
+  assert.equal(result.evidence.length,3);
+  assert.equal(result.evidence.find(e=>e.draft_id==="a").taxon,"Common ivy");
+  assert.equal(result.evidence.find(e=>e.draft_id==="a").inat_observation_id,"7");
+  assert.equal(result.evidence.find(e=>e.draft_id==="inat:8").status,"excluded");
+  assert.equal(result.evidence.find(e=>e.draft_id==="inat:9").taxon,"Unknown");
+  assert.equal((await run("sync-party-inat-observations",{})).updated,0);
+});
+
+test("History reads the saved trip distance without downloading raw GPS points", async () => {
+  const {run,party,tables} = fixture();
+  delete tables.party_route_points;
+  Object.assign(party,{status:"ended",ended_at:new Date().toISOString(),route_distance_meters:3918});
+  const history = await run("get-party-history",{});
+  assert.equal(history.status,200,history.error);
+  assert.equal(history.parties[0].route_distance_meters,3918);
 });
 
 test("only members obtain links, only hosts rotate, guest membership requires an unexpired token", async () => {

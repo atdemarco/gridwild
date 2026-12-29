@@ -95,6 +95,9 @@ const origin = "https://www.gridwild.com";
       GridWildParty.openStaticPartyReport(report);
       window.beforeReplay = map.getCenter();
     });
+    assert.equal(await page.locator("a[data-trip-inat]").count(),1);
+    assert.equal(await page.locator("a[data-trip-inat]").getAttribute("href"),
+      "https://www.inaturalist.org/observations/123");
     await page.locator("[data-trip-replay]").click();
     const d = page.locator("#gwTripReplay");
     await d.locator("svg[role=img]").first().waitFor({ state: "attached" });
@@ -192,6 +195,33 @@ const origin = "https://www.gridwild.com";
     console.log(
       "Progressive 3D/2D trails, camera pins, detail reader, native link handoff, rewind, weather, walker switch and HUD isolation passed."
     );
+    await page.locator(".gw-party-recap [data-party-close]").click();
+    const history = await page.evaluate(() => {
+      const state = window.__gwState ||= {};
+      const party = {id:"walk",name:"Mini Bioblitz",status:"ended",ended_at:new Date().toISOString(),
+        created_at:new Date(Date.now()-52*60000).toISOString(),route_distance_meters:3918,progress:41};
+      state.partyHistory = [party];
+      const evidence = ["counted","excluded"].map((status,i)=>({party_id:party.id,player_id:"host",
+        draft_id:"item_"+i,inat_observation_id:String(700+i),taxon:"Unknown",status}));
+      const snapshot = {party,progress:41,evidence,route:fixture.route,weather:fixture.weather};
+      GridWildParty.rememberPartySnapshot(snapshot);
+      const html = GridWildParty.renderSheetHtml();
+      GridWildAPI.syncPartyINatObservations = async () => ({party,progress:41,updated:2,
+        evidence:evidence.map(e=>({...e,taxon:"Common ivy"}))});
+      GridWildParty.openPartyRecap(party.id);
+      return html;
+    });
+    assert.match(history,/41 counted · 2.4 mi route/);
+    await page.locator("#gwPartySyncRecapBtn").click();
+    const ivy = page.locator('a[data-trip-inat="700"]');
+    await ivy.getByText("Common ivy").waitFor();
+    await ivy.click();
+    assert.equal(await page.evaluate(()=>window.openedId),"700");
+    assert.equal(await page.locator('.excluded a[data-trip-inat="701"]').count(),1);
+    assert.equal(await page.locator("[data-route-distance]").innerText(),"2.4 mi");
+    assert.equal(await page.evaluate(()=>__gwState.partySnapshotsById.walk.weather.length),1);
+    await page.locator(".gw-party-recap [data-party-close]").click();
+    console.log("History and Recap agree, Sync updates names, and linked finds open the exact iNat record.");
     await page.evaluate(() => {
       GridWildAPI.getPlayerId = () => "host";
       GridWildDraftStorage.displayRows = () => [

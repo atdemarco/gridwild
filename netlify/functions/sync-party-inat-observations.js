@@ -1,4 +1,4 @@
-const { resolveFinds } = require("./_trip-finds");
+const { resolveFinds, readPartyEvidence } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest, httpError } = require("./_gridwild-player-session");
 const { requirePartyAccess } = require("./_party-access");
@@ -75,8 +75,8 @@ function observationInPartyWindow(observation, timeWindow) {
 function observationDisplayTaxon(observation) {
   return (
     observation?.taxon?.preferred_common_name ||
-    observation?.species_guess ||
     observation?.taxon?.name ||
+    observation?.species_guess ||
     observation?.taxon?.iconic_taxon_name ||
     "iNaturalist observation"
   );
@@ -186,18 +186,13 @@ async function loadPartySnapshot(partyId) {
       .eq("party_id", partyId)
       .order("created_at", { ascending: false })
       .limit(20),
-    supabase
-      .from("party_evidence")
-      .select("*")
-      .eq("party_id", partyId)
-      .order("created_at", { ascending: false })
+    readPartyEvidence(supabase, [partyId])
   ]);
 
   if (membersResult.error) throw membersResult.error;
   if (eventsResult.error) throw eventsResult.error;
-  if (evidenceResult.error) throw evidenceResult.error;
 
-  const evidence = await resolveFinds(supabase, evidenceResult.data || []);
+  const evidence = await resolveFinds(supabase, evidenceResult);
   return {
     members: membersResult.data || [],
     events: eventsResult.data || [],
@@ -269,17 +264,13 @@ exports.handler = async function (event) {
       .filter((member) => member.link?.inat_login)
       .slice(0, INAT_MAX_LINKED_MEMBERS);
 
-    const { data: existingEvidence, error: existingEvidenceError } = await supabase
-      .from("party_evidence")
-      .select("draft_id, status")
-      .eq("party_id", party_id);
-
-    if (existingEvidenceError) throw existingEvidenceError;
-
-    const existingDraftIds = new Set(
-      (existingEvidence || []).map((row) => String(row.draft_id || "")).filter(Boolean)
+    const existingEvidence = await readPartyEvidence(
+      supabase, [party_id], "draft_id, player_id, taxon, iconic_taxon"
     );
-    const seenDraftIds = new Set(existingDraftIds);
+
+    const existing = new Map((existingEvidence || []).map(row => [row.draft_id, row]));
+    const seenDraftIds = new Set();
+    const changes = [];
 
     const now = new Date().toISOString();
     const evidenceRows = [];
@@ -312,6 +303,8 @@ exports.handler = async function (event) {
 
         for (const observation of results) {
           if (!observation?.id) continue;
+          if (observation.user?.id != null &&
+              String(observation.user.id) !== String(member.link.inat_user_id)) continue;
 
           const coordinates = observationCoordinates(observation);
           if (!coordinates) {
@@ -343,10 +336,20 @@ exports.handler = async function (event) {
           }
 
           seenDraftIds.add(draftId);
+          const current = existing.get(draftId);
+          const row = partyEvidenceRow(party_id, member.player_id, observation);
+          if (current) {
+            duplicates++;
+            if (current.player_id !== member.player_id ||
+                (current.taxon === row.taxon && current.iconic_taxon === row.iconic_taxon)) continue;
+            const { player_id, draft_id, taxon, iconic_taxon } = row;
+            changes.push({ player_id, draft_id, taxon, iconic_taxon });
+          } else {
+            evidenceRows.push(row);
+          }
           verifiedRows.push(
             verifiedObservationRow(member.player_id, member.link, observation, now)
           );
-          evidenceRows.push(partyEvidenceRow(party_id, member.player_id, observation));
         }
 
         const totalResults = Number(data?.total_results);
@@ -360,6 +363,14 @@ exports.handler = async function (event) {
     }
 
     const warnings = [];
+    let updated = 0;
+    if (changes.length) {
+      const {data, error} = await supabase.rpc("gw_refresh_party_taxa", {
+        p_party: party_id, p_rows: changes
+      });
+      if (error) throw error;
+      updated = Number(data || 0);
+    }
     if (verifiedRows.length) {
       const { error } = await supabase.from("gridwild_verified_observations").upsert(verifiedRows, {
         onConflict: "player_id,obs_id"
@@ -405,6 +416,7 @@ exports.handler = async function (event) {
         party,
         ...snapshot,
         imported: importedRows.length,
+        updated,
         matched,
         scanned,
         duplicates,

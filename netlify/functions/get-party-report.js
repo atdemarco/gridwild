@@ -1,5 +1,5 @@
 const { readWeather } = require("./_party-weather");
-const { resolveFinds, coordinate, routeDistanceMeters } = require("./_trip-finds");
+const { resolveFinds, coordinate, routeDistanceMeters, readPartyRoute, readPartyEvidence } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { applyPartyTiming } = require("./_party-duration");
 
@@ -140,30 +140,19 @@ exports.handler = async function (event) {
         .eq("party_id", party.id)
         .order("created_at", { ascending: false })
         .limit(100),
-      supabase
-        .from("party_evidence")
-        .select("*")
-        .eq("party_id", party.id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("party_route_points")
-        .select("*")
-        .eq("party_id", party.id)
-        .order("created_at", { ascending: true })
-        .limit(5000)
+      readPartyEvidence(supabase, [party.id]),
+      readPartyRoute(supabase, party.id)
     ]);
 
     if (membersResult.error) throw membersResult.error;
     if (eventsResult.error) throw eventsResult.error;
-    if (evidenceResult.error) throw evidenceResult.error;
-    if (routeResult.error) throw routeResult.error;
 
     const members = membersResult.data || [];
     const events = eventsResult.data || [];
-    const route = (routeResult.data || [])
+    const route = routeResult
       .map(routeRow)
       .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lng));
-    const finds = await resolveFinds(supabase, evidenceResult.data || []);
+    const finds = await resolveFinds(supabase, evidenceResult);
     const counted = finds
       .filter((row) => row.status !== "excluded")
       .map(evidenceRow);
@@ -191,7 +180,7 @@ exports.handler = async function (event) {
         startsAt: party.starts_at || party.created_at || null,
         endedAt: party.ended_at || null,
         durationLabel: partyDurationLabel(party),
-        routeDistanceMeters: routeDistanceMeters(route),
+        routeDistanceMeters: party.route_distance_meters ?? routeDistanceMeters(route),
         countedCount: counted.length,
         excludedCount: excluded.length,
         memberCount: members.length

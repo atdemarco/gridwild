@@ -1,6 +1,25 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {resolveFinds, coordinate, routeDistanceMeters} = require("../netlify/functions/_trip-finds");
+const {resolveFinds, coordinate, routeDistanceMeters, readPartyRoute, readPartyEvidence} = require("../netlify/functions/_trip-finds");
+test("history does not lose newer evidence when 1000 observations share the first page", async()=>{
+  const rows=Array.from({length:1001},(_,id)=>({id,party_id:id===1000?"b":"a"}));
+  const db={from(){return {
+    select(){return this;}, in(k,ids){assert.equal(k,"party_id");assert.deepEqual(ids,["a","b"]);return this;},
+    order(){return this;},range(a,b){return {data:rows.slice(a,b+1)};}
+  };}};
+  assert.deepEqual(await readPartyEvidence(db,["a","b"]),rows);
+});
+test("a single long route pages past the database response cap in stable order",async()=>{
+  const points = Array.from({length:2501},(_,id)=>({id}));
+  const order = [];
+  const db = {from(){return {
+    select(){return this;},eq(key,id){assert.equal(id,"p");return this;},
+    order(k){order.push(k);return this;},
+    range(a,b){return {data:points.slice(a,Math.min(a+1000,b+1))};}
+  };}};
+  assert.deepEqual(await readPartyRoute(db,"p"),points);
+  assert.deepEqual(order,Array(3).fill(["created_at","id"]).flat());
+});
 const {conditions} = require("../netlify/functions/_party-weather");
 
 test("Missing fixes stay unmapped, and legitimate zero values survive", () => {
