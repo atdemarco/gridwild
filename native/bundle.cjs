@@ -5,11 +5,12 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const www = path.join(__dirname, "www");
-const adapters = ["regions.js","uploads.js","backups.js","push.js","notification-settings.js","alerts.js","walk.js","links.js"];
+const adapters = ["regions.js","uploads.js","backups.js","push.js","notification-settings.js","alerts.js","walk.js","links.js","region-details.js","offline-field.js","field-sync.js"];
 function publicFiles() {
   const paths = execFileSync("git", ["ls-files", "-z", "--", "js", "css", "vendor",
     "assets/genuscodex", "assets/offline-id/v1"], { cwd: root, encoding: "utf8" });
   const files = new Set(["index.html", "js/gw-trip-finds.js", "js/gw-trip-replay.js", "js/gw-trip-overlay.js", "js/gw-location-repair.js", ...adapters, "manifest.webmanifest", "favicon.ico",
+    "css/gw-walk-goals.css", "js/gw-walk-goals.js", "js/gw-walk-review.js",
     "assets/gridwild-icon.svg", "assets/playable_taxonomy/playable_taxon_profiles.json",
     "assets/playable_taxonomy/generated_playable_taxa_manifest.json",
     "assets/playable_taxonomy/scored_playable_taxa_manifest.json"]);
@@ -40,8 +41,8 @@ function bundle() {
       fs.writeFileSync(target, html.replace("viewport-fit=cover", "viewport-fit=contain")
         .replace('<script src="js/gw-observation-outbox.js">','<script src="uploads.js"></script>\n    $&')
         .replace('<script src="js/gw-draft-backup.js">','<script src="backups.js"></script>\n    $&')
-        .replace('<script src="js/gw-map-cache.js">','<script src="regions.js"></script>\n    $&')
-        .replace('<script src="js/mobilepanels.js">', adapters.slice(3).map(file=>'<script src="'+file+'"></script>\n    ').join("")+'$&'));
+        .replace('<script src="js/gw-map-cache.js">','<script src="region-details.js"></script>\n    <script src="regions.js"></script>\n    $&')
+        .replace('<script src="js/mobilepanels.js">', adapters.slice(3).filter(file=>file!=="region-details.js").map(file=>'<script src="'+file+'"></script>\n    ').join("")+'$&'));
     } else fs.copyFileSync(source, target);
   }
   console.log("Bundled " + files.size + " GridWild files for Capacitor.");

@@ -424,6 +424,7 @@
   }
 
   async function activate(card, record, renderSeason) {
+    if (window.GridWildRegions?.metadata && window.GridWildOfflineMap.preferSaved()) return;
     if (record.ambiguous || !record.genus || record.genus === "Unknown") return;
     await wait(250);
     if (!card.isConnected) return;

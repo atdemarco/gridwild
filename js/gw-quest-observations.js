@@ -42,11 +42,16 @@
     const who = owner(),
       merged = new Map();
     const recent = window.GridWildRecentINat;
+    for (const obs of window.GridWildFieldSync?.records() || []) merged.set(String(obs.id), obs);
     // The recent store also validates the player for offline use without a live token.
-    if (!who.playerId || !who.inatId)
-      return coverage ? recent?.getRecentObservations?.() || [] : [];
+    if (!who.playerId || !who.inatId) {
+      if (!coverage) return [];
+      for (const obs of recent?.getRecentObservations?.() || []) merged.set(String(obs.id), obs);
+      return [...merged.values()];
+    }
     for (const draft of uploadedDrafts(who, coverage)) {
       const id = String(draft.handoff.inatObservationId);
+      if (merged.has(id)) continue;
       merged.set(id, {
         id,
         source: "inat_observation",
@@ -202,7 +207,8 @@
     state = { loading: false, error: "", page: 0, hasMore: false };
     emit();
   });
-  window.addEventListener("gwINatObservationUploaded", () => {
+  window.addEventListener("gwINatObservationUploaded", event => {
+    if (window.GridWildFieldSync?.uploaded(event.detail)) return;
     emit();
     refresh();
   });

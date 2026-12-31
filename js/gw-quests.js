@@ -369,6 +369,24 @@
     return cellTargetFromLatLng(ll.lat, ll.lng, mode);
   }
 
+  function manualTarget(mode, range) {
+    if (mode === "anywhere") return { mode, label: "Anywhere", radiusCells: null };
+    const fix = getGpsFix() || getFallbackMapFix();
+    if (!fix) throw new Error("Wait for the map to load or choose Anywhere.");
+    const base = cellTargetFromLatLng(fix.lat, fix.lng, mode);
+    const minutes = { "1min": 1, "5min": 5, "15min": 15 }[range] || 0;
+    // Convert a straight-line walk estimate to Web Mercator cells. Keep the
+    // bearing stable on retry and save only the target cell's center.
+    const metersPerCell = GRID_SIZE_M * Math.cos(fix.lat * Math.PI / 180);
+    const steps = minutes * 80 / metersPerCell;
+    const bearing = seededRandom(`${todayKey()}|${base.cellKey}|${range}`)() * 2 * Math.PI;
+    return cellTargetFromIndices(
+      base.ix + Math.round(steps * Math.cos(bearing)),
+      base.iy + Math.round(steps * Math.sin(bearing)),
+      mode
+    );
+  }
+
   function targetOffsetForMode(mode) {
     if (mode === "specific_square") return 2;
     if (mode === "area_3x3") return 4;
@@ -721,6 +739,7 @@
       id: q.id,
       dbId: q.id,
       source: "db",
+      issuanceSource: q.source,
       title: q.title || "Untitled Quest",
       createdAt: q.created_at || nowISO(),
       status: playerQuest?.status || q.status || "available",
@@ -741,6 +760,7 @@
 
   function isPlayerTrackedQuest(q) {
     const status = String(q?.status || "").toLowerCase();
+    if (status === "available" && q.issuanceSource === "manual" && q.recipe.surveyId === "none") return true;
     return !["", "available", "unavailable"].includes(status);
   }
 
@@ -1238,6 +1258,11 @@
   }
 
   async function startQuestFromRecipe(recipe, options = {}) {
+    if (window.GridWildOfflineField?.disconnected()) {
+      if (options.onError) options.onError("Reconnect to start a new quest.");
+      else window.showGridWildToast?.("Reconnect to start a new quest.");
+      return null;
+    }
     const owner = questOwner();
     const title = options.title || buildQuestTitle(recipe);
     const source = options.source || "manual";
@@ -1287,6 +1312,7 @@
 
       renderQuestListIntoPage();
 
+      if (options.shouldContinue && !options.shouldContinue()) return null;
       if (options.autoEmbark === true) {
         if (!(await acceptAndEmbarkQuest(normalized, optimisticQuest))) {
           clearOptimisticQuest(optimisticQuest);
@@ -1306,7 +1332,8 @@
     } catch (err) {
       clearOptimisticQuest(optimisticQuest);
       console.error("DB quest create failed:", err);
-      if(recipe.surveyId && recipe.surveyId!=="none")window.showGridWildToast?.(err.message);
+      if (options.onError) options.onError(err.message);
+      else if(recipe.surveyId && recipe.surveyId!=="none")window.showGridWildToast?.(err.message);
       else alert(`Could not create quest: ${err.message}`);
       return null;
     }
@@ -1905,7 +1932,7 @@
 
           <div class="gw-quest-status-line">
             <span>Reward</span>
-            <span>${esc(quest.pointValue)} ${r.surveyRules?"Wildpoints":"XP"}</span>
+            <span>${esc(quest.pointValue)} Wildpoints</span>
           </div>
         </div>
 
@@ -1987,13 +2014,17 @@
       if (abandoned) closeModal(root);
     });
 
-    root.querySelector("#gwQuestEmbarkBtn")?.addEventListener("click", async () => {
+    root.querySelector("#gwQuestEmbarkBtn")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
       try {
         const acceptedQuest = await acceptAndEmbarkQuest(quest);
         if (acceptedQuest) closeModal(root);
       } catch (err) {
         console.error("Accept quest failed:", err);
         alert(`Could not accept quest: ${err.message}`);
+      } finally {
+        button.disabled = false;
       }
     });
 
@@ -2190,6 +2221,7 @@
               <option value="15min">15 minute walk</option>
               <option value="anywhere">Anywhere</option>
             </select>
+            <small>Walks estimate straight-line distance from your GPS position or the map center. Check access before heading out.</small>
           </div>
 
           <div class="gw-quest-field">
@@ -2211,14 +2243,14 @@
               <option value="new_square_taxon">New taxon for this square</option>
               <option value="underobserved">Under-observed life</option>
               <option value="revisit_fading">Revisit fading territory</option>
-              <option value="leaderboard">Challenge local territory</option>
               <option value="identify_unknowns">Identify unknowns</option>
             </select>
+            <small id="gwQuestObjectiveNote" hidden>Use this as a field prompt. Credit checks the observation, place, time and taxon.</small>
           </div>
 
           <div class="gw-quest-field">
             <label>Quantity</label>
-            <input id="gwQuestQuantity" type="number" min="1" max="25" step="1" value="1" />
+            <input id="gwQuestQuantity" type="number" min="1" max="5" step="1" value="1" required />
           </div>
 
           <div class="gw-quest-field">
@@ -2242,9 +2274,10 @@
               <option value="photo_gps20">Photo + GPS ≤20 m</option>
               <option value="photo">Photo only</option>
               <option value="observation">Observation only</option>
-              <option value="identification">Identification claim</option>
+              <option value="identification" disabled>Identification claim</option>
             </select>
           </div>
+          <small>Standalone quests are for practice and award no Wildpoints.</small>
         </div>
 
         <div class="gw-quest-field">
@@ -2255,6 +2288,7 @@
         </div>
         </div>
 
+        <p class="gw-quest-modal-subtitle" id="gwQuestCreateError" role="alert" hidden></p>
         <div class="gw-quest-actions">
           <button class="gw-quest-btn secondary" id="gwQuestCancelBtn">Cancel</button>
           <button class="gw-quest-btn primary" id="gwQuestCreateBtn">Create Quest</button>
@@ -2283,11 +2317,34 @@
     const objective = root.querySelector("#gwQuestObjective");
     const evidence = root.querySelector("#gwQuestEvidence");
     const quantity = root.querySelector("#gwQuestQuantity");
+    const location = root.querySelector("#gwQuestTargetLocation");
+    const range = root.querySelector("#gwQuestRange");
+    const create = root.querySelector("#gwQuestCreateBtn");
+    const error = root.querySelector("#gwQuestCreateError");
+    const showError = message => {
+      error.textContent = message;
+      error.hidden = false;
+    };
 
-    objective?.addEventListener("change", () => {
-      if (objective.value !== "identify_unknowns") return;
-      if (evidence) evidence.value = "identification";
-      if (quantity && Number(quantity.value || 0) < 3) quantity.value = "3";
+    range.onchange = () => {
+      if (range.value === "anywhere") location.value = "anywhere";
+      else if (location.value === "anywhere") location.value = "area_3x3";
+    };
+    location.onchange = () => {
+      if (location.value === "anywhere") range.value = "anywhere";
+      else if (range.value === "anywhere") range.value = "here";
+    };
+    objective.addEventListener("change", () => {
+      const identify = objective.value === "identify_unknowns";
+      root.querySelector("#gwQuestObjectiveNote").hidden = identify || objective.value === "any_observation";
+      location.disabled = range.disabled = evidence.disabled = identify;
+      if (identify) {
+        location.value = range.value = "anywhere";
+        evidence.value = "identification";
+        if (Number(quantity.value) < 3) quantity.value = "3";
+      } else if (evidence.value === "identification") {
+        evidence.value = "photo_gps20";
+      }
     });
 
     root.addEventListener("click", (evt) => {
@@ -2296,11 +2353,15 @@
 
     root.querySelector("#gwQuestCancelBtn").onclick = () => closeModal(root);
 
-    root.querySelector("#gwQuestCreateBtn").onclick = () => {
-      if(chosen())return generateSurveyQuest(chosen(),root.querySelector("#gwQuestCreateBtn"));
+    create.onclick = async () => {
+      if (chosen()) return generateSurveyQuest(chosen(), create);
+      if (!quantity.reportValidity()) return;
+      if (navigator.onLine === false) return showError("Reconnect to create a quest.");
+      const anywhere = range.value === "anywhere" || location.value === "anywhere";
       const recipe = {
-        targetLocation: root.querySelector("#gwQuestTargetLocation").value,
-        surveyId: root.querySelector('input[name="gwQuestSurvey"]:checked')?.value || "none",
+        range: anywhere ? "anywhere" : range.value,
+        targetLocation: anywhere ? "anywhere" : location.value,
+        surveyId: "none",
         iconicTaxon: root.querySelector("#gwQuestTaxon").value,
         objectiveType: root.querySelector("#gwQuestObjective").value,
         difficulty: Number(root.querySelector("#gwQuestDifficulty").value),
@@ -2309,14 +2370,25 @@
         quantity: Number(root.querySelector("#gwQuestQuantity").value || 1)
       };
 
-      const quests = loadQuests();
-      const quest = makeQuest(recipe);
-      quests.unshift(quest);
-      saveQuests(quests);
-
-      closeModal(root);
-      renderQuestListIntoPage();
-      openQuestStatus(quest.id);
+      create.disabled = true;
+      create.textContent = "Creating…";
+      error.hidden = true;
+      try {
+        recipe.target = manualTarget(recipe.targetLocation, recipe.range);
+        const description = isIdentificationQuest(recipe)
+          ? `Identify ${recipe.quantity} unknown iNaturalist observation${recipe.quantity === 1 ? "" : "s"}.`
+          : `${OBJECTIVES[recipe.objectiveType].summary} ${anywhere ? "Any location counts." : "Observe inside the marked target."}`;
+        await startQuestFromRecipe(recipe, {
+          source: "manual", description,
+          shouldContinue: () => root.isConnected,
+          onError: showError
+        });
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        create.disabled = false;
+        create.textContent = "Create Quest";
+      }
     };
   }
 
@@ -2341,10 +2413,14 @@
   }
   function renderQuestListHtml() {
     const quests = getVisibleQuests();
+    const beginner = window.GridWildOnboarding?.beginnerDeferred?.() &&
+      !getDbQuests().some(q => q.issuanceSource === "onboarding" && isPlayerTrackedQuest(q))
+      ? '<button class="gw-mini-btn" id="gwResumeBeginnerQuest" type="button">Try the Beginner Quest</button>'
+      : "";
 
     if (!quests.length) {
       return `
-        <div class="gw-muted">None yet.</div>
+        ${beginner || '<div class="gw-muted">None yet.</div>'}
         <button class="gw-mini-btn gw-quest-archive-open-btn" type="button" style="margin-top:10px;width:100%;">
             View Archive
         </button>
@@ -2352,6 +2428,7 @@
     }
 
     return `
+        ${beginner}
         <div data-gw-quest-continuity="${esc(window.__gwState?.activeQuestId || "")}">${window.GridWildQuestContinuity?.notice?.(window.__gwState?.activeQuestId) || ""}</div>
         <div class="gw-list">
         ${quests
@@ -2409,11 +2486,17 @@
 
   function bindQuestSheetControls(root = document) {
     injectStyles();
+    window.GridWildOfflineField?.update(root);
 
     if (root.dataset.questSheetBound === "true") return;
     root.dataset.questSheetBound = "true";
 
     root.addEventListener("click", (evt) => {
+      if (evt.target.closest("#gwResumeBeginnerQuest")) {
+        evt.stopPropagation();
+        window.GridWildOnboarding?.showBeginnerQuest();
+        return;
+      }
       const generateBtn = evt.target.closest("#gwGenerateQuestBtn");
       if (generateBtn && root.contains(generateBtn)) {
         Promise.resolve(window.ensureGridWildSurveyDataLoaded?.()).catch(()=>{}).then(openQuestRecipeCreator);
@@ -2657,6 +2740,7 @@
     root.innerHTML = `
     <div class="gw-quest-modal">
       <div class="gw-quest-modal-title">${esc(c.name || "Untitled Survey")}</div>
+      ${window.GridWildOfflineField?.notice || ""}
       <div class="gw-quest-modal-subtitle">
         ${esc(c.description || "No description yet.")}
         <span class="gw-quest-pill" style="margin-left:6px;">${esc(visibilityLabel)}</span>
@@ -2712,6 +2796,7 @@
     };
 
     root.classList.add("gw-survey-info");
+    window.GridWildOfflineField?.update(root);
     window.GridWildSurveyProgress?.refresh();
     root.querySelector("#gwSurveyInfoClose").onclick = () => root.remove();
     root.querySelector("#gwSurveyGenerate")?.addEventListener("click",e=>generateSurveyQuest(c,e.currentTarget));
@@ -2721,7 +2806,7 @@
       button.disabled=true;
       await (layer.isJoined(surveyId)?layer.leave(surveyId):layer.join(surveyId));
       button.textContent=layer.isJoined(surveyId)?"Leave":"Join";
-      button.disabled=false;
+      button.disabled=!!window.GridWildOfflineField?.readOnly();
     });
 
     root.querySelector("#gwSurveyInfoShare")?.addEventListener("click", () => {
@@ -2767,6 +2852,7 @@
     root.innerHTML = `
     <div class="gw-quest-modal">
       <div class="gw-quest-modal-title">Survey Explorer</div>
+      ${window.GridWildOfflineField?.notice || ""}
       <div class="gw-quest-modal-subtitle">
         Join surveys to enable their field geometry on the HUD map. Only joined surveys can be shown.
       </div>
@@ -2850,6 +2936,7 @@
     };
 
     root.classList.add("gw-survey-explorer");
+    window.GridWildOfflineField?.update(root);
     window.GridWildSurveyProgress?.refresh();
     root.querySelector("#gwSurveyExplorerClose").onclick = () => root.remove();
     root.querySelectorAll("[data-survey-resume]").forEach((btn) => {

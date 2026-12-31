@@ -1,7 +1,7 @@
 // One URL format for the browser fallback, Android intents, QR codes and mail.
 (function () {
   const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-  const kinds = ["party", "party_report", "survey", "vista"];
+  const kinds = ["party", "party_report", "survey", "vista", "wildlist"];
   function create(kind, id, options = {}) {
     if (!kinds.includes(kind)) throw new Error("Unsupported GridWild link.");
     const url = new URL("/open/", location.origin);

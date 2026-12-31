@@ -32,7 +32,30 @@ coalesce, while stale tabs cannot replace another tab's saved active quest.
 Account changes immediately remove the prior quest from memory and the map.
 Late requests for a different account or an older quest revision are discarded.
 
+## Creating a quest
+
+**Generate Quest** saves a standalone quest through the same player session and
+quest service used by the rest of the app. It appears as Available until the
+player chooses Embark. Standalone quests accept one to five observations or
+identifications and award zero Wildpoints. Old device-only recipes are not
+automatically issued to the current player.
+
+Here uses the GPS cell or the map center. Walking options estimate 80 meters
+per minute in a straight line and select a target cell. Check access before
+heading out. Anywhere and identification quests have no location restriction.
+
+**Explore without a quest** closes the beginner prompt even without service.
+The invitation stays in Quest for later. Capturing and saving a draft works
+offline. Claiming the reward requires a qualifying linked iNaturalist record.
+
+Patch Fill Grid and the custom **No mapped records** filter check the current
+map snapshot. A missing row in a successfully read sparse area counts as empty.
+If the scan fails, the player can retry without starting a partial quest.
+
 ## Checks
+
+- `npm run test:field:flows` covers first-run offline capture, standalone
+  creation, evidence, reload, map failures, retries and [Wildlist links](wildlists.md).
 
 - `npm run test:quest-continuity`: snapshot contents, exact targets, confirmed
   progress, unique cells, identification evidence, failed writes, account and guest

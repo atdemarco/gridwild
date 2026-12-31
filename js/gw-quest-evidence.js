@@ -524,9 +524,10 @@
     claimErrors.delete(requestKey);
     addOptimisticEvidence(quest, obs);
 
-    Promise.resolve()
+    const verification = Promise.resolve()
       .then(() => {
         if (owner !== currentOwner()) throw new Error("Account changed before verification.");
+        if (options.stillActive && !options.stillActive()) throw new Error("Quest changed.");
         return window.GridWildAPI.claimQuestEvidence(
           quest.dbId || quest.id,
           id,
@@ -552,10 +553,11 @@
           evidence
         ];
         window.dispatchEvent(new CustomEvent("gwQuestEvidenceChanged"));
-        return refreshQuestStateFromApi();
+        if (!options.deferRefresh) return refreshQuestStateFromApi();
       })
       .then(() => {
         if (owner === currentOwner() && options.autoComplete !== false) completeQuestIfReady(quest);
+        return owner === currentOwner() && isObservationClaimedForQuest(obs, quest);
       })
       .catch((err) => {
         if (owner !== currentOwner()) return;
@@ -575,6 +577,7 @@
     return {
       ok: true,
       pending: true,
+      verification,
       link: {
         questId: quest.id,
         obsId: id,
@@ -584,6 +587,26 @@
         dbBacked: true
       }
     };
+  }
+
+  // Only receipts selected by the Android outbox reach this path. Keep
+  // historical/manual candidates separate and let the server decide credit.
+  async function claimSubmitted(quest, obs, stillActive) {
+    if (!stillActive() || !obs.hasPhoto || !qualifies(obs, quest)) return "skip";
+    if (!isObservationClaimedForQuest(obs, quest)) {
+      const progress = getQuestProgress(quest);
+      if (progress.claimed >= progress.target ||
+          claimedQuestForObservationChannel(obs, getChannelForQuest(quest)) ||
+          getClaimedTargetCellKeys(quest).has(targetCellKeyForObservation(obs))) return "skip";
+      const result = claimObservationForQuest(obs, quest, {
+        notifyError: false, autoComplete: false, deferRefresh: true, stillActive
+      });
+      if (!result.ok || !(await result.verification)) return "retry";
+    }
+    if (!stillActive()) return "retry";
+    const { claimed, target } = getQuestProgress(quest);
+    if (claimed >= target && !(await completeQuestIfReady(quest))) return "retry";
+    return "verified";
   }
 
   function autoClaimForQuest(quest) {
@@ -909,6 +932,10 @@
 
   function openEvidenceSelector(quest) {
     if (!quest) return;
+    if (window.GridWildOfflineField && (window.GridWildOfflineField.disconnected() ||
+        window.GridWildQuestContinuity?.isReadOnly?.(quest))) {
+      return window.GridWildQuests.openQuestStatus(quest.id);
+    }
 
     document.querySelectorAll(".gw-evidence-selector-backdrop").forEach((el) => el.remove());
 
@@ -992,6 +1019,9 @@
     `;
   }
 
+  function previewDrafts(quest) {
+    return window.GridWildOfflineField?.questPreview(quest, qualifies) || "";
+  }
   function renderQuestEvidencePanel(quest) {
     const progress = getQuestProgress(quest);
     const candidates = getCandidatesForQuest(quest);
@@ -1016,6 +1046,7 @@
           <div style="width:${Math.min(100, (100 * progress.claimed) / Math.max(1, progress.target))}%;"></div>
         </div>
 
+        ${window.GridWildOfflineField ? `<div data-field-evidence="${esc(quest.id)}">${previewDrafts(quest)}</div>` : ""}
         <div class="gw-quest-evidence-subtitle">
           Relevant Finds (${candidates.length})
         </div>
@@ -1051,7 +1082,7 @@
                           ? `<span class="gw-evidence-badge claimed">Linked</span>`
                           : blocked
                             ? `<span class="gw-evidence-badge blocked">${esc(blockedLabel)}</span>`
-                            : `<button class="gw-mini-btn gw-claim-evidence-btn" type="button" data-obs-id="${esc(obsId(o))}">Claim</button>`
+                            : `<button class="gw-mini-btn gw-claim-evidence-btn" type="button" data-gw-quest-online="${esc(quest.id)}" ${window.GridWildQuestContinuity?.isReadOnly?.(quest) ? "disabled" : ""} data-obs-id="${esc(obsId(o))}">Claim</button>`
                       }
                     </div>
                   `;
@@ -1444,6 +1475,8 @@
   });
 
   window.GridWildQuestEvidence = {
+    claimSubmitted,
+    previewDrafts,
     getCandidatesForQuest,
     getEvidenceRowsForQuest,
     getObservationQuestMatches,

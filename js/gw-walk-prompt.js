@@ -39,12 +39,17 @@
     return Boolean(live.getActivePartyId() || window.__gwState?.party?.id);
   }
 
+  function hasRecap() {
+    const walk = window.GridWildWalkGoals?.current();
+    return !!walk && !walk.end;
+  }
+
   function quiet(pref) {
     return pref.never || pref.dismissed === today();
   }
 
   function rememberFirst(event) {
-    if (hasParty() || offering) return;
+    if (hasParty() || hasRecap() || offering) return;
     const pref = read();
     if (quiet(pref)) return;
     if (pref.pending?.day !== today() || !drafts.getDraft(pref.pending.draftId)?.photos?.length) {
@@ -58,7 +63,7 @@
     const pref = read();
     const pending = pref.pending;
     if (!pending || quiet(pref)) return;
-    if (hasParty() || pending.day !== today()) {
+    if (hasParty() || hasRecap() || pending.day !== today()) {
       write({ ...pref, pending: null });
       return;
     }
@@ -73,7 +78,7 @@
       owner === key() &&
       creator === player() &&
       pending.day === today() &&
-      !hasParty();
+      !hasParty() && !hasRecap();
     try {
       await drafts.ready();
       if (!valid()) return;
@@ -145,8 +150,8 @@
     offering = null;
   }
 
-  function suppressDuringParty() {
-    if (!hasParty()) return;
+  function suppressDuringWalk() {
+    if (!hasParty() && !hasRecap()) return;
     cancelOffer();
     const pref = read();
     if (pref.pending) write({ ...pref, pending: null });
@@ -155,7 +160,8 @@
   window.GridWildWalkPrompt = { activeWalk };
   window.addEventListener("gwPhotoObservationSaved", rememberFirst);
   window.addEventListener("gwAccountChanged", cancelOffer);
-  window.addEventListener("gwActivePartyChanged", suppressDuringParty);
+  window.addEventListener("gwActivePartyChanged", suppressDuringWalk);
+  window.addEventListener("gwWalkFocusChanged", suppressDuringWalk);
   window.addEventListener("storage", (event) => {
     if (
       event.key === "gwAccount" ||
@@ -164,7 +170,7 @@
     )
       cancelOffer();
   });
-  window.addEventListener("gwBootstrapReady", () => (hasParty() ? suppressDuringParty() : offer()));
+  window.addEventListener("gwBootstrapReady", () => (hasParty() || hasRecap() ? suppressDuringWalk() : offer()));
   window.addEventListener("gwConnectionRestored", offer);
   window.addEventListener("gwPartiesChanged", syncFirst);
 })();

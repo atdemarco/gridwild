@@ -1,8 +1,75 @@
-# GridWild for Android · Native 7B
+# GridWild for Android · Native 7E
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.7.7. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.7.12. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
+
+## Short walk field check
+
+1. Open **Quest → Explore nearby** while connected. Check the local clue and
+   map, swap any inaccessible squares and start the quest.
+2. Save a photo in a target square. Open **Quest → Review walk** and check
+   that drafts, uploads and verified squares are shown separately.
+3. Tap **Finish walk** and reopen **Your last walk** after syncing. Stop any
+   GPS tracking separately. See [Short walks](../docs/walk-goals.md) for details.
+
+## Native 7E field check
+
+1. Sign in on Wi-Fi and link iNaturalist. Accept a photo quest and download the
+   region. Follow the 7D checks below, then explicitly submit some matching
+   photos while offline. Leave another as a private draft.
+2. Reconnect and reopen GridWild. Android can deliver queued photos in the
+   background. The open app checks completed receipts in batches of up to 50
+   against the linked iNaturalist account. It saves compact public observation
+   details on this phone for survey coverage. No extra region download is needed.
+3. Only submissions queued in this build for the same still-active quest can
+   claim automatically. GridWild checks the issued rules, asks the server to
+   verify each match, and completes the quest once it has enough verified
+   evidence. Prior uploads remain available for manual claims.
+4. If a receipt check needs attention, tap the connection pill and choose
+   **Retry field sync**. This refreshes server state without resubmitting photos.
+   An upload paused in the outbox still needs review in Me.
+
+The packaged `native/test-field-offline.cjs` fixture exercises a flaky
+connection and a lost acknowledgement. It uses synthetic data throughout.
+
+## Native 7D field check
+
+1. While signed in on Wi-Fi, join a survey and accept a photo quest. In **Quest**
+   check for the saved survey timestamp and the offline quest confirmation.
+   Download the relevant map region separately.
+2. Enable airplane mode, leave location on and reopen GridWild in the same account.
+   Open the quest banner, then **Quest → Explore Surveys**. Check the target,
+   rules, paths and stations. Show and Hide last until refresh or restart.
+3. Save photos in an eligible square. Check **Quest Status → Evidence** for
+   possible matches. Multiple photos in a grid-fill square count as one possible
+   square. Survey details mark potential new squares in gold. Drafts need a
+   confirmed location, an appropriate group and survey accuracy of 20 m or better.
+4. Reconnect, submit the photos you want to share and check iNaturalist history
+   and quest evidence. Only verified matches affect coverage or quest credit.
+   New quests and membership changes require connectivity.
+
+After an Android sync, run `node native/test-field-offline.cjs` with the same
+Playwright and Chrome setup as the region test. All remote responses are fixtures.
+
+## Native 7C field check
+
+1. In the connection pill, choose **Offline regions**. On Wi-Fi, tap
+   **Add details** on a previous map or save a new region. Keep GridWild open
+   through both stages until **Genus details saved** appears. A map stays
+   available if the second stage stops. Use **Resume details** on Wi-Fi.
+2. Turn off Wi-Fi and cellular data, restart and tap **View**. Zoom in on a
+   populated part of the saved map. Open **Here → Discover nearby**, choose
+   a genus and inspect the local counts and monthly chart. Try the seasonal
+   and organism filters, then check that 3D still shows nearby heat.
+3. If you move beyond the saved area, Here flags incomplete coverage.
+   Removing a region deletes its details too. The same 64 MB per region
+   and 192 MB total limits include the compressed genus data.
+
+Downloads use the public map's regional taxon/date dictionaries and only
+the bundles overlapping each region. Counts reflect the served map snapshot,
+including records grouped above genus. Photos, observer names, live
+iNaturalist data and national season charts are outside the region download.
 
 ## Native 7B field check
 
@@ -22,7 +89,7 @@ System WebView. The minimum Android API level is 24 and the target is 36.
 
 The explicit download uses Android Wi-Fi for public GridWild assets only.
 Region downloads pause in the background. Fresh directions, weather,
-metadata-dependent filters and complete species lists still need connectivity.
+and complete species lists still need connectivity.
 This release uses the national fine heat tiles at zoom 16 plus the six
 overview levels. It doesn't download photos or observation histories.
 

@@ -146,7 +146,7 @@
       ])
     ]);
   }
-  async function enqueue(id, identity) {
+  async function enqueue(id, identity, field = window.GridWildFieldSync?.submission()) {
     await load();
     const who = actor();
     const verified = await submissionIdentity();
@@ -190,7 +190,7 @@
           if (value.jobs.some((job) => job.draftId === id && ACTIVE.has(job.status))) return value;
           value.jobs = value.jobs.filter((job) => job.draftId !== id);
           value.jobs.push({
-            ...(android ? { native: true } : {}),
+            ...(android ? { native: true, field } : {}),
             id: window.crypto.randomUUID(),
             draftId: id,
             playerId: window.GridWildAPI.getPlayerId(),
@@ -526,6 +526,7 @@
     window.addEventListener(event, () => schedule(0))
   );
   window.GridWildObservationOutbox = {
+    linkedUser: () => cacheOwner === storage.owner() ? cache?.identity?.id : null,
     load,
     getJobs,
     getJob,

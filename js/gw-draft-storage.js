@@ -468,6 +468,16 @@
     return enqueue(async () => {
       assertOwner(scope);
       let receipt;
+      // Preserve the submitting phone's quest context locally when the job
+      // and photo blobs retire. Only receipt.handoff goes to private backup.
+      function attachField(jobs) {
+        if (!receipt || synced) return;
+        const job = jobs?.find(j => j.draftId === id && j.status === "completed");
+        if (job?.field && job.playerId === receipt.handoff.gridwildPlayerId &&
+            Number(job.inatUserId) === Number(receipt.handoff.inatUserId) &&
+            String(job.observationId) === String(receipt.handoff.inatObservationId))
+          receipt.field = job.field;
+      }
       const check = draft => {
         if (synced) {
           if (synced.id !== id || "player:" + synced.gridwildPlayerId !== scope ||
@@ -494,6 +504,7 @@
         const outboxKey = metaKey(scope, "observation-outbox"),
           outbox = JSON.parse(localStorage.getItem(outboxKey) || "null");
         if (outbox) {
+          attachField(outbox.jobs);
           outbox.jobs = outbox.jobs.filter((job) => job.draftId !== id);
           localStorage.setItem(outboxKey, JSON.stringify(outbox));
         }
@@ -535,6 +546,7 @@
                 return;
               }
               check(row.draft);
+              attachField(outbox.result?.value?.jobs);
               // Commit the link, backup cleanup request and removal of all local
               // photo blobs in the same transaction, including on cold-start cleanup.
               if (receipt) tx.objectStore("meta").put({
@@ -782,6 +794,15 @@
     confirmedUpload,
     uploadReceipts: () => loadedOwner === owner() ? [...receipts.values()] : [],
     hasUploadReceipt: id => loadedOwner === owner() && receipts.has(id),
+    // Minimal fields for possible field matches. Never copy image data into the worker.
+    fieldPhotos: () => loadedOwner !== owner() ? [] : [...cache.values()]
+      .filter(d => d.editorSavedAt !== null && d.photos?.some(p => p.dataUrl && !p.serverPreview && !p.localPhotoMissing) &&
+        !d.handoff?.inatObservationId && d.handoff?.status !== "uploaded" &&
+        d.status !== "uploaded" && !d.serverMirror?.conflict && !receipts.has(d.id))
+      .map(d => ({
+        id: d.id, date: d.observedAt || d.createdAt, location: { ...d.location },
+        suggestedId: { ...d.suggestedId }
+      })),
     // Read-only display data. Share immutable image strings, never clone full originals.
     displayRows: () => loadedOwner !== owner() ? [] : [...cache.values()].map(d => ({
       id:d.id, createdAt:d.createdAt, observedAt:d.observedAt, editorSavedAt:d.editorSavedAt, status:d.status,

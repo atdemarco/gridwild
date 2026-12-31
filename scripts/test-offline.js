@@ -242,6 +242,34 @@ test("Wi-Fi without a reachable GridWild response is interrupted, never connecte
   assert.equal(fixture.api.getState().status, "limited");
   assert.equal(fixture.counters().boots, 0);
 });
+test("quick background checks leave Connected steady while slow checks and failures remain visible", async () => {
+  const f = connectivity();
+  const label = {}, button = { dataset: {} };
+  f.document.getElementById = (id) =>
+    ({ gwConnectionLabel: label, gwConnectionButton: button })[id];
+  await f.api.check("startup");
+  for (const reason of ["focus", "wake", "connection-check"]) {
+    const check = f.api.check(reason);
+    assert.equal(f.api.getState().status, "checking");
+    assert.equal(label.textContent, "Connected");
+    assert.equal(button.dataset.connection, "online");
+    await check;
+    assert.equal(label.textContent, "Connected");
+    assert.ok(![...f.timers.values()].some(t => t.delay === 1000));
+  }
+  let finish;
+  f.context.fetch = () => new Promise(resolve => { finish = resolve; });
+  const slow = f.api.check("wake");
+  await f.flush(1000);
+  assert.equal(label.textContent, "Checking connection");
+  finish({ ok: true, json: async () => ({ gridwild: true }) });
+  await slow;
+  assert.equal(label.textContent, "Connected");
+  f.context.fetch = async () => { throw Error("lost connection"); };
+  await f.api.check("connection-check");
+  assert.equal(label.textContent, "Connection interrupted");
+  assert.equal(button.dataset.connection, "limited");
+});
 test("reconnection coalesces checks, refreshes identity, and wakes existing queues once", async () => {
   const fixture = connectivity();
   await Promise.all([fixture.api.check(), fixture.api.check(), fixture.api.check()]);

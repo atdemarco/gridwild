@@ -43,7 +43,7 @@
       rows.forEach((row) => {
         out[row.survey_id] = {
           joined: !!row.joined,
-          visible: !!row.visible
+          visible: window.GridWildOfflineField?.visibility(row.survey_id) ?? !!row.visible
         };
       });
 
@@ -60,6 +60,8 @@
 
   const pending = new Map();
   async function setSurveyState(id, patch) {
+    if (window.GridWildOfflineField?.readOnly())
+      return window.GridWildOfflineField.localChange(id, patch);
     const owner = window.GridWildAPI.getPlayerId();
     const key = owner + ":" + id;
     if (pending.has(key)) return pending.get(key);

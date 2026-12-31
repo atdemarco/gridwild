@@ -37,6 +37,11 @@
     requests.clear();
   }
 
+  function coverageRecords() {
+    const records = window.GridWildQuestObservations.getObservations({ coverage: true });
+    return owner === identity() ? [...records, ...checked.values()] : records;
+  }
+
   function calculate(c, detail) {
     const id = String(c.id);
     const old = cache.get(id);
@@ -66,8 +71,7 @@
           worker = null;
           refresh();
         };
-        const records = window.GridWildQuestObservations.getObservations({ coverage: true });
-        task.postMessage({ records: [...records, ...checked.values()] });
+        task.postMessage({ records: coverageRecords(), photos: window.GridWildOfflineField?.photos() });
       }
       requests.set(++serial, { id, entry });
       worker.postMessage({
@@ -111,7 +115,8 @@
       layer().render();
     }
     if (active) calculate(surveys.get(active), true);
-    const local = user()?.id || window.GridWildRecentINat?.getCache?.()?.username;
+    const local = user()?.id || window.GridWildRecentINat?.getCache?.()?.username ||
+      window.GridWildOfflineField?.hasPlayer();
     for (const el of nodes) {
       const detail = el.hasAttribute("data-survey-progress");
       const id = el.dataset.surveyProgress || el.dataset.surveySummary;
@@ -128,7 +133,8 @@
             ? entry.error
             : "Coverage unavailable"
           : "Checking saved history…";
-      else if (!detail) el.textContent = "My coverage · " + summary(r);
+      else if (!detail) el.textContent = "My coverage · " + summary(r) +
+        (r.drafts ? " · " + r.drafts + " possible " + (r.drafts === 1 ? "match" : "matches") : "");
       else display(el, c, r);
     }
   }
@@ -143,7 +149,7 @@
     canvas.setAttribute("aria-label", "North-up survey coverage. " + summary(r));
     for (let i = 0; i < pixels.length; i++) {
       if (!pixels[i]) continue;
-      ctx.fillStyle = pixels[i] === 2 ? "#76e7bf" : "#81735e";
+      ctx.fillStyle = pixels[i] === 2 ? "#76e7bf" : pixels[i] === 3 ? "#f5bf52" : "#81735e";
       const x = left + (i % w) * step,
         y = top + Math.floor(i / w) * step;
       ctx.fillRect(
@@ -202,6 +208,7 @@
         <div>${number(r.sampled)} of ${number(r.total)} squares · ${number(r.observations)} matching ${r.observations === 1 ? "observation" : "observations"}</div>
         <canvas width="640" height="320" role="img"></canvas>
         <div class="gw-coverage-legend"><span>Sampled</span><span>Unsampled</span><span>↑ North</span></div>
+        ${r.drafts ? `<p style="color:#f5bf52">Possible matches · ${number(r.drafts)} saved ${r.drafts === 1 ? "draft" : "drafts"} · ${number(r.possible)} new ${r.possible === 1 ? "square" : "squares"}${r.possible ? " in gold" : ""}. Coverage changes only after iNaturalist verification.</p>` : ""}
         <div class="gw-coverage-groups"></div>
         <p>From saved iNaturalist photos with GPS accuracy of 20 m or better, including sightings before you joined. Exclusions don’t count.</p>
         ${r.missing ? `<p>${number(r.missing)} saved ${r.missing === 1 ? "record needs" : "records need"} photo or taxon details. Check history to verify.</p>` : ""}
@@ -227,7 +234,8 @@
     button.setAttribute("aria-pressed", String(active === id));
     const check = el.querySelector("[data-check-history]");
     check.disabled =
-      !user()?.id || navigator.onLine === false || (!!checking && checking.id !== id);
+      !user()?.id || navigator.onLine === false || window.GridWildOfflineField?.readOnly() ||
+      (!!checking && checking.id !== id);
     check.textContent = checking?.id === id ? "Cancel check" : "Check iNaturalist history";
     el.querySelector("[data-hint]").textContent = [
       !visible(id)
@@ -235,7 +243,7 @@
         : active && active !== id
           ? "Showing these squares will replace the current highlights."
           : "",
-      navigator.onLine === false
+      navigator.onLine === false || window.GridWildOfflineField?.readOnly()
         ? "Reconnect to check history."
         : !user()?.id
           ? "Link iNaturalist in Me to check history."
@@ -358,11 +366,12 @@
     "offline"
   ])
     window.addEventListener(event, refresh);
+  function invalidate() {
+    reset();
+    refresh();
+    if (active) layer().render();
+  }
   for (const event of ["gwRecentINatUpdated", "gwQuestObservationsUpdated"])
-    window.addEventListener(event, () => {
-      reset();
-      refresh();
-      if (active) layer().render();
-    });
-  window.GridWildSurveyProgress = { refresh, draw2d, inView };
+    window.addEventListener(event, invalidate);
+  window.GridWildSurveyProgress = { refresh, draw2d, inView, invalidate, coverageRecords };
 })();

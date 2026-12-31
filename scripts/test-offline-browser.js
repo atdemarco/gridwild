@@ -236,6 +236,52 @@ async function launch() {
   browser = connection("ws://127.0.0.1:" + port + lines[1]);
   await browser.ready;
 }
+async function checkSheetResume() {
+  // Production returns inventory in a second request. A complete bootstrap
+  // fixture alone misses the delayed refresh that used to collapse the sheets.
+  responseTransform = (body, url) => {
+    if (url.endsWith("/get-bootstrap")) delete body.player_inventory;
+    return body;
+  };
+  try {
+    await waitFor('!!document.querySelector("#gwFogProgressBody .gw-list")');
+    await tab.evaluate(`
+      window.originalRecent = GridWildTripFinds.recent;
+      GridWildTripFinds.recent = () => Array.from({length: 15}, (_, i) => ({id: i+1, taxon: "Plant"}));
+      window.dispatchEvent(new CustomEvent("gwRecentINatUpdated"));
+      true`);
+    check(
+      "Me previews three recent observations and Show more reveals the rest of the fixture",
+      await tab.evaluate(`(() => {
+        const list = document.querySelector("#gwRecentINatList");
+        const count = () => list.querySelectorAll(".gw-recent-inat-link").length;
+        if (count() !== 3) return false;
+        list.querySelector("[data-more-recent]").click();
+        return count() === 15;
+      })()`)
+    );
+    for (const name of ["me", "legend"]) {
+      await tab.evaluate(`GridWildSheets.open("${name}")`);
+      await pause(300);
+      await tab.evaluate(`
+        (() => {
+          const body = document.querySelector(".gw-sheet.is-open .gw-sheet-body");
+          body.scrollTop = body.scrollHeight;
+          const top = body.scrollTop, first = body.firstElementChild;
+          window.sheetStable = () => top > 0 && body.scrollTop === top && first.isConnected;
+          window.detailsReady = false;
+          window.addEventListener("gwBootstrapDetailsReady", () => { window.detailsReady = true; }, {once:true});
+          return GridWildConnectivity.check("wake");
+        })()`);
+      await waitFor("window.detailsReady");
+      await pause(150);
+      check(`${name} retains its content and scroll position after wake`, await tab.evaluate("sheetStable()"));
+    }
+  } finally {
+    responseTransform = (body) => body;
+    await tab.evaluate("GridWildSheets.closeAll(); GridWildTripFinds.recent = window.originalRecent; true");
+  }
+}
 async function runOfflineChecks() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = "http://127.0.0.1:" + server.address().port;
@@ -251,6 +297,7 @@ async function runOfflineChecks() {
         "!!navigator.serviceWorker.controller&&!!GridWildObservationEditor&&!!GridWildDraftStorage"
       )
     );
+    await checkSheetResume();
     await tab.evaluate(
       `(async()=>{await GridWildDraftStorage.ready();const canvas=document.createElement('canvas');canvas.width=20;canvas.height=20;const dataUrl=canvas.toDataURL('image/png');await GridWildDraftObservations.upsertDraft({id:'offline-field-draft',status:'draft',editorSavedAt:new Date().toISOString(),createdAt:new Date().toISOString(),observedAt:new Date().toISOString(),notes:'Saved before going offline',location:{lat:38.9,lng:-77.03,source:'gps',accuracyMeters:8},photos:[{id:'photo-1',name:'leaf.png',dataUrl}],primaryPhotoId:'photo-1',handoff:{status:'not_sent'}});})()`
     );

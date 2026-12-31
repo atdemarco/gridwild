@@ -4,6 +4,7 @@
 
 (function () {
   const STORAGE_KEY = "gw_onboarded_v1";
+  const BEGINNER_KEY = "gw_beginner_quest_deferred_v1";
 
   function tourTargets() {
     const three = window.GridWildHerePanel?.isImmersed?.();
@@ -144,8 +145,8 @@
     },
     {
       emoji: "📚",
-      title: "Publish Wildlists",
-      body: "Curate and publish playlist galleries of your observations. Build them manually, choose a whole party event, or auto-generate collections, then present your finds as shareable field stories."
+      title: "Collect your finds",
+      body: "Save a Wildlist on this device from a walk, a party or a selection of observations. You choose whether to share a snapshot of public iNaturalist finds."
     },
     {
       emoji: "🎯",
@@ -277,6 +278,10 @@
         color: #fff7df;
         border: 1px solid rgba(255,255,255,0.18);
       }
+
+      #gwBeginQuestNote { margin: 10px auto 16px; font-size: 15px; color: #ffdf98; }
+      #gwBeginQuest:disabled { opacity: 0.55; cursor: default; }
+      #gwSkipBeginQuest { margin-top: 12px; }
 
       dialog.gw-tour-layer {
         position: fixed;
@@ -762,32 +767,56 @@
   }
 
   function showBeginnerQuest() {
+    if (document.getElementById("gwSkipBeginQuest")) return;
+    localStorage.setItem(BEGINNER_KEY, "1");
     const toast = makeEl("div", "gw-onboard-backdrop");
     toast.innerHTML = `
       <div class="gw-splash-card" style="min-height: auto;">
         <div class="gw-splash-emoji">🌱</div>
         <h1 class="gw-splash-title">Beginner Quest</h1>
         <p class="gw-splash-body">
-          Observe any living thing nearby.<br><br>
-          Reward: <b>+100 XP</b>
+          Photograph a living thing today with GPS accuracy of 20 m or better.
+          Link iNaturalist to claim <b>100 Wildpoints</b>.
         </p>
-        <div style="height:24px"></div>
+        <p class="gw-splash-body" id="gwBeginQuestNote" role="status"></p>
         <button class="gw-onboard-btn primary" id="gwBeginQuest">Start exploring</button>
+        <button class="gw-onboard-btn secondary" id="gwSkipBeginQuest">Explore without a quest</button>
       </div>
     `;
 
     document.body.appendChild(toast);
 
-    document.getElementById("gwBeginQuest").onclick = async (evt) => {
-      const btn = evt.currentTarget;
-
-      if (!window.GridWildQuests?.startQuestFromRecipe) {
-        toast.remove();
-        return;
-      }
-
+    const btn = toast.querySelector("#gwBeginQuest");
+    const skip = toast.querySelector("#gwSkipBeginQuest");
+    const note = toast.querySelector("#gwBeginQuestNote");
+    const offline = () => navigator.onLine === false ||
+      ["offline", "limited", "signin"].includes(window.GridWildConnectivity?.getState()?.status);
+    const update = () => {
+      if (!toast.isConnected || btn.dataset.starting) return;
+      btn.disabled = offline();
+      btn.hidden = btn.disabled;
+      skip.classList.toggle("primary", btn.disabled);
+      skip.classList.toggle("secondary", !btn.disabled);
+      note.textContent = btn.disabled ? "Explore the map now. Open Quest when you reconnect to start." : "";
+    };
+    const dismiss = () => {
+      window.removeEventListener("gwConnectionChanged", update);
+      window.removeEventListener("gwSharedLinkOpened", dismiss);
+      toast.remove();
+      window.GridWildQuests?.renderQuestListIntoPage?.();
+    };
+    skip.onclick = dismiss;
+    window.addEventListener("gwConnectionChanged", update);
+    window.addEventListener("gwSharedLinkOpened", dismiss);
+    update();
+    btn.onclick = async () => {
+      if (offline()) return update();
+      if (!window.GridWildQuests?.startQuestFromRecipe) return dismiss();
+      btn.dataset.starting = "1";
       btn.disabled = true;
       btn.textContent = "Starting...";
+      note.textContent = "";
+      skip.textContent = "Continue to map";
 
       const quest = await window.GridWildQuests.startQuestFromRecipe(
         {
@@ -810,22 +839,27 @@
           source: "onboarding",
           rewardXP: 100,
           autoEmbark: true,
+          shouldContinue: () => toast.isConnected,
+          onError: () => { note.textContent = "Couldn’t start the quest. Try again or explore the map now."; },
           openStatus: false
         }
       );
 
-      if (quest) {
-        toast.remove();
-      } else {
-        btn.disabled = false;
-        btn.textContent = "Start exploring";
-      }
+      if (quest) localStorage.removeItem(BEGINNER_KEY);
+      if (quest || !toast.isConnected) return dismiss();
+      delete btn.dataset.starting;
+      btn.disabled = offline();
+      btn.textContent = "Start exploring";
+      skip.textContent = "Explore without a quest";
+      if (btn.disabled) update();
     };
   }
 
   window.GridWildOnboarding = {
     launch: launchSplash,
     launchTour,
+    showBeginnerQuest,
+    beginnerDeferred: () => localStorage.getItem(BEGINNER_KEY) === "1",
     reset: function () {
       localStorage.removeItem(STORAGE_KEY);
       launchSplash();
@@ -841,7 +875,7 @@
   });
   document.addEventListener("DOMContentLoaded", () => {
     const params = new URLSearchParams(location.search);
-    if (["vista", "party_report", "survey"].some(key => params.has(key)) ||
+    if (["vista", "party_report", "survey", "wildlist"].some(key => params.has(key)) ||
         window.GridWildPartyInvites?.hasLanding()) return;
     setTimeout(() => {
       if (!openedLink && !localStorage.getItem(STORAGE_KEY) && !window.GridWildPartyInvites?.hasLanding())

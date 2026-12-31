@@ -199,6 +199,7 @@
     const id = typeof quest === "object" ? idOf(quest) : String(quest || "");
     return (
       navigator.onLine === false ||
+      window.GridWildOfflineField?.disconnected() ||
       !window.GridWildOnline?.isReady?.() ||
       !owns() ||
       state.conflict ||

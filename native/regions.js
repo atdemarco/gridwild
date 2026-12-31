@@ -1,4 +1,4 @@
-// Native 7B. Public, device-local map packs. The regular browser keeps its
+// Native 7B/7C. Public, device-local map packs. The regular browser keeps its
 // single-area downloader. No background location, accounts or personal layers.
 (() => {
   const bridge = window.Capacitor?.Plugins?.GridWildRegions;
@@ -17,12 +17,15 @@
   const focus = () => window.GridWildSurveyView?.capture?.().center || window.map?.getCenter();
   const catalogURL = () => window.GW_GRID_ASSET_MANIFEST_URL;
   const readyPacks = () => packs.filter(p => p.ready && !p.broken);
-  const savedBytes = () => packs.reduce((total,p) => total+p.bytes,0);
+  const details = window.GridWildRegionDetails;
+  const readyDetails = () => readyPacks().map(p=>p.details).filter(d=>d?.ready);
+  const totalBytes = p => p.bytes + (p.details?.bytes || 0);
+  const savedBytes = () => packs.reduce((total,p) => total+totalBytes(p),0);
   let packs = [], running, db, message = "", catalog, previousMode, selectedName;
   const addressBook = new Map();
   function rebuild() {
     addressBook.clear();
-    for (const pack of readyPacks()) pack.items.forEach((item,i) => {
+    for (const pack of [...readyPacks(),...readyDetails()]) pack.items.forEach((item,i) => {
       addressBook.set(item.tile ? tileKey(item.url,item.tile) : item.url, { pack, i });
     });
   }
@@ -52,15 +55,19 @@
     const tx = db.transaction(["packs","items"]);
     const [records,keys] = await Promise.all([request(tx.objectStore("packs").getAll()),request(tx.objectStore("items").getAllKeys())]);
     const stored = new Set(keys);
+    // IndexedDB can finish before the inline catalog pin following mapinit.
+    // Don't mark a current download outdated during a fast offline restart.
+    if (!catalogURL() && document.readyState==="loading")
+      await new Promise(resolve=>document.addEventListener("DOMContentLoaded",resolve,{once:true}));
     packs = records;
-    for (const p of packs) {
+    for (const p of packs) if (p.root !== catalogURL()) p.broken = true;
+    for (const p of packs.flatMap(p=>p.details ? [p,p.details] : [p])) {
       p.done=p.items.filter((_,i)=>stored.has(dataKey(p,i))).length;
       if (p.done!==p.items.length) p.ready=false;
       if (!p.ready) {
         const sizes=await read(ledgerKey(p));
         if (sizes) p.bytes=sizes.reduce((sum,n,i)=>sum+(stored.has(dataKey(p,i)) ? n || 0 : 0),0);
       }
-      if (p.root !== catalogURL()) p.broken = true;
     }
     rebuild();
     render();
@@ -82,6 +89,7 @@
       pack.ready = false;
       message = "A saved file needs repair. Resume on Wi-Fi.";
       rebuild();
+      if (offline()) refresh();
       render();
       return null;
     }
@@ -93,11 +101,31 @@
     const found = readyPacks().filter(p=>p.root===catalogURL());
     if (!found.length) return null;
     if (url === found[0].root) return found[0].main;
+    if (url === new URL(found[0].main.metadata_shard_manifest_file,
+        found[0].main.asset_base_url || found[0].root).href)
+      return details.catalog(readyDetails(),url) || {regions:[]};
     const matches = found.map(p=>p.indexes[url]).filter(Boolean);
     if (!matches.length) return null;
     const shards = new Map();
     for (const info of matches) for (const shard of info.shards) shards.set(shard.file,shard);
     return {...matches[0],shards:[...shards.values()]};
+  }
+  async function metadata(url) {
+    await ready;
+    const catalog = details.catalog(readyDetails(),url);
+    if (catalog) return catalog;
+    const row = await lookup(url);
+    if (!row?.data) throw Error("Genus details unavailable here. Add details on Wi-Fi.");
+    return new Response(row.data).json();
+  }
+  function coverage(bounds) {
+    if (!bounds || !offline() || window.GridWildMeOverlayFilter?.isActive?.()) return null;
+    const ranges=readyDetails().map(d=>d.range);
+    const {minIx,minIy,maxIx,maxIy}=bounds;
+    if (ranges.some(r=>r.minIx<=minIx && r.maxIx>=maxIx && r.minIy<=minIy && r.maxIy>=maxIy))
+      return "saved";
+    return ranges.some(r=>r.minIx<=maxIx && r.maxIx>=minIx && r.minIy<=maxIy && r.maxIy>=minIy)
+      ? "partial" : "missing";
   }
   function archive(url) {
     if (!offline()) return null;
@@ -116,7 +144,7 @@
     getState(){
       const state=legacy.getState(), regions=readyPacks();
       return {...state, ready:state.ready || regions.length>0, regions:regions.map(p=>({
-        name:p.name,bbox:p.bbox.slice(),bytes:p.bytes,savedAt:p.savedAt
+        name:p.name,bbox:p.bbox.slice(),bytes:totalBytes(p),details:!!p.details?.ready,savedAt:p.savedAt
       }))};
     },
     async ready() {
@@ -139,7 +167,8 @@
     }
   });
   function refresh() {
-    window.GridWildAssets?.reset?.();
+    if (window.resetGridWildMetadataShards) window.resetGridWildMetadataShards();
+    else window.GridWildAssets?.reset?.();
     window.GridWildPMTilesHeat?.invalidate?.({reloadSource:true});
     window.GridWildCoarsePMTiles?.invalidate?.({reloadSource:true});
     window.forceGridWildHeatRender?.();
@@ -302,64 +331,30 @@
         job.pack=pack;
         packs.push(pack);
       }
-      const estimate=await navigator.storage?.estimate?.().catch(()=>null);
-      const storageLimit=estimate ? estimate.quota-estimate.usage-5*MB+pack.bytes : Infinity;
-      const other=savedBytes()-pack.bytes;
-      // Write a tiny progress ledger with every tile, even if Android kills
-      // the process before pagehide. Recheck the stored hashes on resume.
-      const sizes=await read(ledgerKey(pack)) || [];
-      let bytes=0, done=0, streets=0, heat=0, next=0;
-      async function worker() {
-        while (next<pack.items.length) {
+      if (!pack.ready) await transfer(job,pack,open,relief);
+      if (!pack.details?.ready) {
+        job.adding=true;
+        progress();
+        if (!pack.details) {
+          const planned=await details.plan(pack,json);
           check();
-          const i=next++, item=pack.items[i], key=dataKey(pack,i);
-          const existing=await read(key);
-          const ok=existing && existing.hash===await digest(existing.data);
-          const row=ok ? existing : await getData(item,open,relief);
-          const data=row.data;
-          check();
-          bytes+=data?.byteLength || 0;
-          if (bytes>limit || other+bytes>budget || bytes>storageLimit)
-            throw Error("Not enough room. Remove a download or choose a smaller region.");
-          if (!ok) {
-            row.hash=await digest(data);
-            await write((_,items)=>{
-              sizes[i]=data?.byteLength || 0;
-              items.put(row,key);
-              items.put(sizes,ledgerKey(pack));
-            });
-          }
-          if (item.url===pack.base && data) streets++;
-          if (item.tile && item.url!==pack.base && data) heat++;
-          pack.done=++done;
-          pack.bytes=bytes;
-          progress();
+          await write(meta=>meta.put({...pack,details:planned}));
+          pack.details=planned;
         }
+        await transfer(job,pack.details,open,relief);
       }
-      const results=await Promise.allSettled([0,1,2].map(()=>worker().catch(error=>{
-        job.error ||= error;
-        job.paused=true;
-        throw error;
-      })));
-      if (results.some(r=>r.status==="rejected")) throw job.error;
-      check();
-      if (!streets || done!==pack.items.length) throw Error("No usable streets returned. Try another area.");
-      const complete={...pack,ready:true,savedAt:Date.now(),heat};
-      await write(meta=>meta.put(complete));
-      Object.assign(pack,complete);
-      rebuild();
       navigator.storage?.persist?.().catch(()=>{});
       if (byId("gwRegionName")) byId("gwRegionName").value="";
-      message=pack.name+" is ready for offline use.";
-      if (offline()) refresh();
+      message=pack.name+" is ready with offline genus details.";
       return true;
     } catch (error) {
-      message=error.message || "Download interrupted. Resume on Wi-Fi.";
-      if (pack && packs.includes(pack) && !pack.ready) {
-        const sizes=await read(ledgerKey(pack)).catch(()=>null);
+      message=(job.adding ? "Map ready. " : "")+(error.message || "Download interrupted. Resume on Wi-Fi.");
+      const part=job.adding ? pack?.details : pack;
+      if (part && packs.includes(pack) && !part.ready) {
+        const sizes=await read(ledgerKey(part)).catch(()=>null);
         if (sizes) {
-          pack.bytes=sizes.reduce((sum,n)=>sum+(n || 0),0);
-          pack.done=sizes.filter(Number.isFinite).length;
+          part.bytes=sizes.reduce((sum,n)=>sum+(n || 0),0);
+          part.done=sizes.filter(Number.isFinite).length;
         }
         await write(meta=>meta.put(pack)).catch(()=>{});
       }
@@ -367,7 +362,58 @@
     } finally {
       running=null;
       render();
+      if (offline() && pack?.ready) refresh();
     }
+  }
+  // Maps and details commit independently, sharing one region's space limit.
+  async function transfer(job,pack,open,relief) {
+    const estimate=await navigator.storage?.estimate?.().catch(()=>null);
+    const storageLimit=estimate ? estimate.quota-estimate.usage-5*MB+pack.bytes : Infinity;
+    const other=savedBytes()-pack.bytes;
+    const allowance=limit-(totalBytes(job.pack)-pack.bytes);
+    // Write a tiny progress ledger with every tile, even if Android kills
+    // the process before pagehide. Recheck the stored hashes on resume.
+    const sizes=await read(ledgerKey(pack)) || [];
+    let bytes=0, done=0, streets=0, heat=0, next=0;
+    async function worker() {
+      while (next<pack.items.length) {
+        check();
+        const i=next++, item=pack.items[i], key=dataKey(pack,i);
+        const existing=await read(key);
+        const ok=existing && existing.hash===await digest(existing.data);
+        const row=ok ? existing : job.adding ? await details.fetchItem(item,{json,binary}) : await getData(item,open,relief);
+        const data=row.data;
+        check();
+        bytes+=data?.byteLength || 0;
+        if (bytes>allowance || other+bytes>budget || bytes>storageLimit)
+          throw Error("Not enough room. Remove a download or choose a smaller region.");
+        if (!ok) {
+          row.hash=await digest(data);
+          await write((_,items)=>{
+            sizes[i]=data?.byteLength || 0;
+            items.put(row,key);
+            items.put(sizes,ledgerKey(pack));
+          });
+        }
+        if (item.url===pack.base && data) streets++;
+        if (item.tile && item.url!==pack.base && data) heat++;
+        pack.done=++done;
+        pack.bytes=bytes;
+        progress();
+      }
+    }
+    const results=await Promise.allSettled([0,1,2].map(()=>worker().catch(error=>{
+      job.error ||= error;
+      job.paused=true;
+      throw error;
+    })));
+    if (results.some(r=>r.status==="rejected")) throw job.error;
+    check();
+    if ((!job.adding && !streets) || done!==pack.items.length) throw Error("Incomplete region. Try another area.");
+    const complete={...pack,ready:true,savedAt:Date.now(),heat};
+    await write(meta=>meta.put(job.adding ? {...job.pack,details:complete} : complete));
+    Object.assign(pack,complete);
+    rebuild();
   }
   function prepare(kind) {
     try {
@@ -385,8 +431,10 @@
     try {
       await write((meta,items)=>{
         meta.delete(pack.id);
-        items.delete(ledgerKey(pack));
-        pack.items.forEach((_,i)=>items.delete(dataKey(pack,i)));
+        for (const part of [pack,pack.details].filter(Boolean)) {
+          items.delete(ledgerKey(part));
+          part.items.forEach((_,i)=>items.delete(dataKey(part,i)));
+        }
       });
       packs=packs.filter(p=>p!==pack);
       rebuild();
@@ -419,7 +467,7 @@
   panel.className="gw-offline-map-controls gw-regions";
   panel.innerHTML=`
     <strong>Offline regions</strong>
-    <p>Streets, biodiversity heat and 3D elevation. Save on Wi-Fi before you leave. Keep GridWild open to download.</p>
+    <p>Streets, heat and 3D elevation save first, followed by genus counts and seasonal patterns. Keep GridWild open on Wi-Fi. Photos aren’t included.</p>
     <div class="gw-region-fields">
       <input type="text" maxlength="40" placeholder="Region name" id="gwRegionName" aria-label="Region name" autocomplete="off">
       <select id="gwRegionSize" aria-label="Region width">
@@ -432,7 +480,7 @@
     </div>
     <p id="gwRegionNote" class="gw-muted"></p>
     <p role="status" id="gwRegionStatus"></p>
-    <progress id="gwRegionProgress" aria-label="Tiles saved" hidden></progress>
+    <progress id="gwRegionProgress" aria-label="Region download progress" hidden></progress>
     <button type="button" class="gw-mini-btn" id="gwRegionPause" hidden>Pause download</button>
     <div id="gwRegionList"></div>
     <p id="gwRegionUsage" class="gw-muted"></p>`;
@@ -455,15 +503,15 @@
   `;
   document.head.append(style);
   function progress() {
-    const pack=running?.pack, bar=byId("gwRegionProgress");
+    const pack=running?.adding ? running.pack.details : running?.pack, bar=byId("gwRegionProgress");
     bar.hidden=!pack;
     if (pack) {
       bar.max=pack.items.length;
       bar.value=pack.done;
     }
     byId("gwRegionStatus").textContent=pack ?
-      pack.name+" · "+pack.done+"/"+pack.items.length+" tiles · "+bytesLabel(pack.bytes)
-      : running ? "Checking Wi-Fi and coverage…" : message;
+      running.pack.name+" · "+(running.adding?"Genus details":"Map")+" · "+pack.done+"/"+pack.items.length+" · "+bytesLabel(totalBytes(running.pack))
+      : running?.adding ? "Map ready. Checking genus coverage…" : running ? "Checking Wi-Fi and coverage…" : message;
   }
   function render() {
     legacyPanel.hidden=!legacy.getState().area;
@@ -490,8 +538,9 @@
       title.textContent=p.name;
       description.textContent=(p.broken ? "Outdated · download again" :
         p.ready ? (inside(p.bbox,focus())?"Here · ":"")+"Ready · "+new Date(p.savedAt).toLocaleDateString()+
-          (p.heat?"":" · No heat records here") :
-        (running?.pack===p?"Downloading":"Paused")+" · "+p.done+"/"+p.items.length)+" · "+bytesLabel(p.bytes);
+          (p.heat?"":" · No heat records here")+
+          (p.details?.ready ? " · Genus details saved" : p.details ? " · Details paused" : " · Map only") :
+        (running?.pack===p?"Downloading":"Paused")+" · "+p.done+"/"+p.items.length)+" · "+bytesLabel(totalBytes(p));
       row.append(title,description);
       function button(label,handler,disabled) {
         const el=document.createElement("button");
@@ -503,6 +552,8 @@
         row.append(el);
       }
       if (!p.broken) button(p.ready?"View":"Resume",()=>p.ready?view(p):download({pack:p}),!p.ready && !enabled);
+      if (!p.broken && p.ready && !p.details?.ready)
+        button(p.details?"Resume details":"Add details",()=>download({pack:p}),!enabled);
       button(selectedName===p.id?"Confirm removal":"Remove",()=>{
         if (selectedName===p.id) {selectedName=null;remove(p);}
         else {selectedName=p.id;render();}
@@ -521,7 +572,7 @@
   window.addEventListener("offline",pause);
   for (const event of ["offline","online","gwConnectionChanged"]) window.addEventListener(event,checkMode);
   for (const event of ["gwOfflineMapChanged","gwQuestEmbarked","gwQuestContinuityChanged"]) window.addEventListener(event,render);
-  window.GridWildRegions={index,archive,available:()=>readyPacks().length>0,
+  window.GridWildRegions={index,archive,metadata,coverage,available:()=>readyPacks().length>0,
     terrain:async url=>(await lookup(url))?.data};
   previousMode=offline();
   Promise.all([legacy.ready(),ready]).then(()=>{render();if (offline() && packs.length) refresh();});

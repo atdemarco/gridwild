@@ -19,11 +19,32 @@ inputs and the next processing steps.
 
 ## Existing GBIF coverage
 
-The local file named `gbif-observations-dwca` is iNaturalist's **publisher-side
+The local file named `gbif-observations-dwca.zip` is iNaturalist's **publisher-side
 Research-grade Darwin Core archive prepared for GBIF**. Its EML identifies
 iNaturalist contributors, CC0/CC-BY/CC-BY-NC observations, publication date
 April 27, 2026, and an upload cutoff of `2026-04-27 15:00:16 -0700`
 (`2026-04-27T22:00:16Z`). No GBIF download DOI was found in this local EML.
+
+### Recovering the April snapshot
+
+On December 29, 2026, the owner removed the **157.4 GiB** extracted folder
+and kept `%USERPROFILE%\Desktop\gridwild\world\gbif-observations-dwca.zip`
+(23.7 GiB). All five entry names and sizes matched the extracted files.
+The full integrity check stopped before the two large CSVs finished.
+Keep this ZIP to preserve the April snapshot. The [nationwide refresh](gbif-us-refresh.md)
+uses a separate November 30 snapshot.
+
+Check free space first. Restore only the entries needed into
+`%USERPROFILE%\Desktop\gridwild\world\gbif-observations-dwca\`, directly
+inside that folder. A full extraction needs 157.4 GiB free plus working space.
+
+- The original silver build reads `observations.csv` (93.5 GiB).
+  `scripts/audit-us-biodiversity.js` also needs `eml.xml`.
+- With local DuckDB installed, `scripts/test-gbif-us-refresh.js` opens
+  `observations.csv` for its header. For a test-only fix, read the header
+  from the ZIP or use a small fixture to avoid extracting the entire CSV.
+
+### April audit results
 
 | Existing product                                   |                   Measured coverage |
 | -------------------------------------------------- | ----------------------------------: |

@@ -1,7 +1,7 @@
 // Mobile bottom-sheet content + lightweight wiring for GridWild
 
 (function () {
-  const RECENT_OBS_LIST_LIMIT = 10;
+  const RECENT_OBS_LIST_LIMIT = 3;
   let explorerRequest = 0;
   const distanceLabels = ["Standard", "Far", "Horizon"];
   const distanceKey = "gw_here_render_distance";
@@ -924,11 +924,12 @@
             return;
           inatBatchRunning = true;
           inatBatchIds = ids;
+          const field = window.GridWildFieldSync?.submission();
           renderDraftObservationsList();
           const errors = [];
           for (const id of ids) {
             try {
-              await outbox.enqueue(id, identity);
+              await outbox.enqueue(id, identity, field);
               selectedINatDrafts.delete(id);
             } catch (error) {
               errors.push(error.message);
@@ -1711,6 +1712,7 @@
       </div>
     `;
     return `
+    ${window.GridWildWalkGoals?.entry() || ""}
     <div class="gw-card">
       <div class="gw-card-title">Quest Generator</div>
 
@@ -1722,6 +1724,7 @@
           Explore Surveys
         </button>
       </div>
+      ${window.GridWildOfflineField?.notice || ""}
     </div>
 
     ${identifyHtml}
@@ -2122,8 +2125,13 @@
     const stillCurrent = () =>
       request === explorerRequest && window.GridWildINatAuth.getUser()?.id === linked.id;
 
-    if (progressEl) progressEl.innerHTML = "Loading progression...";
-    if (extraEl) extraEl.innerHTML = "Loading collection stats...";
+    // Keep the same explorer's cards at their full height during revalidation.
+    const refreshing =
+      window.__gwUser?.profile?.id === linked.id && statsEl.querySelector?.(".gw-list");
+    if (!refreshing) {
+      if (progressEl) progressEl.innerHTML = "Loading progression...";
+      if (extraEl) extraEl.innerHTML = "Loading collection stats...";
+    }
 
     try {
       const [user, recentObs] = await Promise.all([
@@ -2140,6 +2148,7 @@
     } catch (err) {
       if (!stillCurrent()) return;
       console.warn("Failed to load iNat ME panel profile:", err);
+      if (refreshing) return;
 
       if (extraEl) extraEl.textContent = "—";
       statsEl.innerHTML = `
@@ -2151,6 +2160,11 @@
       $("gwRetryUserLoadBtn")?.addEventListener("click", loadINatUserProfileIntoPanel);
     }
   }
+
+  window.addEventListener("gwBootstrapDetailsReady", () => {
+    renderFogProgress();
+    if (window.GridWildINatAuth?.getUser?.()) loadINatUserProfileIntoPanel();
+  });
 
   function renderAccounts() {
     const host = $("gwMeAccounts");

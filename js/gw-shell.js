@@ -283,7 +283,8 @@ let gwLastPageHiddenAt = 0;
 
 function applyGridWildBootstrapData(data) {
   window.__gwState = window.__gwState || {};
-  if(window.__gwState.player?.id!==data.player?.id)clearPlayerSurveys();
+  if(window.__gwState.player?.id!==data.player?.id &&
+     !window.GridWildOfflineField?.ownsSnapshot?.(data.player?.id))clearPlayerSurveys();
   window.__gwState.bootstrapReady = true;
   window.__gwState.onlineGameplayReady = true;
   window.__gwState.onlineBootstrapDeferred = false;
@@ -483,8 +484,9 @@ async function ensurePlayerBootstrapDetailsLoaded(options = {}) {
     window.GridWildAchievements?.refreshAchievementSummary?.();
     window.GridWildEconomy?.refreshHud?.();
     window.GridWildCharacter?.renderSummary?.();
-    window.initGridWildMobilePanels?.();
 
+    // This also runs after tab switches. Rebuilding every sheet here briefly
+    // collapses their contents and clamps the reader's scroll position.
     window.dispatchEvent(
       new CustomEvent("gwBootstrapDetailsReady", {
         detail: { playerPresence: data.player_presence || null }
@@ -510,6 +512,10 @@ let gwQuestDataOwner = null,
   gwQuestDataSequence = 0;
 async function ensureQuestDataLoaded(options = {}) {
   window.__gwState = window.__gwState || {};
+  if (window.GridWildOfflineField?.disconnected()) {
+    if (!window.__gwState.activeQuestId) await window.GridWildQuestContinuity?.restore?.();
+    return window.__gwState.quests || [];
+  }
   if (window.__gwState.questDataLoaded && options.force !== true)
     return window.__gwState.quests || [];
   const owner = [window.GridWildAPI.getPlayerId(), window.GridWildAPI.getSessionToken()].join(":");
@@ -572,19 +578,24 @@ function clearPlayerSurveys(){
   surveyGeneration++;
   gwSurveyDataPromise=null;
   if(!window.__gwState)return;
-  Object.assign(window.__gwState,{surveys:[],playerSurveys:[],surveyDataLoaded:false});
+  Object.assign(window.__gwState,{surveys:[],playerSurveys:[],surveyDataLoaded:false,offlineSurveyChecked:false});
   window.GridWildSurveyLayer?.render?.();
 }
 window.addEventListener("gwAccountChanged",clearPlayerSurveys);
 window.addEventListener("storage",event=>{
   if(!event.key||event.key==="gwPlayerId"||event.key==="gwAccount")clearPlayerSurveys();
 });
-window.addEventListener("gwSurveyStateChanged",()=>{
+window.addEventListener("gwSurveyStateChanged",event=>{
+  if(event.detail?.preview)return;
   surveyGeneration++;
   gwSurveyDataPromise=null;
 });
 async function ensureSurveyDataLoaded(options = {}) {
   window.__gwState = window.__gwState || {};
+  if (window.GridWildOfflineField?.disconnected()) {
+    await window.GridWildOfflineField.ready();
+    return window.__gwState.surveys || [];
+  }
   if (window.__gwState.surveyDataLoaded && options.force !== true)
     return window.__gwState.surveys || [];
   if (gwSurveyDataPromise && options.force !== true) return gwSurveyDataPromise;
@@ -594,6 +605,8 @@ async function ensureSurveyDataLoaded(options = {}) {
   gwSurveyDataPromise = (async () => {
     const data = await window.GridWildAPI.getSurveys();
     if(generation!==surveyGeneration||owner!==window.GridWildAPI.getPlayerId())return [];
+    if (!Array.isArray(data?.surveys) || !Array.isArray(data?.player_surveys))
+      throw Error("Incomplete survey refresh. Keeping saved surveys.");
     window.__gwState.surveys = data.surveys || [];
     window.__gwState.playerSurveys = data.player_surveys || [];
     window.__gwState.surveyDataLoaded = true;

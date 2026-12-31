@@ -1225,6 +1225,7 @@
         <button class="gw-here-minimize" type="button" aria-label="Minimize Here" title="Minimize Here">&minus;</button>
       </div>
       <div class="gw-here-map" id="gwHereMap"></div>
+      ${window.GridWildWalkGoals?.entry() || ""}
       <div class="gw-here-pie" id="gwHerePie">
         <button class="gw-here-pie-home" id="gwHerePieHome" type="button" aria-label="Reset taxa chart" title="Reset taxa chart">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -3228,6 +3229,8 @@
   function renderTaxaList(view = "common") {
     const context = currentTaxaListContext();
     if (!context.genera.length) {
+      if (window.GridWildRegions?.coverage?.(herePieState.taxaContext?.bounds) === "missing")
+        return '<div class="gw-here-taxa-heading">Open Offline regions on Wi-Fi to save genus details here.</div>';
       return `<div class="gw-here-taxa-heading">No genus-level taxa in this context</div>`;
     }
 
@@ -3622,7 +3625,8 @@
     const heat = window.GridWildPMTilesHeat;
     if ((!overview && (!limits?.tileLimit || !heat?.warmHereHeat)) || document.hidden ||
         (navigator.onLine === false && !window.GridWildRegions?.available()) || window.__gwFilters?.showHeat === false ||
-        window.GridWildMeOverlayFilter?.isActive?.() || window.GridWildIconicOverlayFilter?.isActive?.()) {
+        window.GridWildMeOverlayFilter?.isActive?.() ||
+        (window.GridWildIconicOverlayFilter?.isActive?.() && !(overview && window.GridWildRegions?.coverage?.(outer)))) {
       cancelHereHeat();
       return;
     }
@@ -3679,7 +3683,10 @@
     const limits = hereMap3dImmersed && !selectedContext ? distanceProfile() : null;
     const outer = limits?.tileLimit ? expandCellBounds(featureBounds, limits.pad) : null;
     if (!selectedContext && window.GridWildRegions?.available() && window.GridWildOfflineMap.preferSaved()) {
-      requestHereHeat(outer || here3dHeatBounds(renderBounds, null, hudFov), outer ? limits : localHeatLimits);
+      const near = here3dHeatBounds(renderBounds, null, hudFov);
+      if (api.hereNeedsMetadata?.() && window.GridWildRegions.coverage?.(near) !== "missing")
+        requestHereHeat(near, limits, true);
+      else requestHereHeat(outer || near, outer ? limits : localHeatLimits);
     } else if (!selectedContext && api.preferOverviewLifeHeat?.()) {
       requestHereHeat(here3dHeatBounds(renderBounds, null, hudFov), limits, true);
     } else if (api.hereNeedsMetadata?.()) {
@@ -4388,11 +4395,20 @@
     return genusCodexScriptPromise;
   }
 
+  function taxaPreview(area) {
+    const notes = [];
+    if (area?.capped) notes.push(`Preview · ${area.taxaCellCount} of ${area.cellCount} cells`);
+    const coverage = window.GridWildRegions?.coverage?.(area?.bounds);
+    if (coverage === "partial") notes.push("Partial offline coverage");
+    if (coverage === "missing") notes.push("Outside saved genus coverage");
+    return notes.join(" · ");
+  }
+
   function hereGuideContext() {
     // A pie drill-down changes the visible taxa, not the geographic selection.
     const rows = herePieState.record?.genera || [];
     const area = herePieState.taxaContext;
-    const preview = area?.capped ? `Preview · ${area.taxaCellCount} of ${area.cellCount} cells` : "";
+    const preview = taxaPreview(area);
     return { rows, preview };
   }
 
@@ -4411,7 +4427,7 @@
     const record = await readTaxa(gridApi(), context);
     return {
       label: view.selection?.label || (view.selection ? "Map selection" : "Here · map center"),
-      preview: context.capped ? "Preview · " + context.taxaCellCount + " of " + context.cellCount + " cells" : "",
+      preview: taxaPreview(context),
       rows: record?.genera || []
     };
   }
@@ -5074,6 +5090,10 @@
     herePieState.previewNote = taxaContext.capped
       ? `<div class="gw-here-taxa-heading">Taxa preview: ${taxaContext.taxaCellCount}/${taxaContext.cellCount} selected cells</div>`
       : "";
+    if (window.GridWildRegions?.coverage?.(taxaBounds)) {
+      const note = taxaPreview(taxaContext);
+      herePieState.previewNote = note ? `<div class="gw-here-taxa-heading">${esc(note)}</div>` : "";
+    }
     if (statsEl) {
       statsEl.innerHTML = renderHereStats(
         summarizeTaxaRecord(record, {

@@ -436,7 +436,10 @@ const origin = "https://www.gridwild.com";
     assert.equal(await page.locator(".gw-draft-obs-row").count(),0);
     await page.waitForFunction(()=>GridWildDraftStorage.uploadReceipts().length===5);
     assert.equal(await progress.textContent(),"4 of 4 uploaded to iNaturalist");
+    await page.locator("#gwDraftPopup header button").click();
     assert.equal(await page.locator("#gwRecentINatList [data-draft-edit]").count(),0);
+    assert.equal(await page.locator("#gwRecentINatList .gw-recent-inat-link").count(),3);
+    await page.locator("#gwRecentINatList [data-more-recent]").click();
     assert.equal(await page.locator("#gwRecentINatList .gw-recent-inat-link").count(),5);
     assert.doesNotMatch(await page.locator("#gwRecentINatList").textContent(),/saved copy/i);
     await page.evaluate(async()=>{
@@ -451,7 +454,6 @@ const origin = "https://www.gridwild.com";
     });
     assert.match(await page.locator("#gwRecentINatList").textContent(),/White oak/i);
     assert.equal(await page.locator('#gwRecentINatList a[href$="/observations/55"]').count(),1);
-    await page.locator("#gwDraftPopup header button").click();
     console.log("Four submitted drafts advanced through queued, partial, paused and completed without reloading");
     const acknowledgements=await page.evaluate(async()=>{
       const saved=window.postFunction;

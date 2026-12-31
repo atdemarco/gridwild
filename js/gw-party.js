@@ -3205,6 +3205,7 @@
         </div>
       </div>
 
+      <div data-walk-private></div>
       ${finishStatus(id)}
       <button type="button" class="gw-mini-btn" data-trip-replay>▶ Replay</button>
       <div class="gw-party-recap-map" id="gwPartyRecapMap_${esc(id)}">
@@ -3287,10 +3288,28 @@
     document.body.appendChild(root);
 
     bindReplay(root, () => makePartyReportPayload(id), route);
+    let unmount;
     const closeRecap = () => {
+      unmount?.();
       destroyPartyRecapMaps(root);
       root.remove();
     };
+
+    // Mount only on the participant's local view, outside report serialization.
+    const player = window.GridWildAPI?.getPlayerId?.();
+    if (player && (leadsParty(id) || getPartyMembers(id).some(m => m.playerId === player) ||
+        evidence.some(e => e.playerId === player))) {
+      const start = Date.parse(p.startsAt || p.createdAt);
+      const end = Date.parse(p.endedAt || p.completedAt);
+      const focus = window.GridWildWalkGoals?.current();
+      const overlaps = focus && start <= (focus.end || Date.now()) &&
+        focus.start <= (end || Date.now()) && Math.abs(focus.start - start) < 86400000;
+      unmount = window.GridWildWalkReview?.mount(root.querySelector("[data-walk-private]"), {
+        start, end, genus: overlaps ? focus.genus : null,
+        questId: p.linkedQuestId || (overlaps ? focus.questId : null),
+        partyRows: () => getPartyEvidenceRows(id), leave: closeRecap
+      });
+    }
 
     root.querySelectorAll("[data-party-close]").forEach((btn) => {
       btn.onclick = closeRecap;

@@ -23,7 +23,8 @@ public final class RegionPlugin extends Plugin {
     private static final ExecutorService pool=Executors.newFixedThreadPool(3);
     static URL source(String value,long offset,int length) throws Exception {
         URL url=new URL(value);
-        if(!value.matches("https://assets\\.gridwild\\.com/(osm/protomaps|previews|terrain/us-m1-g2-v1)/[a-zA-Z0-9_./-]+\\.(json|bin|pmtiles)")
+        boolean metadata=value.matches("https://assets\\.gridwild\\.com/previews/[\\w-]+/regions/-?\\d+_-?\\d+/metadata/shards/[\\w-]+\\.json\\.gz");
+        if((!metadata && !value.matches("https://assets\\.gridwild\\.com/(osm/protomaps|previews|terrain/us-m1-g2-v1)/[a-zA-Z0-9_./-]+\\.(json|bin|pmtiles)"))
            || value.contains("..") || offset<0 || offset>1L<<45 || length<0 || length>4*1024*1024 ||
            (length>0)!=value.endsWith(".pmtiles")) throw new IllegalArgumentException();
         return url;
@@ -43,6 +44,7 @@ public final class RegionPlugin extends Plugin {
                 c.setConnectTimeout(12000);
                 c.setReadTimeout(25000);
                 String range=offset+"-"+(offset+length-1);
+                if(value.endsWith(".json.gz")) c.setRequestProperty("Accept-Encoding","identity");
                 if(length>0){
                     c.setRequestProperty("Range","bytes="+range);
                     c.setRequestProperty("Accept-Encoding","identity");

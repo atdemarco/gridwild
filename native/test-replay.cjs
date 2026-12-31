@@ -95,6 +95,7 @@ const origin = "https://www.gridwild.com";
       GridWildParty.openStaticPartyReport(report);
       window.beforeReplay = map.getCenter();
     });
+    assert.equal(await page.locator("[data-walk-private]").count(), 0);
     assert.equal(await page.locator("a[data-trip-inat]").count(),1);
     assert.equal(await page.locator("a[data-trip-inat]").getAttribute("href"),
       "https://www.inaturalist.org/observations/123");
@@ -260,6 +261,7 @@ const origin = "https://www.gridwild.com";
     );
     await page.locator(".gw-party-recap [data-party-close]").click();
     const history = await page.evaluate(() => {
+      GridWildAPI.getPlayerId = () => "host";
       const state = window.__gwState ||= {};
       const party = {id:"walk",name:"Mini Bioblitz",status:"ended",ended_at:new Date().toISOString(),
         created_at:new Date(Date.now()-52*60000).toISOString(),route_distance_meters:3918,progress:41};
@@ -275,6 +277,8 @@ const origin = "https://www.gridwild.com";
       return html;
     });
     assert.match(history,/41 counted · 2.4 mi route/);
+    assert.match(await page.locator("[data-walk-private]").innerText(), /1 find counted for your party/);
+    assert.match(await page.locator("[data-walk-private]").innerText(), /1 observation on iNaturalist/);
     await page.locator("#gwPartySyncRecapBtn").click();
     const ivy = page.locator('a[data-trip-inat="700"]');
     await ivy.getByText("Common ivy").waitFor();

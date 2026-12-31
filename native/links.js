@@ -25,6 +25,8 @@
         return window.GridWildQuests.openLinkedSurvey(link.id);
       case "vista":
         return window.GridWildVistas.openLink(link.id, link.snapshot);
+      case "wildlist":
+        return window.GridWildPlaylists.openLink(link.id);
     }
   }
 

@@ -35,9 +35,7 @@
   ]);
   const pageSize = 24;
 
-  function summarize(observations, progress) {
-    const accounts = window.GridWildGenusAccounts;
-    const lessons = window.GridWildFieldCourses.track.lessons;
+  function sightingHistory(observations) {
     const seen = new Map();
     const calendar = months.map(() => new Set());
     for (const obs of observations) {
@@ -57,6 +55,13 @@
       if (date) calendar[Number(date[2]) - 1].add(name);
       if (!seen.has(name) || (date && date[1] > seen.get(name))) seen.set(name, date?.[1] || "");
     }
+    return { seen, calendar };
+  }
+
+  function summarize(observations, progress) {
+    const accounts = window.GridWildGenusAccounts;
+    const lessons = window.GridWildFieldCourses.track.lessons;
+    const { seen, calendar } = sightingHistory(observations);
     const cards = Object.entries(accounts).map(([genus, account]) => ({
       genus,
       account,
@@ -483,5 +488,5 @@
       window.GridWildDuoClassroom.syncForGuide()
     ]).then(update);
   }
-  window.GridWildKnowledge = { open, summarize, matches };
+  window.GridWildKnowledge = { open, summarize, matches, sightingHistory };
 })();

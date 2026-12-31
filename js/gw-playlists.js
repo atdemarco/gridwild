@@ -57,7 +57,35 @@
 
     .gw-playlist-empty-dialog {
       width: min(420px, 94vw);
-      overflow: hidden;
+      overflow: auto;
+    }
+
+    .gw-wildlist-choices {
+      max-height: 32dvh;
+      overflow: auto;
+      text-align: left;
+      margin-top: 10px;
+    }
+
+    .gw-wildlist-choices > * {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 0;
+      border-bottom: 1px solid #ffffff26;
+      overflow-wrap: anywhere;
+    }
+
+    .gw-wildlist-choices input {
+      width: 20px;
+      height: 20px;
+      flex: none;
+      accent-color: #f0d18a;
+    }
+
+    .gw-wildlist-choices span {
+      flex: 1;
+      min-width: 0;
     }
 
     .gw-playlist-empty-mark {
@@ -198,14 +226,6 @@
       padding: 7px 9px;
       font-size: 11px;
       white-space: nowrap;
-    }
-
-    .gw-wildlist-library-status {
-      color: rgba(239,230,211,0.62);
-      font-size: 11px;
-      min-height: 14px;
-      margin-top: 5px;
-      text-align: right;
     }
 
     .gw-wildlist-picker {
@@ -825,7 +845,7 @@
       template: playlist.template || null,
       observationIds: playlist.observationIds || [],
       snapshotObservations: playlist.snapshotObservations || [],
-      visibility: playlist.visibility || "unlisted",
+      visibility: "local",
       coverObsId: playlist.coverObsId || null,
       source: playlist.source || null,
       sourceParty: playlist.sourceParty || null,
@@ -1697,12 +1717,13 @@
           <div>
             <div class="gw-wildlist-library-title" id="gwWildlistLibraryTitle">My Wildlists</div>
             <div class="gw-wildlist-library-sub">
-              Open a field story or share a link.
+              Saved on this device. Share selected public finds by link.
             </div>
           </div>
           <button class="gw-mini-btn" id="gwWildlistLibraryCloseBtn" type="button">Close</button>
         </div>
 
+        <button class="gw-mini-btn" id="gwWildlistLinksBtn" type="button">Manage shared links</button>
         <div class="gw-wildlist-library-list">
           ${all.map((p) => renderLibraryItem(p)).join("")}
         </div>
@@ -1714,6 +1735,7 @@
     const close = () => modal.remove();
 
     modal.querySelector("#gwWildlistLibraryCloseBtn").onclick = close;
+    modal.querySelector("#gwWildlistLinksBtn").onclick = manageLinks;
 
     modal.querySelectorAll(".gw-wildlist-library-open").forEach((btn) => {
       btn.onclick = (evt) => {
@@ -1725,11 +1747,9 @@
     });
 
     modal.querySelectorAll(".gw-wildlist-library-share").forEach((btn) => {
-      btn.onclick = async (evt) => {
+      btn.onclick = (evt) => {
         evt.preventDefault();
-        const id = btn.dataset.playlistId;
-        const status = getLibraryField(modal, "gw-wildlist-library-status", id);
-        await copyPlaylistShareLink(id, status);
+        sharePlaylist(getById(btn.dataset.playlistId));
       };
     });
 
@@ -1740,14 +1760,6 @@
     modal.addEventListener("keydown", (evt) => {
       if (evt.key === "Escape") close();
     });
-  }
-
-  function getLibraryField(root, className, playlistId) {
-    return (
-      Array.from(root.querySelectorAll(`.${className}`)).find(
-        (el) => String(el.dataset.playlistId) === String(playlistId)
-      ) || null
-    );
   }
 
   function renderLibraryItem(playlist) {
@@ -1775,7 +1787,6 @@
           </div>
         </div>
 
-        <div class="gw-wildlist-library-status" data-playlist-id="${esc(playlist.id)}"></div>
       </section>
     `;
   }
@@ -1796,10 +1807,11 @@
           No Wildlists yet
         </div>
         <div class="gw-playlist-empty-copy">
-          Create your first Wildlist to collect observations into a field story you can reopen and share.
+          Create a Wildlist to save a collection on this device.
         </div>
         <div class="gw-playlist-dialog-actions">
           <button class="gw-mini-btn" id="gwEmptyWildlistsCloseBtn" type="button">Close</button>
+          <button class="gw-mini-btn" id="gwWildlistLinksBtn" type="button">Manage shared links</button>
           <button class="gw-mini-btn gw-playlist-primary-btn" id="gwEmptyWildlistsCreateBtn" type="button">Create Wildlist</button>
         </div>
       </div>
@@ -1810,6 +1822,7 @@
     const close = () => modal.remove();
 
     modal.querySelector("#gwEmptyWildlistsCloseBtn").onclick = close;
+    modal.querySelector("#gwWildlistLinksBtn").onclick = manageLinks;
     modal.querySelector("#gwEmptyWildlistsCreateBtn").onclick = () => {
       close();
       openCreateMenu();
@@ -1826,26 +1839,153 @@
     modal.querySelector("#gwEmptyWildlistsCreateBtn")?.focus();
   }
 
-  function getShareUrl(playlistId) {
-    const url = new URL(window.location.href);
-    url.searchParams.set("gw_playlist", playlistId);
-    return url.toString();
+  function canShare() {
+    if (!window.GridWildAPI?.getSessionToken?.()) {
+      openThemedNotice("Sign in to share", "Wildlists stay on this device. Sign in to GridWild to create or manage links.");
+      return false;
+    }
+    if (navigator.onLine === false) {
+      openThemedNotice("You’re offline", "Reconnect to create or manage Wildlist links.");
+      return false;
+    }
+    return true;
   }
 
-  async function copyPlaylistShareLink(playlistId, statusEl = null) {
-    const link = getShareUrl(playlistId);
+  async function copyLink(token) {
+    const link = window.GridWildLinks.create("wildlist", token);
+    if (!window.GridWildLinks.parse(link)) throw new Error("No Wildlist link returned.");
     try {
       await navigator.clipboard.writeText(link);
-      if (statusEl) {
-        statusEl.textContent = "Share link copied.";
-        setTimeout(() => {
-          if (statusEl.textContent === "Share link copied.") statusEl.textContent = "";
-        }, 2200);
-      } else {
-        alert("Wildlist link copied.");
-      }
+      showPlaylistToast("Wildlist link copied.");
     } catch {
-      prompt("Copy this Wildlist link:", link);
+      prompt("Copy this Wildlist link", link);
+    }
+  }
+
+  function publishedId(o) {
+    const local = o.source === "party" || o.source === "draft" || o.draftId || o.source_observation_id;
+    const id = o.inatObservationId || o.inat_observation_id || (!local && o.id);
+    return /^[1-9]\d*$/.test(String(id)) && Number.isSafeInteger(Number(id)) ? Number(id) : null;
+  }
+
+  // Recheck privacy on every open. Do not join public rows to the viewer's
+  // cache, which may contain private locations and local draft images.
+  async function publicFinds(ids) {
+    const api = window.GridWildRecentINat;
+    const byId = new Map();
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100);
+      const rows = await api.fetchObservationBatch(batch, { fresh: true });
+      for (const raw of rows) {
+        if (!batch.includes(raw?.id) || !api.isOpenObservation(raw)) continue;
+        const row = api.forDisplay(raw);
+        row.uri = "https://www.inaturalist.org/observations/" + raw.id;
+        byId.set(raw.id, row);
+      }
+    }
+    return ids.map(id => byId.get(id)).filter(Boolean);
+  }
+
+  async function sharePlaylist(playlist) {
+    if (!playlist || !canShare()) return;
+    const rows = window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
+    const ids = [...new Set(rows.map(publishedId).filter(Boolean))];
+    const modal = openThemedDialog({
+      title: "Share a Wildlist", mark: "↗",
+      body: "Checking public iNaturalist observations…",
+      primaryLabel: "Create and copy link",
+      primaryBusyLabel: "Creating…",
+      secondaryLabel: "Cancel",
+      errorMessage: "Sharing is unavailable. Your Wildlist is still saved on this device.",
+      onPrimary: async () => {
+        const title = modal.querySelector("#gwWildlistPublicTitle").value.trim();
+        const selected = [...modal.querySelectorAll("input:checked")].map(el => Number(el.value));
+        copy.inert = true;
+        try {
+          const { token } = await window.GridWildAPI.wildlists("share", { title, ids: selected });
+          if (modal.isConnected) await copyLink(token);
+        } finally {
+          copy.inert = false;
+        }
+      }
+    });
+    const create = modal.querySelector("[data-dialog-primary]");
+    const copy = modal.querySelector(".gw-playlist-empty-copy");
+    create.disabled = true;
+    try {
+      const finds = await publicFinds(ids);
+      if (!modal.isConnected) return;
+      if (!finds.length) {
+        copy.textContent = "No public finds to share. Drafts, private or obscured observations and missing records are excluded.";
+        return;
+      }
+      copy.innerHTML = `
+        <label class="gw-custom-wildlist-field"><span>Public title</span>
+          <input id="gwWildlistPublicTitle" maxlength="120" style="font-size:16px;margin-bottom:10px"
+            value="${esc(playlist.title.slice(0, 120))}">
+        </label>
+        Anyone with the link can see this title and the selected public finds, including public locations.
+        Edits and local deletion won’t change the link. Revoke it in My Wildlists → Manage shared links.
+        <div class="gw-wildlist-choices">
+          ${finds.map((o, i) => `
+            <label><input type="checkbox" value="${o.id}" ${i < 200 ? "checked" : ""}>
+            ${o.photo_square_url ? `<img src="${esc(o.photo_square_url)}" width="40" height="40" alt="" loading="lazy">` : ""}
+            <span>${esc(getWildlistObsName(o))} · #${o.id}${o.observed_on ? " · " + esc(o.observed_on) : ""}</span></label>`).join("")}
+        </div>`;
+      const update = () => {
+        const count = copy.querySelectorAll("input:checked").length;
+        const excluded = rows.length - finds.length;
+        modal.querySelector("[data-dialog-status]").textContent =
+          `${count} selected${finds.length > 200 ? " (maximum 200)" : ""}` +
+          (excluded ? ` · ${excluded} duplicate, private, unpublished or unavailable` : "");
+        create.disabled = !copy.querySelector("#gwWildlistPublicTitle")?.value.trim() || !count || count > 200;
+      };
+      copy.oninput = update;
+      update();
+    } catch {
+      copy.textContent = "Couldn’t verify public observations. Check your connection and try again.";
+    }
+  }
+
+  async function manageLinks() {
+    if (!canShare()) return;
+    const modal = openThemedDialog({
+      title: "Shared Wildlist links", body: "Loading links…", primaryLabel: "Done"
+    });
+    const copy = modal.querySelector(".gw-playlist-empty-copy");
+    const status = modal.querySelector("[data-dialog-status]");
+    try {
+      const { links } = await window.GridWildAPI.wildlists("mine");
+      if (!modal.isConnected) return;
+      copy.textContent = links.length ? "Revoking a link stops future opens on every device." : "No active links.";
+      const list = document.createElement("div");
+      list.className = "gw-wildlist-choices";
+      for (const link of links) {
+        const row = document.createElement("div");
+        row.innerHTML = `<span>${esc(link.title)} · ${esc(link.count)}<br>
+          ${esc(new Date(link.createdAt).toLocaleString())}</span>
+          <button class="gw-mini-btn" type="button">Copy</button>
+          <button class="gw-mini-btn" type="button">Revoke</button>`;
+        const [copyButton, revoke] = row.querySelectorAll("button");
+        copyButton.onclick = () => copyLink(link.token);
+        revoke.onclick = async () => {
+          if (!confirm(`Stop sharing “${link.title}” through this link?`)) return;
+          revoke.disabled = true;
+          try {
+            await window.GridWildAPI.wildlists("revoke", { token: link.token });
+            row.remove();
+            status.textContent = "Link revoked.";
+            if (!list.childElementCount) copy.textContent = "No active links.";
+          } catch {
+            status.textContent = "Couldn’t revoke this link. Try again.";
+            revoke.disabled = false;
+          }
+        };
+        list.appendChild(row);
+      }
+      copy.appendChild(list);
+    } catch {
+      copy.textContent = "Couldn’t load your links. Check your connection and try again.";
     }
   }
 
@@ -1898,12 +2038,9 @@
     };
   }
 
-  function initWildlistMiniMap(playlistId) {
-    const host = document.getElementById("gwWildlistMiniMap");
+  function initWildlistMiniMap(host, observations) {
     if (!host || !window.L) return;
 
-    const playlist = getById(playlistId);
-    const observations = playlist?.snapshotObservations || [];
     const cleanPointName = (value) => {
       const label = String(value || "").trim();
       if (!label || /^(unknown|unknown taxon|unknown organism)$/i.test(label)) {
@@ -1995,20 +2132,20 @@
     document.querySelectorAll(".gw-playlist-backdrop").forEach(el => el.remove());
   });
 
-  function openViewer(playlistId) {
+  function openViewer(playlistId, shared = null) {
     ensureStyles();
-    const playlist = getById(playlistId);
+    const playlist = shared || getById(playlistId);
     if (!playlist) {
       alert("Wildlist not found.");
       return;
     }
 
-    const observations = window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
+    const observations = shared ? shared.snapshotObservations :
+      window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
     const coverObs = getPlaylistCoverObs(observations, playlist);
     const coverImg =
       coverObs?.photo_medium_url || coverObs?.photo_square_url || coverObs?.photo_url || "";
     const stats = getPlaylistStats(observations);
-    const author = window.__gwUser?.username || "unknown";
 
     const modal = document.createElement("div");
     modal.className = "gw-playlist-backdrop";
@@ -2077,7 +2214,7 @@
         color:rgba(255,239,201,0.90);
         text-shadow:0 1px 8px rgba(0,0,0,0.8);
       ">
-        by @${esc(author)}
+        ${shared ? "Shared Wildlist · Read only" : "Saved on this device"}
       </div>
     </div>
   </div>
@@ -2131,11 +2268,11 @@
             : ""
         }
 
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px;">
-        <button class="gw-mini-btn" id="gwWildlistCopyLinkBtn">Copy Share Link</button>
+        ${shared ? "" : `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px;">
+        <button class="gw-mini-btn" id="gwWildlistCopyLinkBtn">Share</button>
         <button class="gw-mini-btn" id="gwWildlistEditBtn">Edit</button>
         <button class="gw-mini-btn" id="gwWildlistDeleteBtn">Delete</button>
-        </div>
+        </div>`}
 
         <div style="
           display:grid;
@@ -2143,7 +2280,7 @@
           gap:10px;
           margin-top:14px;
         ">
-          ${observations.map((o, i) => renderObsTile(o, playlist.id, i)).join("")}
+          ${observations.map((o, i) => renderObsTile(o, playlist.id, i, !!shared)).join("")}
         </div>
       </div>
     `;
@@ -2151,7 +2288,9 @@
     document.body.appendChild(modal);
 
     setTimeout(() => {
-      initWildlistMiniMap(playlist.id);
+      if (!modal.isConnected) return;
+      initWildlistMiniMap(modal.querySelector("#gwWildlistMiniMap"), observations);
+      if (shared) return;
       window.GridWildTripFinds.hydrate(observations, (i, url) => {
         const box = modal.querySelectorAll('.gw-wildlist-slide-tile')[i]?.firstElementChild;
         if (!box) return;
@@ -2166,7 +2305,7 @@
         evt.stopPropagation();
 
         const i = Number(tile.dataset.index || 0);
-        openSlideshow(playlist.id, i);
+        openSlideshow(playlist.id, i, shared);
       };
     });
 
@@ -2188,12 +2327,15 @@
 
     modal.querySelector("#gwWildlistCloseBtn").onclick = () => modal.remove();
 
-    modal.querySelector("#gwWildlistCopyLinkBtn").onclick = async () => {
-      await copyPlaylistShareLink(playlist.id);
+    modal.onclick = (evt) => {
+      if (evt.target === modal) modal.remove();
     };
+    if (shared) return;
+
+    modal.querySelector("#gwWildlistCopyLinkBtn").onclick = () => sharePlaylist(playlist);
 
     modal.querySelector("#gwWildlistDeleteBtn").onclick = () => {
-      if (!confirm(`Delete "${playlist.title}"?`)) return;
+      if (!confirm(`Delete "${playlist.title}" from this device? Shared links stay active until revoked in Manage shared links.`)) return;
       deleteById(playlist.id);
       modal.remove();
       renderSummary();
@@ -2204,18 +2346,16 @@
       openCustomBuilderFromPlaylist(playlist.id);
     };
 
-    modal.onclick = (evt) => {
-      if (evt.target === modal) modal.remove();
-    };
   }
 
-  function openSlideshow(playlistId, startIndex = 0) {
+  function openSlideshow(playlistId, startIndex = 0, shared = null) {
     ensureStyles();
 
-    const playlist = getById(playlistId);
+    const playlist = shared || getById(playlistId);
     if (!playlist) return;
 
-    const observations = window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
+    const observations = shared ? shared.snapshotObservations :
+      window.GridWildTripFinds.resolve(playlist.snapshotObservations || []);
     if (!observations.length) return;
 
     let idx = Math.max(0, Math.min(startIndex, observations.length - 1));
@@ -2280,7 +2420,7 @@
           ${
             o.uri
               ? `
-            <a class="gw-mini-btn" href="${esc(o.uri)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none;">
+            <a class="gw-mini-btn" href="${esc(o.uri)}" target="_blank" rel="noopener noreferrer" style="text-align:center;text-decoration:none;">
               Open iNaturalist
             </a>
           `
@@ -2311,7 +2451,7 @@
 
     document.body.appendChild(modal);
     render();
-    window.GridWildTripFinds.hydrate(observations, (i,url) => {
+    if (!shared) window.GridWildTripFinds.hydrate(observations, (i,url) => {
       observations[i].photo_medium_url = url;
       if (i === idx) render();
     }, () => modal.isConnected);
@@ -2339,7 +2479,7 @@
     });
   }
 
-  function renderObsTile(o, playlistId = "", index = 0) {
+  function renderObsTile(o, playlistId = "", index = 0, readOnly = false) {
     const img = o.photo_medium_url || o.photo_square_url || o.photo_url || "";
     const name = o.taxon || o.common_name || o.scientific_name || "Unknown taxon";
 
@@ -2375,25 +2515,63 @@
         ${esc(o.observed_on || "unknown date")}
       </div>
 
-      <button
+      ${readOnly ? "" : `<button
         class="gw-mini-btn gw-set-cover-btn"
         type="button"
         data-obs-id="${esc(o.id)}"
         style="margin-top:7px;width:100%;padding:6px 7px;font-size:10px;"
       >
         Set Cover
-      </button>
+      </button>`}
     </div>
   `;
   }
 
+  async function openLink(token) {
+    const modal = openThemedDialog({
+      title: "Shared Wildlist", body: "Checking public observations…", primaryLabel: "Close"
+    });
+    const copy = modal.querySelector(".gw-playlist-empty-copy");
+    try {
+      const { title, ids } = await window.GridWildAPI.wildlists("get", { token });
+      if (!modal.isConnected) return;
+      const finds = await publicFinds(ids);
+      if (!modal.isConnected) return;
+      if (!finds.length) {
+        copy.textContent = "None of these observations are currently public.";
+        return;
+      }
+      modal.remove();
+      openViewer(token, {
+        id: token, title, snapshotObservations: finds,
+        description: finds.length < ids.length ? "Some finds are no longer public or available." : ""
+      });
+    } catch (err) {
+      copy.textContent = err.status === 404
+        ? "This Wildlist link is unavailable or has been revoked."
+        : "Couldn’t load this Wildlist. Check your connection and try again.";
+    }
+  }
+
+  let handledLink = false;
   function handlePlaylistFromUrl() {
+    if (handledLink) return;
     const params = new URLSearchParams(window.location.search);
+    const token = params.get("wildlist");
+    if (token) {
+      handledLink = true;
+      const start = () => openLink(token);
+      if (window.__gwState?.bootstrapReady) start();
+      else window.addEventListener("gwBootstrapReady", start, { once: true });
+      return;
+    }
     const id = params.get("gw_playlist");
     if (!id) return;
 
+    handledLink = true;
     setTimeout(() => {
-      openViewer(id);
+      if (getById(id)) openViewer(id);
+      else openThemedNotice("Device-only Wildlist", "This older link works on the original device. Ask the owner for a new shared link.");
     }, 300);
   }
 
@@ -2564,6 +2742,7 @@
     renderSummary,
     bindButtons,
     handlePlaylistFromUrl,
+    openLink,
     openViewer,
     openCreateMenu,
     openLibrary,

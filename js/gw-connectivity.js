@@ -11,6 +11,7 @@
   let run = null,
     timer,
     retryTimer,
+    pillDelay,
     probe,
     registration,
     hiddenAt = 0,
@@ -35,9 +36,10 @@
     const label = document.getElementById("gwConnectionLabel"),
       button = document.getElementById("gwConnectionButton");
     if (!label || !button) return;
-    label.textContent = messages[state.status];
-    button.dataset.connection = state.status;
-    button.title = `${messages[state.status]} · ${state.offlineReady ? "Offline startup ready" : state.preparing ? "Preparing offline startup" : "Offline startup not ready"}. Tap for details.`;
+    const shown = state.status === "checking" && pillDelay != null ? "online" : state.status;
+    if (label.textContent !== messages[shown]) label.textContent = messages[shown];
+    button.dataset.connection = shown;
+    button.title = `${messages[shown]} · ${state.offlineReady ? "Offline startup ready" : state.preparing ? "Preparing offline startup" : "Offline startup not ready"}. Tap for details.`;
     const panel = document.getElementById("gwConnectionDetails");
     if (!panel) return;
     document.getElementById("gwConnectionMessage").textContent =
@@ -88,6 +90,14 @@
         state.status = "offline";
         return false;
       }
+      // Brief rechecks keep the last good pill. The details panel and sync
+      // listeners still receive the real status, including immediate failures.
+      if (state.status === "online" && reason !== "retry") {
+        pillDelay = window.setTimeout(() => {
+          pillDelay = null;
+          if (state.status === "checking") render();
+        }, 1000);
+      }
       state.status = "checking";
       notify();
       probe = new AbortController();
@@ -130,6 +140,8 @@
         probe = null;
       }
     })().finally(() => {
+      window.clearTimeout(pillDelay);
+      pillDelay = null;
       run = null;
       state.recovering = false;
       notify();

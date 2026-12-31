@@ -1085,9 +1085,10 @@
           s
         );
         if (!confirmed || session !== s) return;
+        const field = window.GridWildFieldSync?.submission();
         await persist(s);
         savedForUpload = true;
-        await outbox.enqueue(s.working.id, identity);
+        await outbox.enqueue(s.working.id, identity, field);
         if (session === s) {
           close(s);
           notify(

@@ -378,7 +378,16 @@ function explorerPanel(fetch) {
   const b = browser("gw-inat-auth.js", fetch);
   const stats = () => {
     const card = {};
-    return { card, closest: () => card };
+    return {
+      card,
+      closest: () => card,
+      innerHTML: "",
+      // Clearing textContent removes the rendered stats in a real element.
+      set textContent(value) { this.innerHTML = value; },
+      querySelector(selector) {
+        return selector === ".gw-list" && this.innerHTML.includes('class="gw-list"');
+      }
+    };
   };
   const panels = {
     gwUserProgressBody: stats(),
@@ -463,6 +472,15 @@ test("a verified profile populates Field Progress and Collection and a late repl
   assert.match(b.panels.gwUserExtraStats.innerHTML, /@naturalist/);
   assert.equal(b.panels.gwRecentINatActions.style.display, "grid");
   assert.equal(b.window.__gwUser.profile.login, "naturalist");
+  const progress = b.panels.gwUserProgressBody.innerHTML;
+  const collection = b.panels.gwUserExtraStats.innerHTML;
+  deliver = null;
+  b.listeners.get("gwBootstrapDetailsReady")();
+  assert.equal(typeof deliver, "function");
+  assert.equal(b.panels.gwUserProgressBody.innerHTML, progress);
+  assert.equal(b.panels.gwUserExtraStats.innerHTML, collection);
+  deliver();
+  await new Promise(setImmediate);
   b.window.refreshGridWildMePanel();
   b.setSession("");
   b.listeners.get("gwAccountChanged")();

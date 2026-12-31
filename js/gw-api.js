@@ -377,6 +377,8 @@ function gridWildINatHeaders() {
 window.GridWildAPI = {
   vistas: (action, payload = {}) =>
     postFunction("vistas", { ...payload, action }, { timeoutMs: 22000 }),
+  wildlists: (action, payload = {}) =>
+    postFunction("wildlists", { ...payload, action }, { timeoutMs: 22000 }),
   async getBootstrap(options = {}) {
     if (gridWildBootstrapPromise) return gridWildBootstrapPromise;
     const owner = [this.getPlayerId(), this.getSessionToken()].join(":");

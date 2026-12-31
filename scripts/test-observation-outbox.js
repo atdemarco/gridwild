@@ -330,6 +330,28 @@ test("a first batch submission offline offers a walk on reconnect, once per play
   assert.equal(starts.length, 0);
 });
 
+test("a private recap prevents duplicate walk prompts without opting out of future walks", async () => {
+  const app = fixture();
+  const { offers, starts } = app.enableWalks();
+  const { id } = await app.add();
+  const save = () => app.window.dispatchEvent(new CustomEvent("gwPhotoObservationSaved", {detail:{draftId:id}}));
+  let current = { start: 1 };
+  app.window.GridWildWalkGoals = { current: () => current };
+  save();
+  await settle();
+  assert.equal(offers.length, 0);
+  current = {start: 1, end: 2};
+  save();
+  await settle();
+  assert.equal(offers.length, 1);
+  current = {start: 3};
+  app.window.dispatchEvent(new CustomEvent("gwWalkFocusChanged"));
+  assert.equal(offers[0].signal.aborted, true);
+  offers[0].resolve({ confirmed: true });
+  await settle();
+  assert.equal(starts.length, 0);
+});
+
 test("starting or joining a party prevents and cancels pending walk offers", async () => {
   const app = fixture();
   const { offers, starts } = app.enableWalks();

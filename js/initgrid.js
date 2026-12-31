@@ -2105,6 +2105,7 @@ function scheduleObserverDictionaryWarmLoad(delay = 15000) {
 }
 
 async function loadObserverDictionary() {
+  if (window.GridWildRegions?.metadata && window.GridWildOfflineMap.preferSaved()) return {};
   if (window.__gwObserverDict) return window.__gwObserverDict;
   if (window.__gwObserverDictPromise) return window.__gwObserverDictPromise;
   const generation = window.__gwMetadataGeneration;
@@ -2258,6 +2259,8 @@ async function loadMetadataDictionaries(region = null) {
 }
 
 async function fetchMetadataShardJson(url) {
+  if (window.GridWildRegions?.metadata && window.GridWildOfflineMap.preferSaved())
+    return window.GridWildRegions.metadata(url);
   const resp = await fetch(url, { cache: "force-cache" });
   if (!resp.ok) {
     throw new Error(`Failed to load GridWild metadata shard: HTTP ${resp.status} for ${url}`);

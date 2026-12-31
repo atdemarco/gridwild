@@ -54,7 +54,7 @@
     {
       id: "builtin_unobserved",
       builtin: true,
-      name: "Unobserved cells",
+      name: "Cells with no mapped records",
       spec: {
         metric: "count",
         lens: "classic",
@@ -94,7 +94,7 @@
     minimized: false,
     previewLayer: null,
     previewTimer: null,
-    latestPreview: null,
+    previewRevision: 0,
     nameTouched: false
   };
 
@@ -598,7 +598,7 @@
       {
         all: "all cells",
         observed: "observed cells",
-        unobserved: "unobserved cells",
+        unobserved: "cells with no mapped records",
         stale365: "stale observed cells"
       }[spec.observedFilter] || "target cells";
     const signal = spec.metric === "lens" ? lensLabel(spec.lens) : metricLabel(spec.metric);
@@ -694,7 +694,7 @@
                   <select id="gwQtbObserved" data-gw-qtb-control="observedFilter">
                     <option value="all" ${selectedAttr("all", spec.observedFilter)}>All cells</option>
                     <option value="observed" ${selectedAttr("observed", spec.observedFilter)}>Observed historically</option>
-                    <option value="unobserved" ${selectedAttr("unobserved", spec.observedFilter)}>Never observed</option>
+                    <option value="unobserved" ${selectedAttr("unobserved", spec.observedFilter)}>No mapped records</option>
                     <option value="stale365" ${selectedAttr("stale365", spec.observedFilter)}>Observed, stale >1 year</option>
                   </select>
                 </div>
@@ -750,6 +750,7 @@
                     <span class="gw-qtb-preview-status" data-gw-qtb-source>${esc(sourceModeLabel(context))}</span>
                   </div>
                   <div class="gw-qtb-preview-status" data-gw-qtb-status>Building preview...</div>
+                  <button class="gw-qtb-btn" type="button" data-gw-qtb-retry hidden>Retry map data</button>
                 </div>
               </div>
             </div>
@@ -800,7 +801,6 @@
       }
     });
     syncLensControl();
-    state.latestPreview = null;
     state.nameTouched = false;
     updateNameFromSpec();
     schedulePreview();
@@ -1067,8 +1067,7 @@
     return value >= threshold;
   }
 
-  function buildPreview(spec = readSpec()) {
-    const candidates = collectCandidateCells(spec);
+  function buildPreview(spec, candidates) {
     if (candidates.blocked) {
       return {
         cells: [],
@@ -1152,6 +1151,7 @@
     if (!countEl || !statusEl) return;
 
     const count = preview?.totalMatches || 0;
+    state.root.querySelector("[data-gw-qtb-retry]").hidden = !preview?.retry;
     countEl.textContent = String(count);
     statusEl.classList.toggle("is-blocked", !!preview?.blocked || !!preview?.tooMany);
 
@@ -1170,29 +1170,37 @@
     if (startBtn) startBtn.disabled = blocked;
   }
 
-  function updatePreview() {
+  async function refreshPreviewNow() {
+    clearPendingPreview();
+    const revision = state.previewRevision;
+    const current = () => revision === state.previewRevision && !!state.root;
     const spec = readSpec();
     syncLensControl();
     updateNameFromSpec();
-    const preview = buildPreview(spec);
-    state.latestPreview = preview;
-    setPreviewStatus(preview);
-    renderPreviewLayer(preview);
-  }
-
-  function refreshPreviewNow() {
-    const preview = buildPreview(readSpec());
-    state.latestPreview = preview;
+    const candidates = collectCandidateCells(spec);
+    if (!candidates.blocked && spec.observedFilter === "unobserved") {
+      clearPreviewLayer();
+      setPreviewStatus({ blocked: "Checking map records…" });
+      try {
+        const result = await window.GridWildPatches.cellsWithoutRecords(candidates.cells, { current });
+        if (!current()) return null;
+        candidates.cells = result.cells;
+      } catch {
+        if (current()) setPreviewStatus({ blocked: "Couldn’t verify map records. Check your connection.", retry: true });
+        return null;
+      }
+    }
+    const preview = buildPreview(spec, candidates);
     setPreviewStatus(preview);
     renderPreviewLayer(preview);
     return preview;
   }
 
   function schedulePreview() {
-    if (state.previewTimer) window.clearTimeout(state.previewTimer);
+    clearPendingPreview();
     state.previewTimer = window.setTimeout(() => {
       state.previewTimer = null;
-      updatePreview();
+      refreshPreviewNow();
     }, 90);
   }
 
@@ -1201,9 +1209,8 @@
     return value || autoName(readSpec());
   }
 
-  function savedTargetFromCurrent() {
+  function savedTargetFromCurrent(preview) {
     const spec = readSpec();
-    const preview = state.latestPreview || buildPreview(spec);
     return {
       id: `qtb_${Date.now()}_${Math.random().toString(16).slice(2)}`,
       name: targetName(),
@@ -1220,8 +1227,9 @@
     if (list) list.innerHTML = savedTargetsHtml();
   }
 
-  function saveCurrentTarget() {
-    const preview = refreshPreviewNow();
+  async function saveCurrentTarget(start = false) {
+    const preview = await refreshPreviewNow();
+    if (!preview) return null;
     if (preview.blocked || preview.tooMany || !preview.totalMatches) {
       toast(
         preview.tooMany
@@ -1231,18 +1239,18 @@
       return null;
     }
 
-    const row = savedTargetFromCurrent();
+    const row = savedTargetFromCurrent(preview);
     const saved = loadSavedTargets().filter((item) => item.name !== row.name);
     saved.unshift(row);
     saveSavedTargets(saved.slice(0, 40));
     refreshSavedList();
     toast("Custom target saved.");
+    if (start) return startCurrentTarget(row, preview);
     return row;
   }
 
-  function questRecipeForPreview(savedTarget = null, preview = null) {
+  function questRecipeForPreview(savedTarget, preview) {
     const spec = readSpec();
-    preview = preview || refreshPreviewNow();
     if (preview.blocked || preview.tooMany || !preview.totalMatches) return null;
 
     const name = targetName();
@@ -1282,13 +1290,14 @@
     return `Make ${subject} for ${targetName()}. ${count} target cell${count === 1 ? "" : "s"} are marked from the custom builder.`;
   }
 
-  async function startCurrentTarget(savedTarget = null) {
+  async function startCurrentTarget(savedTarget, preview) {
     if (!window.GridWildQuests?.startQuestFromRecipe) {
       toast("Quest tools are still loading.");
       return null;
     }
     const spec = readSpec();
-    const preview = refreshPreviewNow();
+    if (!preview) preview = await refreshPreviewNow();
+    if (!preview) return null;
     if (preview.blocked || preview.tooMany || !preview.totalMatches) {
       toast(
         preview?.tooMany
@@ -1335,6 +1344,7 @@
   }
 
   function clearPendingPreview() {
+    state.previewRevision++;
     if (!state.previewTimer) return;
     window.clearTimeout(state.previewTimer);
     state.previewTimer = null;
@@ -1364,7 +1374,7 @@
     document.body.appendChild(state.root);
     syncLensControl();
     bindWindow();
-    updatePreview();
+    refreshPreviewNow();
     if (draft.focus !== false) state.root.querySelector("[data-gw-qtb-name]")?.focus();
   }
 
@@ -1383,7 +1393,6 @@
     clearPendingPreview();
     clearMinimizedState();
     state.context = null;
-    state.latestPreview = null;
     clearPreviewLayer();
   }
 
@@ -1395,7 +1404,6 @@
     }
 
     const draft = captureDraft();
-    refreshPreviewNow();
     state.minimizedDraft = draft;
     state.minimized = true;
     state.root.remove();
@@ -1436,11 +1444,9 @@
       });
     });
 
-    state.root.querySelector("[data-gw-qtb-save]")?.addEventListener("click", saveCurrentTarget);
-    state.root.querySelector("[data-gw-qtb-save-start]")?.addEventListener("click", async () => {
-      const saved = saveCurrentTarget();
-      if (saved) await startCurrentTarget(saved);
-    });
+    state.root.querySelector("[data-gw-qtb-retry]").onclick = () => refreshPreviewNow();
+    state.root.querySelector("[data-gw-qtb-save]").onclick = () => saveCurrentTarget();
+    state.root.querySelector("[data-gw-qtb-save-start]").onclick = () => saveCurrentTarget(true);
 
     state.root
       .querySelector("[data-gw-qtb-saved-list]")
@@ -1459,7 +1465,7 @@
           const row = targetById(startBtn.dataset.gwQtbStart);
           if (!row?.spec) return;
           applySpec(row.spec);
-          window.setTimeout(() => startCurrentTarget(row), 0);
+          await startCurrentTarget(row);
           return;
         }
 
@@ -1496,7 +1502,6 @@
     state.root?.remove();
     state.root = null;
     state.context = null;
-    state.latestPreview = null;
     clearPreviewLayer();
   }
 

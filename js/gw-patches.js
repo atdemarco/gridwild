@@ -746,23 +746,21 @@
   }
 
   function staticGridReady() {
-    return (
-      window.__gwStaticHeatLoaded === true ||
-      (window.__staticGridCounts instanceof Map && window.__staticGridCounts.size > 0)
-    );
+    return window.__gwStaticHeatLoaded === true && window.__staticGridCounts instanceof Map;
   }
 
   function metadataGridMemoryAvailable() {
     if (window.GW_DISABLE_METADATA_SHARDS === true) return false;
     if (window.__gwMetadataShardManifest?.shards?.length) return true;
-    if (window.__gwMetadataShardUnavailable === true) return false;
+    if (window.__gwMetadataShardUnavailable === true &&
+        (!window.__gwMetadataShardRetryAt || Date.now() < window.__gwMetadataShardRetryAt)) return false;
 
     const stats = window.getGridWildHeatDataStats?.();
     if (stats?.metadataShards?.manifestLoaded) return true;
     if (Number(stats?.metadataShards?.shardCount) > 0) return true;
 
     return (
-      typeof window.getSquareGeneraRecord === "function" &&
+      typeof window.GridWildGrid?.metadataRecordsForCells === "function" &&
       typeof window.GridWildAssets?.loadMetadataShardManifest === "function"
     );
   }
@@ -824,30 +822,40 @@
     );
   }
 
-  async function metadataObservationCountForCell(ix, iy) {
-    if (typeof window.getSquareGeneraRecord !== "function") return 0;
-    try {
-      const record = await window.getSquareGeneraRecord(ix, iy);
-      return generaRecordObservationCount(record);
-    } catch (err) {
-      console.warn("Could not read Patch quest metadata for cell:", err);
-      return 0;
+  async function cellsWithoutRecords(rows, { limit = Infinity, current = () => true } = {}) {
+    const possiblyEmpty = row => baseObservationCountForCell(row.ix, row.iy) <= 0;
+    if (staticGridReady()) return { cells: rows.filter(possiblyEmpty), scanned: rows.length };
+    const generation = window.__gwMetadataGeneration;
+    const cells = [];
+    let scanned = 0;
+    while (scanned < rows.length && cells.length < limit) {
+      const batch = rows.slice(scanned, scanned + PATCH_QUEST_METADATA_SCAN_BATCH);
+      scanned += batch.length;
+      const candidates = batch.filter(possiblyEmpty);
+      if (!candidates.length) continue;
+      // Missing entries mean zero only after the whole sparse batch was read.
+      const records = await window.GridWildGrid.metadataRecordsForCells(candidates);
+      if (!current() || generation !== window.__gwMetadataGeneration)
+        throw new Error("Map selection or data changed during the scan.");
+      for (const row of candidates) {
+        if (!generaRecordObservationCount(records.get(row.key))) cells.push(row);
+      }
     }
+    return { cells, scanned };
   }
 
-  async function patchQuestTargetCells(patch) {
+  function patchQuestRows(patch) {
     const rings = patchRings(patch);
     const bounds = patchCellBounds(rings);
-    if (!bounds) return { cells: [], totalEligibleCells: 0, scannedCells: 0 };
+    if (!bounds) return { rows: [], bboxCells: 0 };
 
     const bboxCells = (bounds.maxIx - bounds.minIx + 1) * (bounds.maxIy - bounds.minIy + 1);
     if (bboxCells > PATCH_QUEST_SCAN_MAX_BBOX_CELLS) {
-      return { cells: [], totalEligibleCells: 0, scannedCells: bboxCells, tooLarge: true };
+      return { rows: [], bboxCells, tooLarge: true };
     }
 
     const origin = targetSortOrigin();
     const rows = [];
-    let totalEligibleCells = 0;
 
     for (let iy = bounds.minIy; iy <= bounds.maxIy; iy++) {
       for (let ix = bounds.minIx; ix <= bounds.maxIx; ix++) {
@@ -873,52 +881,26 @@
         a.key.localeCompare(b.key)
     );
 
-    if (staticGridReady() || !metadataGridMemoryAvailable()) {
-      const eligibleRows = rows.filter((row) => baseObservationCountForCell(row.ix, row.iy) <= 0);
+    return { rows, bboxCells };
+  }
+
+  async function patchQuestTargetCells(patch) {
+    const { rows, bboxCells, tooLarge } = patchQuestRows(patch);
+    if (tooLarge) return { cells: [], totalEligibleCells: 0, scannedCells: bboxCells, tooLarge };
+    try {
+      const { cells, scanned } = await cellsWithoutRecords(rows, { limit: PATCH_QUEST_TARGET_MAX_CELLS });
       return {
-        cells: eligibleRows
+        cells: cells
           .slice(0, PATCH_QUEST_TARGET_MAX_CELLS)
           .map((row) => ({ ix: row.ix, iy: row.iy, key: row.key })),
-        totalEligibleCells: eligibleRows.length,
-        scannedCells: bboxCells
+        totalEligibleCells: cells.length,
+        scannedCells: scanned < rows.length ? scanned : bboxCells,
+        partialScan: scanned < rows.length
       };
+    } catch (err) {
+      console.warn("Patch quest map data unavailable:", err);
+      return { cells: [], unavailable: true };
     }
-
-    const cells = [];
-    for (let i = 0; i < rows.length; i += PATCH_QUEST_METADATA_SCAN_BATCH) {
-      const batch = rows.slice(i, i + PATCH_QUEST_METADATA_SCAN_BATCH);
-      const counts = await Promise.all(
-        batch.map(async (row) => {
-          const warmedCount = baseObservationCountForCell(row.ix, row.iy);
-          if (warmedCount > 0) return warmedCount;
-          return metadataObservationCountForCell(row.ix, row.iy);
-        })
-      );
-
-      batch.forEach((row, index) => {
-        if ((Number(counts[index]) || 0) > 0) return;
-
-        totalEligibleCells++;
-        if (cells.length < PATCH_QUEST_TARGET_MAX_CELLS) {
-          cells.push({ ix: row.ix, iy: row.iy, key: row.key });
-        }
-      });
-
-      if (cells.length >= PATCH_QUEST_TARGET_MAX_CELLS) {
-        return {
-          cells,
-          totalEligibleCells,
-          scannedCells: Math.min(rows.length, i + batch.length),
-          partialScan: i + batch.length < rows.length
-        };
-      }
-    }
-
-    return {
-      cells,
-      totalEligibleCells,
-      scannedCells: bboxCells
-    };
   }
 
   function patchFillQuestRecipe(patch, targetInfo) {
@@ -946,6 +928,82 @@
       },
       quantity: 1
     };
+  }
+
+  // Short outings use the same unfiltered square data as Fill Grid. The
+  // display layer may be filtered, partially warm, or showing a coarse tile.
+  async function walkArea(patch) {
+    const grid = window.GridWildGrid;
+    const selection = !patch && window.GridWildSelectionTool?.getSelection?.();
+    const origin = grid.centerCell();
+    let rows;
+    if (patch) {
+      const result = patchQuestRows(patch);
+      if (result.tooLarge) throw new Error("Choose a smaller Patch or use a map selection.");
+      rows = result.rows;
+    } else {
+      const bounds = selection?.bounds || grid.centerAreaBounds(7);
+      if (!selection?.cells?.length &&
+          (bounds.maxIx - bounds.minIx + 1) * (bounds.maxIy - bounds.minIy + 1) > PATCH_QUEST_SCAN_MAX_BBOX_CELLS)
+        throw new Error("Choose a smaller map area.");
+      const near = (a) => Math.hypot(a.ix - origin.ix, a.iy - origin.iy);
+      rows = selection?.cells?.length ? selection.cells.slice() :
+        grid.cellsForBounds(bounds, { includeBounds: false, readMetrics: () => null });
+      rows.sort((a, b) => near(a) - near(b));
+    }
+    // Limit the read to a walkable cluster, even for a large or disjoint area.
+    const anchor = rows[0] || origin;
+    const sample = rows.slice(0, 512)
+      .filter(c => Math.hypot(c.ix - anchor.ix, c.iy - anchor.iy) <= 24)
+      .map(({ix, iy}) => ({ix, iy, key: grid.cellKey(ix, iy)}));
+    const generation = window.__gwMetadataGeneration;
+    const useStatic = staticGridReady();
+    const records = useStatic ? window.__staticGridCounts :
+      await grid.metadataRecordsForCells(sample);
+    const genera = [];
+    if (useStatic) {
+      // The static counts contain no taxonomy. A missing field clue should not
+      // disable the three-square challenge when the counts are complete.
+      try {
+        const merged = await grid.mergedGeneraRecordForCells(sample, {applyFilters: false});
+        if (merged?.genera) genera.push(...merged.genera);
+      } catch { /* Static counts are still usable. */ }
+    }
+    if (generation !== window.__gwMetadataGeneration) throw new Error("Map data changed. Retry this area.");
+    const cells = sample.map(cell => {
+      const record = records.get(cell.key);
+      if (!useStatic && Array.isArray(record?.genera)) genera.push(...record.genera);
+      const count = generaRecordObservationCount(record);
+      const occupied = baseObservationCountForCell(cell.ix, cell.iy) > 0;
+      return {
+        ...cell, empty: !record && !occupied,
+        last: count > 0 ? record.last_observed || record.__metrics?.last_observed : null
+      };
+    });
+    return {
+      cells, genera, generation, anchor,
+      name: patch ? patchTitle(patch) : selection ? "Map selection" : "Here · map center",
+      partial: rows.length > sample.length
+    };
+  }
+
+  function startWalkQuest(patch, cells) {
+    const count = cells.length;
+    if (!count || count > 3) return null;
+    const title = count === 1 ? "Explore one square" : `Explore ${count} squares`;
+    const recipe = patchFillQuestRecipe(patch || { id: "", title }, {
+      cells: cells.map(({ix, iy, key}) => ({ix, iy, key})), totalEligibleCells: count
+    });
+    recipe.target.kind = "walk_grid_fill";
+    recipe.target.label = title;
+    if (!patch) recipe.target.patchName = "";
+    return window.GridWildQuests.startQuestFromRecipe(recipe, {
+      title: patch ? `${title} · ${patchTitle(patch)}` : title,
+      description: "Photograph any life in each marked square today. Claim a different iNaturalist observation with GPS accuracy of 20 m or better for each square.",
+      source: patch ? "patch" : "manual",
+      autoEmbark: true, openStatus: false,
+      onError: message => toast(message)
+    });
   }
 
   function patchQuestPolygonTarget(patch) {
@@ -1038,19 +1096,24 @@
     }
 
     if (!questGridMemoryReady()) toast("Loading grid memory...");
-    const memoryReady = await waitForQuestGridMemoryReady();
-    if (!memoryReady) {
-      toast("Grid memory is still loading. Try the Patch quest again in a moment.");
-      return null;
+    const targetInfo = await waitForQuestGridMemoryReady()
+      ? await patchQuestTargetCells(patch)
+      : { unavailable: true };
+    if (targetInfo.unavailable) {
+      const retry = await window.GridWildQuests.openQuestConfirmDialog({
+        title: "Map data unavailable",
+        subject: patchTitle(patch),
+        message: "We couldn’t check which squares have no mapped records. Reconnect or download the region and try again.",
+        confirmLabel: "Retry"
+      });
+      return retry ? startPatchFillQuest(patchOrId) : null;
     }
-
-    const targetInfo = await patchQuestTargetCells(patch);
     if (targetInfo.tooLarge) {
       toast("That Patch is too large for a fill quest right now.");
       return null;
     }
     if (!targetInfo.cells.length) {
-      toast("No unobserved target squares in this Patch.");
+      toast("Every square in this Patch has mapped records.");
       return null;
     }
 
@@ -1060,7 +1123,7 @@
     toast(`Starting Fill Grid for ${patchTitle(patch)}...`);
     const quest = await window.GridWildQuests.startQuestFromRecipe(recipe, {
       title: `Help Fill Grid: ${patchTitle(patch)}`,
-      description: `Observe one organism in each marked unobserved GridWild square inside ${patchTitle(patch)}. ${storedCount} of ${targetCount} eligible target squares are marked for this run.`,
+      description: `Observe one organism in each marked square inside ${patchTitle(patch)}. These squares have no records in the current map snapshot. ${storedCount} of ${targetCount} eligible squares are marked for this run.`,
       source: "patch",
       autoEmbark: true,
       openStatus: false
@@ -2667,6 +2730,7 @@
         position: fixed;
         z-index: 100006;
         width: min(218px, calc(100vw - 20px));
+        max-height: calc(100dvh - 20px);
         border-radius: 8px;
         border: 1px solid rgba(255,216,90,0.48);
         background:
@@ -2676,7 +2740,7 @@
           0 18px 48px rgba(0,0,0,0.42),
           0 0 0 1px rgba(255,255,255,0.08) inset,
           0 0 18px rgba(255,216,90,0.14);
-        overflow: hidden;
+        overflow: auto;
         user-select: none;
       }
 
@@ -2988,7 +3052,7 @@
   function clampPatchMenuPosition(x, y) {
     const width = Math.min(218, window.innerWidth - 20);
     const maxX = window.innerWidth - width - 10;
-    const maxY = window.innerHeight - 150;
+    const maxY = window.innerHeight - 270;
     return {
       x: Math.max(10, Math.min(maxX, Number(x) || 10)),
       y: Math.max(10, Math.min(Math.max(10, maxY), Number(y) || 10))
@@ -3015,10 +3079,16 @@
   function patchQuestTypeItems() {
     return [
       {
+        id: "short_walk",
+        icon: "3",
+        label: "Short walk",
+        sub: "Explore up to three empty or older squares"
+      },
+      {
         id: "fill_grid",
         icon: "F",
         label: "Fill Grid",
-        sub: "Mark unobserved target squares"
+        sub: "Mark squares with no mapped records"
       },
       {
         id: "identify_unknowns",
@@ -3077,7 +3147,9 @@
         const questType = button.dataset.gwPatchQuestType;
         closePatchActionMenu();
         try {
-          if (questType === "fill_grid") {
+          if (questType === "short_walk") {
+            window.GridWildWalkGoals.open({ patch, plan: true });
+          } else if (questType === "fill_grid") {
             await startPatchFillQuest(patch);
           } else if (questType === "identify_unknowns") {
             await startPatchIdentifyQuest(patch);
@@ -6169,6 +6241,9 @@
     openPatchActionMenuAtLatLng,
     openPatchQuestMenu,
     blinkLocalPatches,
+    cellsWithoutRecords,
+    walkArea,
+    startWalkQuest,
     patchQuestTargetCells,
     startPatchFillQuest,
     loadINatProjectPatch,

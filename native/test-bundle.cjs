@@ -11,12 +11,17 @@ test("bundled shell points to locally packaged scripts, styles and images", () =
   assert.match(html, /<title>GridWild<\/title>/);
   assert.match(html, /viewport-fit=contain/);
   assert.match(html, /<script src="walk.js"><\/script>/);
+  assert.ok(html.includes('src="field-sync.js"') && html.indexOf('src="field-sync.js"') > html.indexOf('src="offline-field.js"'));
+  assert.ok(html.includes('src="offline-field.js"') &&
+    html.indexOf('src="offline-field.js"') < html.indexOf('src="js/gw-shell.js"'));
   assert.match(html, /<script src="alerts.js"><\/script>/);
   assert.ok(html.includes('src="links.js"') && html.indexOf('src="js/gw-links.js"') < html.indexOf('src="links.js"'));
   assert.ok(html.includes('src="uploads.js"') && html.indexOf('src="uploads.js"') < html.indexOf('src="js/gw-observation-outbox.js"'));
   assert.ok(html.includes('src="backups.js"') && html.indexOf('src="backups.js"') < html.indexOf('src="js/gw-draft-backup.js"'));
   assert.ok(html.indexOf('src="regions.js"') > html.indexOf('src="js/gw-offline-map.js"') &&
     html.indexOf('src="regions.js"') < html.indexOf('src="js/mapinit.js"'));
+  assert.ok(html.includes('src="region-details.js"') &&
+    html.indexOf('src="region-details.js"') < html.indexOf('src="regions.js"'));
   assert.ok(html.includes('src="notification-settings.js"') && html.indexOf("notification-settings.js") < html.indexOf("alerts.js"));
   const files = publicFiles();
   for (const [, file] of html.matchAll(/<(?:link|script|img)\b[^>]*?\b(?:src|href)="([^"]+)"/g)) {

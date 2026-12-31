@@ -9,6 +9,7 @@ const token = "5821cac1-647a-446a-823d-522829cb4d51";
 const root = origin + "/open/";
 const party = root + "?party=" + id + "#invite=" + token;
 const vista = root + "?vista=" + id + "&snapshot=1";
+const wildlist = root + "?wildlist=" + token;
 const survey = root + "?survey=survey_1762123240000_faa34";
 const report = root + "?party_report=" + id;
 const receipt = root + "#return=v1.iv.tag.sealed";
@@ -23,6 +24,7 @@ function launch() {
     addEventListener: add, dispatchEvent: event => handlers[event.type]?.(), __gwState: {},
     Capacitor: { isNativePlatform: () => true, Plugins: { GridWildLinks: bridge } },
     GridWildVistas: { openLink: (...args) => calls.push(["vista", ...args]) },
+    GridWildPlaylists: { openLink: value => calls.push(["wildlist", value]) },
     GridWildPartyInvites: { openLink: url => calls.push(["invite", url]) },
     GridWildQuests: { openLinkedSurvey: value => calls.push(["survey", value]) },
     GridWildINatAuth: { completeAndroidReturn: value => calls.push(["return", value]) },
@@ -53,18 +55,20 @@ test("reject foreign, ambiguous, malformed and non-share links", async () => {
   const { links, window, calls } = launch();
   assert.equal(links.create("party", id, {invite: token}), party);
   assert.equal(links.create("vista", id, {snapshot:true}), vista);
+  assert.equal(links.create("wildlist", token), wildlist);
   for (const value of [
     origin + "/", party.replace("/open/", "/"), party.replace("https", "http"),
     party.replace("www.", "bad."), party.replace("www.", "other@www."),
     party.replace(token, "bad"), party.replace("?party=", "?party=missing&party="),
     vista + "&survey=" + id, vista + "#invite=" + id, survey + "&redirect=bad", root + "?inat=connected",
+    wildlist + "&snapshot=1", wildlist.replace(token, "wildlist_local"), wildlist + "#invite=" + id,
     root + "#return=bad", "javascript:void(0)", root + "?vista=" + "x".repeat(5000)
   ]) assert.equal(links.parse(value), null);
   assert.equal(await window.GridWildAndroidLinks.share({url:receipt}), false);
   assert.equal(calls.length, 0);
-  for (const url of [party, vista, survey, report])
+  for (const url of [party, vista, survey, report, wildlist])
     assert.equal(await window.GridWildAndroidLinks.share({url,title:"test"}), true);
-  assert.deepEqual(calls.map(row => row[1]), [party, vista, survey, report]);
+  assert.deepEqual(calls.map(row => row[1]), [party, vista, survey, report, wildlist]);
 });
 
 test("cold launch waits for HUD, later taps route in place once without joining", async () => {
@@ -82,20 +86,20 @@ test("cold launch waits for HUD, later taps route in place once without joining"
   assert.equal(calls.length, 1);
   document.hidden = false;
   await handlers.visibilitychange();
-  for (const url of [survey, report, receipt, vista.split("&")[0]]) {
+  for (const url of [survey, report, receipt, vista.split("&")[0], wildlist]) {
     handlers.opened({url});
     await tick();
   }
   assert.deepEqual(calls.slice(1), [
     ["vista",id,true], ["survey","survey_1762123240000_faa34"], ["report",id],
-    ["return","v1.iv.tag.sealed"], ["vista",id,false]
+    ["return","v1.iv.tag.sealed"], ["vista",id,false], ["wildlist",token]
   ]);
 });
 
 test("browser fallback keeps invitation fragment and snapshot, never sends OAuth receipt to the homepage", () => {
   const { window } = launch();
   const code = read("../open/index.html").split("<script>")[1].split("</script>")[0];
-  for (const href of [party, vista, report, survey, receipt]) {
+  for (const href of [party, vista, report, survey, receipt, wildlist]) {
     const location = new URL(href);
     let redirected;
     location.replace = target => { redirected = target; };

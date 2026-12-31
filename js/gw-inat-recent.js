@@ -478,7 +478,7 @@
     return sortObservationsNewestFirst(merged);
   }
 
-  async function fetchObservationBatch(ids) {
+  async function fetchObservationBatch(ids, { fresh = false } = {}) {
     const cleaned = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
     if (!cleaned.length) return [];
 
@@ -486,7 +486,7 @@
     url.searchParams.set("id", cleaned.join(","));
     url.searchParams.set("per_page", String(Math.min(200, cleaned.length)));
 
-    const resp = await fetch(url.toString());
+    const resp = await fetch(url.toString(), fresh ? { cache: "no-store", credentials: "omit" } : undefined);
     if (!resp.ok) {
       throw new Error(`iNaturalist observation request failed: HTTP ${resp.status}`);
     }
@@ -1121,6 +1121,7 @@
     ensureObservationPhotos,
     fetchObservationPhotoBatch,
     fetchObservationBatch,
+    isOpenObservation,
     // Displaying a confirmed upload must not relax the precision or privacy
     // criteria for fog, survey progress or map coverage.
     forDisplay: raw => normalizeObs(raw, { displayOnly: true }),
