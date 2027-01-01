@@ -246,8 +246,11 @@ async function checkSheetResume() {
   try {
     await waitFor('!!document.querySelector("#gwFogProgressBody .gw-list")');
     await tab.evaluate(`
-      window.originalRecent = GridWildTripFinds.recent;
-      GridWildTripFinds.recent = () => Array.from({length: 15}, (_, i) => ({id: i+1, taxon: "Plant"}));
+      window.originalRecent = GridWildTripFinds.recentPage;
+      GridWildTripFinds.recentPage = (start, limit) => ({
+        items: Array.from({length: 15}, (_, i) => ({id: i+1, taxon: "Plant"})).slice(start, start + limit),
+        total: 15
+      });
       window.dispatchEvent(new CustomEvent("gwRecentINatUpdated"));
       true`);
     check(
@@ -279,7 +282,7 @@ async function checkSheetResume() {
     }
   } finally {
     responseTransform = (body) => body;
-    await tab.evaluate("GridWildSheets.closeAll(); GridWildTripFinds.recent = window.originalRecent; true");
+    await tab.evaluate("GridWildSheets.closeAll(); GridWildTripFinds.recentPage = window.originalRecent; true");
   }
 }
 async function runOfflineChecks() {

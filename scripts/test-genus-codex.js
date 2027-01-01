@@ -15,7 +15,7 @@ function setup() {
       json: () => JSON.parse(fs.readFileSync(path.join(root, url), "utf8"))
     })
   });
-  for (const name of ["genus-accounts", "codex-media", "genus-local", "genus-comparisons", "genus-codex", "field-plates", "field-marks", "id-key", "classroom", "field-courses", "knowledge"]) {
+  for (const name of ["genus-accounts", "codex-media", "genus-local", "atlas-history", "genus-comparisons", "genus-codex", "field-plates", "field-marks", "id-key", "classroom", "field-courses", "knowledge"]) {
     const file = path.join(root, "js", "gw-" + name + ".js");
     vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   }
@@ -395,16 +395,19 @@ test("area and player context are scoped, optional and never stored in the share
     { genus_name: "Acer", family_name: "Other", count: 30 },
     { genus_name: "Bombus", count: 42 }
   ];
-  window.GridWildRecentINat = { getRecentObservations: () => [
+  window.GridWildRecentINat = { getCache: () => ({ observations: [
     { genus_name: "Acer", observed_on: "2025-06-02" },
     { genus_name: "Bombus", observed_on: "2025-09-03" }
-  ] };
+  ] }) };
   const card = codex.renderRecordCardHtml("Acer", { modal: true, rows });
   assert.match(card, /4 mapped records/);
   assert.match(card, /3 with month data/);
   assert.match(card, /Selected area/);
   assert.doesNotMatch(card, /data-gw-us-season/);
-  assert.equal((card.match(/class="gw-month"/g) || []).length, 12);
+  const [selected, personal] = card.split('<details class="gw-atlas-sightings">');
+  assert.equal((selected.match(/class="gw-month"/g) || []).length, 12);
+  assert.equal((personal.match(/class="gw-month"/g) || []).length, 12);
+  assert.match(personal, /June \(1\)/);
   assert.match(card, /April \(2\)/);
   assert.match(card, /2025-06-02/);
   assert.doesNotMatch(card, /2025-09-03/);

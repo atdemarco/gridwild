@@ -83,26 +83,34 @@
       []
     ).filter((d) => !d.handoff?.gridwildPlayerId || d.handoff.gridwildPlayerId === me);
   }
-  function recent() {
+  // Recent is already newest-first in the Atlas. Expand only the requested
+  // page. Me usually needs just three rows, even with 10,000 in the cache.
+  function recentPage(start = 0, limit = Infinity) {
     if (ownerKey !== owner()) reset();
     const user = window.GridWildINatAuth?.getUser?.()?.id;
-    const records = new Map(
-      (window.GridWildRecentINat?.getRecentObservations?.() || []).map((o) => [String(o.id), o])
-    );
+    const recent = window.GridWildRecentINat;
+    const cache = recent?.getCache?.();
+    const compact = cache?.inat_id && recent?.expandCompact && cache.observations;
+    const saved = compact || recent?.getRecentObservations?.() || [];
+    const extra = [];
+    let known;
     const links = window.GridWildDraftStorage?.uploadReceipts?.() || [];
     const player = window.GridWildAPI?.getPlayerId?.();
     for (const d of [...links, ...drafts().filter(row => row.status === "uploaded")]) {
       if (!player || d.handoff?.gridwildPlayerId !== player) continue;
       if (!user && window.navigator?.onLine !== false) continue;
       const id = String(d.handoff?.inatObservationId || "");
-      if (!/^[1-9]\d*$/.test(id) || records.has(id)) continue;
+      if (!/^[1-9]\d*$/.test(id)) continue;
       if (user && d.handoff.inatUserId && String(d.handoff.inatUserId) !== String(user)) continue;
+      known ??= new Set(saved.map(row => String(row.id)));
+      if (known.has(id)) continue;
+      known.add(id);
       if (receipts.has(id)) {
-        records.set(id, receipts.get(id));
+        extra.push(receipts.get(id));
         continue;
       }
       const time = d.observedAt || d.createdAt;
-      records.set(id, {
+      extra.push({
         id,
         taxon: "iNaturalist #" + id,
         time_observed_at: time,
@@ -111,12 +119,15 @@
         awaitingINat: true
       });
     }
-    return [...records.values()].sort(
-      (a, b) =>
-        Date.parse(b.time_observed_at || b.observed_on) -
-        Date.parse(a.time_observed_at || a.observed_on)
-    );
+    const stamp = o => Date.parse(o.time_observed_at || o.t || o.observed_on || o.d) || 0;
+    // Inserting receipts can only push the tail of an ordered list farther down.
+    const rows = !compact || extra.length
+      ? (compact ? saved.slice(0, start + limit) : saved).concat(extra).sort((a, b) => stamp(b) - stamp(a))
+      : saved;
+    const items = rows.slice(start, start + limit);
+    return { items: compact ? items.map(recent.expandCompact) : items, total: saved.length + extra.length };
   }
+  const recent = () => recentPage().items;
   function photo(d) {
     const p = d?.photos?.find((x) => x.id === d.primaryPhotoId) || d?.photos?.[0];
     return /^data:image\/(?:jpeg|png|webp|jpg);/i.test(p?.dataUrl) ? p.dataUrl : "";
@@ -181,5 +192,5 @@
       } // Offline reports retain their local previews.
     }
   }
-  window.GridWildTripFinds = { located, recent, resolve, hydrate, photo, acceptUploads, ensureUploads };
+  window.GridWildTripFinds = { located, recent, recentPage, resolve, hydrate, photo, acceptUploads, ensureUploads };
 })();

@@ -6107,7 +6107,19 @@
     if (options.lessonId) activeRoot.style.zIndex = "100005";
     document.body.appendChild(activeRoot);
     activeRoot.addEventListener("click", (evt) => {
-      if (evt.target === activeRoot) close();
+      if (evt.target === activeRoot) return close();
+      // Discovery rows can change in place as the local Atlas is updated.
+      const btn = evt.target.closest("[data-gw-goal], [data-gw-pair], [data-gw-field-retry]");
+      if (!btn) return;
+      if (btn.hasAttribute("data-gw-field-retry")) return refreshDiscoveries();
+      if (btn.dataset.gwPair) {
+        const [first, second] = LESSON_BY_ID[btn.dataset.gwPair].pair.genera;
+        return window.GridWildGenusCodex.open(first, { compare: second });
+      }
+      const genus = btn.dataset.gwGoal;
+      store.setGoal(btn.dataset.lesson, genus, !progress.goals[genus]);
+      refreshView();
+      store.sync();
     });
     if (LESSON_BY_ID[options.lessonId]?.pair) startLesson(options.lessonId);
     else render();
@@ -6201,6 +6213,7 @@
       </div>
     `;
     bind(activeRoot);
+    refreshDiscoveries();
     if (state.toast) showToast(state.toast);
   }
 
@@ -6242,17 +6255,51 @@
     `;
   }
 
+  // The guide and results share the same private snapshot as My Knowledge.
+  // Update just the discovery slots, leaving the artwork, filters and quiz alone.
+  let discoveryRequest = 0;
+  async function refreshDiscoveries() {
+    if (!activeRoot || state.selectedTrackId !== "field" || state.screen === "lesson") return;
+    const body = activeRoot.querySelector(".gw-duo-body");
+    const status = body.querySelector("[data-gw-field-atlas]");
+    if (!status) return;
+    const ticket = ++discoveryRequest;
+    const goals = body.querySelector("[data-gw-field-goals]");
+    const atlas = window.GridWildAtlasHistory;
+    const today = new Date();
+    const month = { index: today.getMonth(), name: today.toLocaleString("en-US", { month: "long" }) };
+    function show(history) {
+      if (history?.unavailable) {
+        status.innerHTML = 'Personal Atlas unavailable. <button type="button" class="gw-duo-btn secondary" data-gw-field-retry>Try again</button>';
+      } else if (!history) {
+        status.textContent = "Reading your Personal Atlas…";
+      } else if (goals) {
+        const stats = courses.fieldSummary(history, progress.completedLessons, month.index);
+        status.innerHTML = `<strong>Personal Atlas</strong> · ${stats.seen} of ${stats.total} genera seen, ${stats.seasonal} in ${esc(month.name)} across all years.` +
+          (stats.mastered ? `<br>Mastered lessons with both genera seen · ${stats.both} of ${stats.mastered}` : "");
+      } else {
+        status.textContent = "Any species in each genus counts. Includes past sightings in your Personal Atlas on this device.";
+      }
+      if (goals) goals.innerHTML = learning.savedGoals(progress.goals, history, esc);
+      for (const slot of body.querySelectorAll("[data-gw-field-rows]")) {
+        const lesson = LESSON_BY_ID[slot.dataset.gwFieldRows];
+        const mastered = courses.status(lesson, progress.completedLessons) === "Mastered";
+        slot.innerHTML = learning.fieldRows(lesson, history, progress.goals, month, mastered);
+      }
+    }
+    const snapshot = atlas.cached();
+    if (snapshot) return show(snapshot);
+    show(null);
+    const history = await atlas.read().catch(() => ({ unavailable: true }));
+    if (ticket === discoveryRequest && status.isConnected) show(history);
+  }
+
   function renderCourses(track) {
     const info = store.info();
     const done = progress.completedLessons;
     const count = label => track.lessons.filter(l => courses.status(l, done) === label).length;
     const review = count("Review");
-    const sightings = courses.sightings(window.GridWildRecentINat?.getRecentObservations?.() || []);
-    const month = new Date().toLocaleString("en-US", {month:"long"});
     const sections = new Map();
-    const genera = new Set(track.lessons.flatMap(l => l.pair.genera));
-    const encountered = [...genera].filter(g => sightings.has(g));
-    const thisMonth = encountered.filter(g => sightings.get(g));
     for (const lesson of track.lessons) {
       const status = courses.status(lesson, done);
       if (state.review && status !== "Review") continue;
@@ -6268,7 +6315,7 @@
             <small>${lesson.pair.kind}</small>
             <b>${esc(lesson.title)}</b>
             <p>${esc(focus)}</p>
-            ${learning.fieldRows(lesson, sightings, progress.goals, month, status === "Mastered")}
+            <div data-gw-field-rows="${lesson.id}"></div>
           </div>
           <div class="gw-course-controls">
             <strong>${status}${done[lesson.id] ? " · " + done[lesson.id].bestCorrect + "/3" : ""}</strong>
@@ -6281,16 +6328,16 @@
       <div class="gw-course-head">
         <div class="gw-duo-kicker">Field Guide · ${completedCount(track)} of ${track.lessons.length} completed</div>
         <div class="gw-duo-region-title">${count("Mastered")} mastered</div>
-        ${sightings.size ? `<p>Saved sightings · ${encountered.length} of ${genera.size} course genera seen, ${thisMonth.length} in ${month} across all years.</p>` : ""}
+        <p role="status" data-gw-field-atlas></p>
         <p>Compare two species, then try three questions. Finish to get credit. One perfect run earns mastery.</p>
         <div class="gw-course-controls">
           <button type="button" class="gw-duo-btn secondary" data-gw-review aria-pressed="${state.review}">${state.review?"All modules":`Review (${review})`}</button>
           <span role="status">${esc(info.status)}${info.waiting ? " · "+info.waiting+" pending" : ""}</span>
           ${info.player ? `<button class="gw-duo-btn secondary" type="button" data-gw-class-sync ${info.busy?"disabled":""}>Sync</button>` : ""}
         </div>
-        <p>${info.player ? "Private · Best scores and goals sync to your account." : "Guest scores and goals stay on this device."} Sightings use your saved iNaturalist history anywhere, which may be incomplete.</p>
+        <p>${info.player ? "Private · Best scores and goals sync to your account." : "Guest scores and goals stay on this device."} Your Atlas uses iNaturalist sightings saved on this device. History may be incomplete.</p>
       </div>
-      ${learning.savedGoals(progress.goals, sightings, esc)}
+      <div data-gw-field-goals></div>
       ${window.GridWildGenusComparisons.filters(state.pairFilter)}
       ${[...sections].map(([group, cards])=>`<h3>${esc(group)}</h3><div class="gw-course-grid">${cards.join("")}</div>`).join("") ||
         (state.review && !review ? '<p>No modules need review. Finish a module below 3/3 and it will appear here.</p>' : '<p>No modules fit these filters. Try another group or type.</p>')}
@@ -6520,9 +6567,8 @@
         <p class="gw-duo-small">${esc(lesson.photoPrompt)}</p>
         ${lesson.pair ? `<div class="gw-field-results">
           <b>Field discoveries</b>
-          <p>Any species in each genus counts. Includes past iNaturalist sightings saved on this device.</p>
-          ${learning.fieldRows(lesson, courses.sightings(window.GridWildRecentINat?.getRecentObservations?.() || []),
-            progress.goals, new Date().toLocaleString("en-US", {month:"long"}), mastered)}
+          <p role="status" data-gw-field-atlas></p>
+          <div data-gw-field-rows="${lesson.id}"></div>
         </div>` : ""}
         <div class="gw-duo-result-stats">
           <span class="gw-duo-pill">${correct} / ${total} correct</span>
@@ -6560,16 +6606,6 @@
       state.pairFilter[key] = select.value;
       refreshView();
       root.querySelector(`[data-pair-filter="${key}"]`).focus({preventScroll:true});
-    }));
-    root.querySelectorAll("[data-gw-goal]").forEach(btn=>btn.addEventListener("click",()=>{
-      const genus = btn.dataset.gwGoal;
-      store.setGoal(btn.dataset.lesson, genus, !progress.goals[genus]);
-      refreshView();
-      store.sync();
-    }));
-    root.querySelectorAll("[data-gw-pair]").forEach(btn=>btn.addEventListener("click",()=>{
-      const [first, second] = LESSON_BY_ID[btn.dataset.gwPair].pair.genera;
-      window.GridWildGenusCodex.open(first,{compare:second});
     }));
     root.querySelector("[data-gw-review]")?.addEventListener("click",()=>{state.review=!state.review;state.pairFilter={};render();});
     root.querySelector("[data-gw-class-sync]")?.addEventListener("click",()=>store.sync());
@@ -6859,9 +6895,8 @@
     if (store.info().waiting || activeRoot) store.sync();
   }
   window.addEventListener("gwAccountChanged",refreshOwner);
-  window.addEventListener("gwRecentINatUpdated",()=>{
-    if (state.selectedTrackId === "field") refreshView();
-  });
+  for (const event of ["gwRecentINatUpdated", "gwINatAuthChanged", "gwINatDisconnected", "gwAccountChanged"])
+    window.addEventListener(event, refreshDiscoveries);
   window.addEventListener("online",refreshOwner);
   window.addEventListener("storage",e=>{ if(e.key==="gwAccount")refreshOwner(); });
   if (store.info().waiting) refreshOwner();

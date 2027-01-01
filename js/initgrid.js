@@ -1065,6 +1065,10 @@ window.GridWildGrid =
     function cellsForBounds(bounds, { includeBounds = true, readMetrics = getGridWildRuntimeMetricsForCell } = {}) {
       const out = [];
       if (!bounds) return out;
+      if (window.GridWildMeOverlayFilter?.isActive?.() &&
+          (readMetrics === hereHeatMetrics || readMetrics === getGridWildRuntimeMetricsForCell)) {
+        readMetrics = window.GridWildMeOverlayFilter.cellReader();
+      }
 
       for (let iy = bounds.minIy; iy <= bounds.maxIy; iy++) {
         for (let ix = bounds.minIx; ix <= bounds.maxIx; ix++) {
@@ -1270,6 +1274,7 @@ window.GridWildGrid =
     function activeFilterSignature() {
       return [
         window.__gwFilters?.onlyMe === true ? "me" : "all",
+        window.GridWildMeOverlayFilter?.activityKey?.() || "",
         selectedIconicTaxa().sort().join(","),
         window.GridWildSeasonalityFilter?.signature?.() || "season:off"
       ].join("|");
@@ -1328,6 +1333,10 @@ window.GridWildGrid =
         }));
 
       if (!normalized.length) return { genera: [], top_observers: [], __metrics: null };
+
+      if (options.applyFilters && window.GridWildMeOverlayFilter?.isActive?.()) {
+        return window.GridWildMeOverlayFilter.generaRecordForCells(normalized);
+      }
 
       const seen = new Set();
       const jobs = [];
@@ -3016,440 +3025,6 @@ window.GridWildIconicOverlayFilter =
     };
   })();
 
-window.GridWildMeOverlayFilter =
-  window.GridWildMeOverlayFilter ||
-  (function () {
-    let cache = null;
-    let signature = "";
-    let genusTaxonomyByName = null;
-
-    const MONTH_COUNT = 12;
-
-    function isActive() {
-      return window.__gwFilters?.onlyMe === true;
-    }
-
-    function selectedTaxa() {
-      const taxa = window.__gwFilters?.iconicTaxa || [];
-      return Array.isArray(taxa) ? taxa.filter(Boolean) : [];
-    }
-
-    function obsSignature(observations) {
-      const first = observations[0];
-      const last = observations[observations.length - 1];
-      return [
-        observations.length,
-        first?.id || "",
-        first?.observed_on || first?.time_observed_at || first?.created_at || "",
-        last?.id || "",
-        last?.observed_on || last?.time_observed_at || last?.created_at || ""
-      ].join("|");
-    }
-
-    function dateIsoFromMs(ms) {
-      if (!Number.isFinite(ms) || ms <= 0) return null;
-      return new Date(ms).toISOString().slice(0, 10);
-    }
-
-    function parseObsTimeMs(obs) {
-      const raw = obs?.observed_on || obs?.time_observed_at || obs?.created_at || "";
-      const ms = raw ? Date.parse(raw) : 0;
-      return Number.isFinite(ms) ? ms : 0;
-    }
-
-    function entropy(values) {
-      const total = values.reduce((sum, value) => sum + (Number(value) || 0), 0);
-      if (!total) return 0;
-
-      return values.reduce((h, value) => {
-        const p = (Number(value) || 0) / total;
-        return p > 0 ? h - p * Math.log2(p) : h;
-      }, 0);
-    }
-
-    function makeAccumulator() {
-      return {
-        count: 0,
-        genusSet: new Set(),
-        iconic_counts: {},
-        month_totals: Array(MONTH_COUNT).fill(0),
-        lastObservedMs: 0,
-        recentObservedMs: []
-      };
-    }
-
-    function addObservation(acc, obs) {
-      acc.count++;
-
-      const genus = obs.genus_name || obs.scientific_name || obs.taxon || "Unknown";
-      if (genus) acc.genusSet.add(genus);
-
-      const iconic = obs.iconic_taxon_name || "Unknown";
-      acc.iconic_counts[iconic] = (acc.iconic_counts[iconic] || 0) + 1;
-
-      const ms = parseObsTimeMs(obs);
-      if (ms) {
-        acc.lastObservedMs = Math.max(acc.lastObservedMs, ms);
-        acc.recentObservedMs.push(ms);
-        acc.recentObservedMs.sort((a, b) => b - a);
-        if (acc.recentObservedMs.length > 10) acc.recentObservedMs.length = 10;
-
-        const month = new Date(ms).getUTCMonth();
-        if (month >= 0 && month < MONTH_COUNT) acc.month_totals[month]++;
-      }
-    }
-
-    async function getGenusTaxonomyByName() {
-      if (genusTaxonomyByName) return genusTaxonomyByName;
-
-      genusTaxonomyByName = new Map();
-      try {
-        const dict = await loadGenusTaxonomyDictionary();
-        for (const rec of Object.values(dict || {})) {
-          const name = rec?.name || rec?.genus_name;
-          if (name && !genusTaxonomyByName.has(name)) {
-            genusTaxonomyByName.set(name, rec);
-          }
-        }
-      } catch (err) {
-        console.warn("GridWild Me taxonomy lookup unavailable.", err);
-      }
-
-      return genusTaxonomyByName;
-    }
-
-    function cellForObservation(obs) {
-      const lat = Number(obs?.lat);
-      const lng = Number(obs?.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-
-      const key = getCellKeyForLatLng(lat, lng);
-      const comma = key.indexOf(",");
-      if (comma <= 0) return null;
-
-      const ix = Number(key.slice(0, comma));
-      const iy = Number(key.slice(comma + 1));
-      return Number.isFinite(ix) && Number.isFinite(iy) ? { ix, iy } : null;
-    }
-
-    function observationsForCellBounds(bounds) {
-      if (!bounds) return [];
-
-      const taxa = new Set(selectedTaxa());
-      return (window.GridWildRecentINat?.getRecentObservations?.() || []).filter((obs) => {
-        if (window.GridWildSeasonalityFilter?.observationInSeason?.(obs) === false) return false;
-        const cell = cellForObservation(obs);
-        if (!cell) return false;
-        if (
-          cell.ix < bounds.minIx ||
-          cell.ix > bounds.maxIx ||
-          cell.iy < bounds.minIy ||
-          cell.iy > bounds.maxIy
-        ) {
-          return false;
-        }
-        return !taxa.size || taxa.has(obs?.iconic_taxon_name || "Unknown");
-      });
-    }
-
-    async function generaRecordForBounds(bounds) {
-      const observations = observationsForCellBounds(bounds);
-      if (!observations.length) {
-        return { genera: [], top_observers: [], __metrics: null };
-      }
-
-      const taxonomyByName = await getGenusTaxonomyByName();
-      const genusMap = new Map();
-
-      for (const obs of observations) {
-        const genus =
-          obs?.genus_name ||
-          String(obs?.scientific_name || obs?.taxon || "Unknown").split(/\s+/)[0] ||
-          "Unknown";
-        const taxonomy = taxonomyByName.get(genus);
-        const path = Array.isArray(taxonomy?.path_names) ? taxonomy.path_names : [];
-        const iconic = obs?.iconic_taxon_name || path[2] || "Unknown";
-        const order = path[3] || "Unknown";
-        const family = path[4] || "Unknown";
-        const key = [iconic, order, family, genus].join("||");
-
-        if (!genusMap.has(key)) {
-          genusMap.set(key, {
-            iconic_taxon_name: iconic,
-            order_name: order,
-            family_name: family,
-            genus_name: genus,
-            count: 0,
-            month_counts: new Array(12).fill(0)
-          });
-        }
-
-        const dest = genusMap.get(key);
-        dest.count += 1;
-
-        const ms = parseObsTimeMs(obs);
-        if (ms) {
-          const month = new Date(ms).getUTCMonth();
-          if (month >= 0 && month < MONTH_COUNT) dest.month_counts[month] += 1;
-        }
-      }
-
-      const genera = Array.from(genusMap.values());
-      const metrics = window.GWMetrics?.buildSquareMetrics
-        ? window.GWMetrics.buildSquareMetrics({ genera })
-        : null;
-      const username = window.__gwUser?.username || "me";
-      const species = new Set(genera.map((row) => row.genus_name).filter(Boolean)).size;
-
-      return {
-        genera,
-        top_observers: [
-          {
-            observer_login: username,
-            observer_name: username === "me" ? "Me" : `@${username}`,
-            count: observations.length,
-            species
-          }
-        ],
-        __metrics: metrics ? { ...metrics, observers: 1 } : null
-      };
-    }
-
-    function finalizeMetrics(acc) {
-      if (!acc || acc.count <= 0) return null;
-
-      const sortedTimes = acc.recentObservedMs.filter(Number.isFinite).sort((a, b) => b - a);
-
-      const lastObservedMs = acc.lastObservedMs || sortedTimes[0] || 0;
-      const lastTen = sortedTimes.slice(0, 10).sort((a, b) => a - b);
-      const medianIdx = Math.floor(lastTen.length / 2);
-      const medianLast10ObservedMs = lastTen.length
-        ? lastTen.length % 2
-          ? lastTen[medianIdx]
-          : (lastTen[medianIdx - 1] + lastTen[medianIdx]) / 2
-        : lastObservedMs;
-
-      const peak = Math.max(...acc.month_totals);
-      const total = acc.month_totals.reduce((sum, value) => sum + value, 0);
-      const dominant =
-        Object.entries(acc.iconic_counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "Unknown";
-
-      return {
-        count: acc.count,
-        species: acc.genusSet.size,
-        genera: acc.genusSet.size,
-        observers: 1,
-        n_captive: 0,
-        iconic_counts: { ...acc.iconic_counts },
-        dominant_iconic: dominant,
-        iconic_n: Object.keys(acc.iconic_counts).length,
-        month_totals: acc.month_totals.slice(),
-        peak_month: acc.month_totals.indexOf(peak) + 1,
-        seasonal_strength: total ? peak / total : 0,
-        month_entropy: entropy(acc.month_totals),
-        last_observed: dateIsoFromMs(lastObservedMs),
-        median_last10_observed: dateIsoFromMs(medianLast10ObservedMs),
-        last_observed_ms: lastObservedMs,
-        median_last10_observed_ms: medianLast10ObservedMs,
-        nActiveSquares: 1,
-        activity_score: Math.log1p(acc.count) * (1 + acc.genusSet.size * 0.05)
-      };
-    }
-
-    function mergeMetricsRecords(records) {
-      const merged = {
-        count: 0,
-        species: 0,
-        genera: 0,
-        observers: 1,
-        n_captive: 0,
-        iconic_counts: {},
-        month_totals: Array(MONTH_COUNT).fill(0),
-        last_observed: null,
-        median_last10_observed: null,
-        last_observed_ms: 0,
-        median_last10_observed_ms: 0,
-        nActiveSquares: 1
-      };
-
-      for (const rec of records) {
-        if (!rec) continue;
-
-        merged.count += Number(rec.count) || 0;
-        merged.species += Number(rec.species) || 0;
-        merged.genera += Number(rec.genera) || 0;
-
-        const lastMs = Number(rec.last_observed_ms) || parseGridDateMs(rec.last_observed);
-        if (lastMs > merged.last_observed_ms) {
-          merged.last_observed_ms = lastMs;
-          merged.last_observed = dateIsoFromMs(lastMs);
-        }
-
-        const medianMs =
-          Number(rec.median_last10_observed_ms) || parseGridDateMs(rec.median_last10_observed);
-        if (medianMs > merged.median_last10_observed_ms) {
-          merged.median_last10_observed_ms = medianMs;
-          merged.median_last10_observed = dateIsoFromMs(medianMs);
-        }
-
-        for (const [iconic, count] of Object.entries(rec.iconic_counts || {})) {
-          merged.iconic_counts[iconic] = (merged.iconic_counts[iconic] || 0) + (Number(count) || 0);
-        }
-
-        (rec.month_totals || []).forEach((count, index) => {
-          if (index >= 0 && index < MONTH_COUNT) {
-            merged.month_totals[index] += Number(count) || 0;
-          }
-        });
-      }
-
-      if (merged.count <= 0) return null;
-
-      const peak = Math.max(...merged.month_totals);
-      const total = merged.month_totals.reduce((sum, value) => sum + value, 0);
-      const dominant =
-        Object.entries(merged.iconic_counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "Unknown";
-
-      merged.iconic_n = Object.keys(merged.iconic_counts).length;
-      merged.dominant_iconic = dominant;
-      merged.peak_month = merged.month_totals.indexOf(peak) + 1;
-      merged.seasonal_strength = total ? peak / total : 0;
-      merged.month_entropy = entropy(merged.month_totals);
-      merged.activity_score = Math.log1p(merged.count) * (1 + merged.species * 0.05);
-
-      return merged;
-    }
-
-    function buildCache() {
-      const observations = window.GridWildRecentINat?.getRecentObservations?.() || [];
-      const nextSignature = [
-        obsSignature(observations),
-        window.GridWildSeasonalityFilter?.signature?.() || "season:off"
-      ].join("|");
-      if (cache && signature === nextSignature) return cache;
-
-      signature = nextSignature;
-      cache = new Map();
-
-      for (const obs of observations) {
-        if (window.GridWildSeasonalityFilter?.observationInSeason?.(obs) === false) continue;
-
-        const lat = Number(obs?.lat);
-        const lng = Number(obs?.lng);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-
-        const key = getCellKeyForLatLng(lat, lng);
-        const iconic = obs.iconic_taxon_name || "Unknown";
-
-        if (!cache.has(key)) {
-          cache.set(key, {
-            all: makeAccumulator(),
-            byIconic: new Map()
-          });
-        }
-
-        const entry = cache.get(key);
-        addObservation(entry.all, obs);
-
-        if (!entry.byIconic.has(iconic)) {
-          entry.byIconic.set(iconic, makeAccumulator());
-        }
-        addObservation(entry.byIconic.get(iconic), obs);
-      }
-
-      for (const [key, entry] of cache.entries()) {
-        const byIconicMetrics = new Map();
-        for (const [iconic, acc] of entry.byIconic.entries()) {
-          const metrics = finalizeMetrics(acc);
-          if (metrics) byIconicMetrics.set(iconic, metrics);
-        }
-
-        cache.set(key, {
-          all: finalizeMetrics(entry.all),
-          byIconic: byIconicMetrics
-        });
-      }
-
-      return cache;
-    }
-
-    function entriesInMeterBounds(startX, endX, startY, endY) {
-      if (!isActive()) return [];
-
-      const minIx = Math.floor(startX / GRID_SIZE_M);
-      const maxIx = Math.floor((endX - GRID_SIZE_M) / GRID_SIZE_M);
-      const minIy = Math.floor(startY / GRID_SIZE_M);
-      const maxIy = Math.floor((endY - GRID_SIZE_M) / GRID_SIZE_M);
-      const taxa = new Set(selectedTaxa());
-      const entries = [];
-
-      for (const [key, entry] of buildCache().entries()) {
-        const comma = key.indexOf(",");
-        if (comma <= 0) continue;
-
-        const ix = Number(key.slice(0, comma));
-        const iy = Number(key.slice(comma + 1));
-        if (
-          !Number.isFinite(ix) ||
-          !Number.isFinite(iy) ||
-          ix < minIx ||
-          ix > maxIx ||
-          iy < minIy ||
-          iy > maxIy
-        ) {
-          continue;
-        }
-
-        let metrics = entry.all || null;
-        if (taxa.size) {
-          const records = Array.from(taxa)
-            .map((taxon) => entry.byIconic.get(taxon))
-            .filter(Boolean);
-          metrics = records.length === 1 ? records[0] : mergeMetricsRecords(records);
-        }
-
-        if (metrics) entries.push({ ix, iy, key, metrics });
-      }
-
-      return entries;
-    }
-
-    function metricsForCell(ix, iy) {
-      if (!isActive()) return null;
-      const entry = buildCache().get(`${ix},${iy}`);
-      if (!entry) return null;
-
-      const taxa = new Set(selectedTaxa());
-      if (!taxa.size) return entry.all || null;
-
-      const records = Array.from(taxa)
-        .map((taxon) => entry.byIconic.get(taxon))
-        .filter(Boolean);
-
-      if (!records.length) return null;
-      if (records.length === 1) return records[0];
-
-      return mergeMetricsRecords(records);
-    }
-
-    function invalidate() {
-      cache = null;
-      signature = "";
-      window.GridWildCoarseHeatCache?.invalidate?.();
-      scheduleGridHeatCanvasRender();
-    }
-
-    window.addEventListener("gwRecentINatUpdated", invalidate);
-
-    return {
-      isActive,
-      metricsForCell,
-      entriesInMeterBounds,
-      generaRecordForBounds,
-      invalidate
-    };
-  })();
-
 window.GridWildSeasonalityFilter =
   window.GridWildSeasonalityFilter ||
   (function () {
@@ -3618,11 +3193,7 @@ window.GridWildSeasonalityFilter =
 
 function getDisplayMetricsForCell(ix, iy, baseMetrics = {}, options = {}) {
   if (window.GridWildMeOverlayFilter?.isActive?.()) {
-    return window.GridWildSeasonalityFilter?.metricsForCell?.(
-      ix,
-      iy,
-      window.GridWildMeOverlayFilter.metricsForCell(ix, iy)
-    );
+    return window.GridWildMeOverlayFilter.metricsForCell(ix, iy);
   }
 
   const staticMetrics = hasGridMetricSignal(baseMetrics)
@@ -3734,6 +3305,9 @@ function getGridWildBaseMetricsForCell(ix, iy) {
 }
 
 function getGridWildRuntimeMetricsForCell(ix, iy, options = {}) {
+  if (window.GridWildMeOverlayFilter?.isActive?.()) {
+    return window.GridWildMeOverlayFilter.metricsForCell(ix, iy);
+  }
   const baseMetrics = hasGridMetricSignal(options.baseMetrics)
     ? options.baseMetrics
     : getGridWildBaseMetricsForCell(ix, iy);
@@ -5731,15 +5305,6 @@ function collectMeHeatItems(entries = []) {
 function collectRegularHeatZStats(counts, startX, endX, startY, endY) {
   const values = [];
 
-  if (window.GridWildMeOverlayFilter?.isActive?.()) {
-    const entries = window.GridWildMeOverlayFilter.entriesInMeterBounds(startX, endX, startY, endY);
-    for (const entry of entries) {
-      const heatValue = getHeatValueForCell(entry.metrics);
-      if (heatValue > 0) values.push(heatValue);
-    }
-    return buildZStats(values);
-  }
-
   for (let x = startX; x < endX; x += GRID_SIZE_M) {
     for (let y = startY; y < endY; y += GRID_SIZE_M) {
       const ix = Math.floor(x / GRID_SIZE_M);
@@ -7626,6 +7191,7 @@ function coarseHeatLensNeedsRichMetrics(lens = window.__gwState?.activeLens || "
 }
 
 function shouldRenderMetadataShardHeat(lens = window.__gwState?.activeLens || "classic") {
+  if (window.GridWildMeOverlayFilter?.isActive?.()) return false;
   return (
     window.GridWildIconicOverlayFilter?.isActive?.() === true ||
     heatLensNeedsRichMetrics(lens) ||
@@ -9780,9 +9346,25 @@ function renderMetadataFilteredHeatCanvas(startX, endX, startY, endY, fogOn) {
   }
 
   const { items, consideredCells, limited } = collectMetadataFilteredHeatItems(chunks, range);
-  const coarseMode = isCoarseHeatEnabled();
-  const binSize = coarseMode ? getEffectiveCoarseHeatBinSize() : 1;
-  const paintItems = coarseMode ? collectMetadataFilteredCoarseHeatItems(items, binSize) : items;
+  const binSize = isCoarseHeatEnabled() ? getEffectiveCoarseHeatBinSize() : 1;
+  const paintItems = binSize > 1 ? collectMetadataFilteredCoarseHeatItems(items, binSize) : items;
+  const result = paintFilteredHeatItems(paintItems, binSize, fogOn);
+  return {
+    ...result,
+    fineItemCount: items.length,
+    status: result.painted ? "painted" : pendingShards ? "pending" : "empty",
+    pendingShards,
+    selectedShards: selectedShards.length,
+    visibleShards: shards.length,
+    truncatedShards,
+    consideredCells,
+    limited
+  };
+}
+
+// Sparse personal and community tiles use identical grouping and thresholds.
+function paintFilteredHeatItems(paintItems, binSize, fogOn) {
+  const coarseMode = binSize > 1;
   const heatZStats = isHeatZThresholdEnabled()
     ? buildZStats(paintItems.map((item) => item.heatValue))
     : null;
@@ -9811,18 +9393,10 @@ function renderMetadataFilteredHeatCanvas(startX, endX, startY, endY, fogOn) {
 
   gridHeatCtx.globalAlpha = 1;
   return {
-    status: painted ? "painted" : pendingShards ? "pending" : "empty",
     mode: coarseMode ? "coarse" : "fine",
     binSize,
     painted,
-    pendingShards,
-    selectedShards: selectedShards.length,
-    visibleShards: shards.length,
-    truncatedShards,
-    itemCount: paintItems.length,
-    fineItemCount: items.length,
-    consideredCells,
-    limited
+    itemCount: paintItems.length
   };
 }
 
@@ -10484,7 +10058,10 @@ function renderGridHeatCanvas() {
   gridHeatRenderAttempt += 1;
 
   ensureGridHeatCanvas();
-  const staleFrame = captureGridHeatStaleFrame();
+  const me = window.GridWildMeOverlayFilter;
+  // Never carry a private frame across players or into a community view.
+  const staleFrame = me?.isActive() || gridHeatLastRenderState?.status === "static-me-overlay"
+    ? null : captureGridHeatStaleFrame();
   resizeGridHeatCanvas();
   syncCoarseHeatControls();
 
@@ -10527,6 +10104,19 @@ function renderGridHeatCanvas() {
 
   const fogOn = window.__gwState?.showFog ?? false;
   const { startX, endX, startY, endY } = getPaddedBoundsMeters();
+  if (me?.isActive()) {
+    const binSize = coarseHeatEnabled ? getEffectiveCoarseHeatBinSize() : 1;
+    const frame = me.canvasFrame(
+      startX, endX, startY, endY, binSize, collectMetadataFilteredCoarseHeatItems
+    );
+    const result = paintFilteredHeatItems(collectMeHeatItems(frame.items), binSize, fogOn);
+    Object.assign(gridHeatLastRenderState, result, {
+      status: "static-me-overlay",
+      fineItemCount: frame.fineCount,
+      pending: frame.pending
+    });
+    return;
+  }
   const overviewPainted = coarseHeatEnabled && preferOverviewLifeHeat()
     ? renderCoarsePMTilesHeatCanvas(renderOptions)
     : null;
@@ -10611,53 +10201,18 @@ function renderGridHeatCanvas() {
     }
   }
 
-  const meHeatActive = window.GridWildMeOverlayFilter?.isActive?.();
-  const heatMorphologyActive = isHeatMorphologyEnabled();
-  const meHeatEntries = meHeatActive
-    ? window.GridWildMeOverlayFilter.entriesInMeterBounds(startX, endX, startY, endY)
+  const regularHeatItems = isHeatMorphologyEnabled()
+    ? collectRegularHeatItems(counts, startX, endX, startY, endY)
     : null;
-  const meHeatItems =
-    meHeatActive && heatMorphologyActive ? collectMeHeatItems(meHeatEntries) : null;
-  const regularHeatItems =
-    !meHeatActive && heatMorphologyActive
-      ? collectRegularHeatItems(counts, startX, endX, startY, endY)
-      : null;
   const heatZStats = isHeatZThresholdEnabled()
-    ? meHeatActive
-      ? buildZStats(
-          (meHeatItems || meHeatEntries)
-            .map((entry) => getHeatValueForCell(entry.metrics))
-            .filter((value) => value > 0)
-        )
-      : regularHeatItems
-        ? buildZStats(regularHeatItems.map((item) => item.heatValue))
-        : collectRegularHeatZStats(counts, startX, endX, startY, endY)
+    ? regularHeatItems
+      ? buildZStats(regularHeatItems.map((item) => item.heatValue))
+      : collectRegularHeatZStats(counts, startX, endX, startY, endY)
     : null;
-  const heatMorphologyMask = heatMorphologyActive
-    ? buildThresholdedHeatMorphologyMask(meHeatItems || regularHeatItems || [], heatZStats)
+  const heatMorphologyMask = regularHeatItems
+    ? buildThresholdedHeatMorphologyMask(regularHeatItems, heatZStats)
     : null;
   let staticPainted = 0;
-
-  if (meHeatActive) {
-    for (const item of meHeatItems || meHeatEntries) {
-      const { key, metrics: displayMetrics } = item;
-      const heatValue = getHeatValueForCell(displayMetrics);
-      if (heatValue <= 0) continue;
-      if (
-        heatMorphologyMask
-          ? !heatMorphologyMask.has(key)
-          : !passesHeatZThreshold(heatValue, heatZStats)
-      )
-        continue;
-
-      if (drawFineHeatItem(item, fogOn)) staticPainted++;
-    }
-
-    gridHeatCtx.globalAlpha = 1;
-    gridHeatLastRenderState.status = "static-me-overlay";
-    gridHeatLastRenderState.painted = staticPainted;
-    return;
-  }
 
   if (regularHeatItems) {
     for (const item of regularHeatItems) {

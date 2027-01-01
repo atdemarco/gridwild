@@ -386,7 +386,7 @@
     document.head.appendChild(style);
   }
 
-  function loadAll() {
+  function storedLists() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -396,8 +396,22 @@
     }
   }
 
+  function visibleList(list) {
+    const owner = list?.source;
+    if (owner?.type !== "atlas") return true;
+    const cache = window.GridWildRecentINat?.getCache?.();
+    return !!cache?.username && cache.username === owner.login &&
+      cache.player_id === owner.player && cache.inat_id === owner.inat;
+  }
+
+  function loadAll() {
+    return storedLists().filter(visibleList);
+  }
+
   function saveAll(playlists) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(playlists || []));
+    // Updating one player's library must retain other players' Atlas lists.
+    const others = storedLists().filter(list => !visibleList(list));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...playlists, ...others]));
   }
 
   function getRecentObs() {
@@ -1268,11 +1282,15 @@
   function openCustomBuilder(options = {}) {
     ensureStyles();
 
-    const obs = getRecentObs();
-    const builderObs = obs.slice(0, 120);
-
     const editingPlaylistId = options.editingPlaylistId || null;
     const preselectedIds = new Set((options.selectedIds || []).map(String));
+    const recent = getRecentObs();
+    // Keep selected snapshots in the editor even after they age out of Recent.
+    const selected = new Map((options.snapshots || []).map(o => [String(o.id), o]));
+    for (const row of recent)
+      if (preselectedIds.has(String(row.id))) selected.set(String(row.id), row);
+    const obs = [...selected.values(), ...recent.filter(o => !selected.has(String(o.id)))];
+    const builderObs = obs.slice(0, Math.max(120, selected.size));
 
     if (!obs.length) {
       openRecentObservationSyncPrompt({
@@ -1400,10 +1418,10 @@
       </div>
 
       ${
-        obs.length > 120
+        obs.length > builderObs.length
           ? `
         <div class="gw-muted" style="font-size:11px;margin-top:10px;">
-          Showing first 120 recent observations.
+          Showing ${builderObs.length} observations, including current selections.
         </div>
       `
           : ""
@@ -1465,6 +1483,7 @@
 
       const playlist = savePlaylist({
         id: editingPlaylistId || undefined,
+        source: options.source,
         title,
         description,
         mode: "custom",
@@ -1497,6 +1516,8 @@
       editingPlaylistId: playlist.id,
       title: playlist.title,
       description: playlist.description,
+      source: playlist.source,
+      snapshots: playlist.snapshotObservations,
       selectedIds: playlist.observationIds || []
     });
   }

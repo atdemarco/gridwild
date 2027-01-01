@@ -105,7 +105,7 @@
   // Row grouping makes shallow copies. Cache estimates against the underlying
   // geometry so an upload or an overlap switch doesn't resample the polygon.
   const samples = new WeakMap();
-  function personalCoverage(api, grid, patch, observations) {
+  function personalCoverage(api, grid, patch, observations, visitArchived) {
     if (!grid?.latLngToCell) return null;
     const shape = patch.geometry || patch.boundary || patch;
     let sample = samples.get(shape);
@@ -122,25 +122,22 @@
     const rings = api.patchRings(patch);
     const seen = new Set();
     let observed = 0;
-    for (const { lat, lng } of observations) {
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      const cell = grid.latLngToCell([lat, lng]);
-      if (
-        !cell ||
-        cell.ix < bounds.minIx ||
-        cell.ix > bounds.maxIx ||
-        cell.iy < bounds.minIy ||
-        cell.iy > bounds.maxIy
-      )
-        continue;
-      const id = cell.ix + "," + cell.iy;
-      if (seen.has(id)) continue;
+    function count(ix, iy) {
+      if (ix < bounds.minIx || ix > bounds.maxIx || iy < bounds.minIy || iy > bounds.maxIy) return;
+      const id = ix + "," + iy;
+      if (seen.has(id)) return;
       seen.add(id);
       // Use the same cell-center inclusion rule as community coverage, but
       // check every observed square even if the patch's total is estimated.
-      const center = api.cellCenterPoint(cell.ix, cell.iy);
+      const center = api.cellCenterPoint(ix, iy);
       if (center && api.pointInRings(center, rings)) observed++;
     }
+    for (const { lat, lng } of observations) {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const cell = grid.latLngToCell([lat, lng]);
+      if (cell) count(cell.ix, cell.iy);
+    }
+    visitArchived?.(bounds, count);
     const total = Math.max(sample.estimatedCellCount, observed);
     return { observed, total, sampled: sample.sampled, percent: observed / total };
   }

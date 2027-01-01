@@ -18,7 +18,6 @@
   const INAT_PLACE_PROJECT_LOOKUP_LIMIT = 6;
   const INAT_PROJECTS_PER_PLACE_LIMIT = 6;
   const INAT_REQUEST_MIN_INTERVAL_MS = 850;
-  const INAT_RATE_LIMIT_COOLDOWN_MS = 60 * 1000;
   const INAT_RESPONSE_CACHE_TTL_MS = 10 * 60 * 1000;
   const INAT_RESPONSE_CACHE_LIMIT = 160;
   const NEARBY_PROJECT_RADIUS_M = 50000;
@@ -3964,6 +3963,7 @@
         <div class="gw-quest-status-grid">
           <div class="gw-quest-status-line"><span>Distance</span><span>${esc(formatDistance(displayPatch.distance_m ?? distanceM(locationOrigin(), displayPatch.centroid)))}</span></div>
           <div class="gw-quest-status-line"><span>Source</span><span>${esc(displayPatch.source_label || displayPatch.source || "OSM")}</span></div>
+          <div class="gw-quest-status-line"><span>Your coverage</span><span data-gw-personal-coverage></span></div>
         </div>
         ${renderPatchChildrenList(displayPatch)}
         <div class="gw-quest-actions gw-quest-actions-four">
@@ -3984,6 +3984,7 @@
       }
       if (evt.target === root || evt.target.closest("#gwPatchPeekCloseBtn")) root.remove();
     };
+    window.GridWildAtlasCoverage.bindPatch(root, displayPatch);
     root.querySelector("#gwPatchPeekMapBtn").onclick = () => focusPatchObject(displayPatch);
     root.querySelector("#gwPatchPeekBookmarkBtn").onclick = () => {
       upsertPatch(displayPatch);
@@ -4557,6 +4558,7 @@
           <div class="gw-quest-status-line"><span>Boundary</span><span>${esc(boundaryLabel(displayPatch))}</span></div>
           <div class="gw-quest-status-line"><span>Distance</span><span>${esc(formatDistance(distanceM(locationOrigin(), displayPatch.centroid)))}</span></div>
           <div class="gw-quest-status-line"><span>Source</span><span>${esc(displayPatch.source_label || displayPatch.source || "manual")}</span></div>
+          <div class="gw-quest-status-line"><span>Your coverage</span><span data-gw-personal-coverage></span></div>
         </div>
         <button class="gw-patch-binocular-link" id="gwPatchZoomBtn" type="button">
           <svg viewBox="0 0 64 40" aria-hidden="true" focusable="false">
@@ -4593,6 +4595,7 @@
       }
       if (evt.target === root) root.remove();
     };
+    window.GridWildAtlasCoverage.bindPatch(root, displayPatch);
     root.querySelector("#gwPatchCloseBtn").onclick = () => root.remove();
     root.querySelector("#gwPatchZoomBtn").onclick = () => {
       focusPatch(id);
@@ -5472,15 +5475,6 @@
     );
   }
 
-  function inatRetryAfterMs(headers) {
-    const raw = headers?.get?.("retry-after");
-    if (!raw) return INAT_RATE_LIMIT_COOLDOWN_MS;
-    const seconds = Number(raw);
-    if (Number.isFinite(seconds)) return Math.max(1000, seconds * 1000);
-    const at = Date.parse(raw);
-    return Number.isFinite(at) ? Math.max(1000, at - Date.now()) : INAT_RATE_LIMIT_COOLDOWN_MS;
-  }
-
   function inatHeadersObject(headers) {
     const out = {};
     headers?.forEach?.((value, key) => {
@@ -5568,7 +5562,7 @@
         response.__body = body;
 
         if (upstream.status === 429) {
-          const cooldownMs = inatRetryAfterMs(upstream.headers);
+          const cooldownMs = window.GridWildPyriteCore.retryAfterMs(upstream.headers);
           inatRateLimitedUntil = Math.max(inatRateLimitedUntil, Date.now() + cooldownMs);
           throw makeINatError(429, "iNaturalist HTTP 429", { cooldownMs });
         }

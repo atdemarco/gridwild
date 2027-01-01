@@ -96,6 +96,8 @@
     }
     function schedule() {
       if (!host.isConnected || owner() !== original) return stop();
+      worker?.terminate();
+      worker = null;
       clearTimeout(timer);
       timer = setTimeout(render, 80);
     }
@@ -156,16 +158,19 @@
       const finish = (result) => {
         if (!note.isConnected || owner() !== original) return;
         worker?.terminate();
-        note.textContent = result
-          ? `${number(result.sampled, "survey square")} confirmed · ${result.added} new in your saved history.`
-          : "Survey coverage unavailable. Reopen this report to retry.";
+        if (!result) note.textContent = "Survey coverage unavailable. Reopen this report to retry.";
+        else note.textContent = `${number(result.sampled, "survey square")} confirmed · ` +
+          (result.partial ? "Partial history. Older Atlas records are unavailable."
+            : `${result.added} new in your saved history.`);
       };
       try {
-        worker = new Worker("js/gw-survey-coverage.js");
-        worker.onmessage = ({data}) => finish(data.result);
-        worker.onerror = () => finish(null);
-        worker.postMessage({records});
-        worker.postMessage({walk: {surveys, ids, start: walk.start}});
+        const task = (worker = new Worker("js/gw-survey-coverage.js"));
+        task.onmessage = ({data}) => { if (task === worker) finish(data.result); };
+        task.onerror = () => { if (task === worker) finish(null); };
+        task.postMessage({
+          ...window.GridWildSurveyProgress.workerInput(records),
+          walk: {surveys, ids, start: walk.start}
+        });
       } catch {
         finish(null);
       }

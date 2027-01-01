@@ -375,7 +375,8 @@ window.jumpToGridWildGps =
 
     const destination = [parsed.lat, parsed.lng];
     window.GridWildOverviewMap?.focusDestination?.(destination);
-    map.setView(destination, Math.max(map.getZoom(), 18), { animate: true });
+    const zoom = Number.isFinite(options.zoom) ? options.zoom : Math.max(map.getZoom(), 18);
+    map.setView(destination, zoom, { animate: options.animate !== false });
 
     const lockToggle = document.getElementById("toggleLockLocation");
     const lockClone = document.getElementById("toggleLockLocation_clone");
@@ -501,6 +502,12 @@ function saveUIState() {
     smartQuestRouteEnabled: byId("toggleSmartQuestRoute")?.checked ?? true
   };
 
+  const prior = window.GridWildActivityMap?.preferences();
+  if (prior) {
+    state.onlyMeFilterEnabled = prior.onlyMe;
+    state.seasonalityFilterEnabled = prior.seasonal;
+    state.showHeat = prior.showHeat;
+  }
   localStorage.setItem("gw_ui_state", JSON.stringify(state));
 }
 

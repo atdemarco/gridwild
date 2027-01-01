@@ -16,6 +16,7 @@
   let owner,
     active = "",
     worker,
+    idle,
     checking,
     serial = 0;
   const requests = new Map();
@@ -31,6 +32,7 @@
   }
 
   function reset() {
+    clearTimeout(idle);
     worker?.terminate();
     worker = null;
     cache.clear();
@@ -42,6 +44,24 @@
     return owner === identity() ? [...records, ...checked.values()] : records;
   }
 
+  // Only pass the current validated player/iNat pair and revision. The worker
+  // can read older squares locally, without a token or a copy of the archive.
+  function workerInput(records = coverageRecords()) {
+    const saved = window.GridWildRecentINat?.getCache?.();
+    if (saved?.migration) return { records, partial: true };
+    if (!(saved?.atlas_count > (saved.observations?.length || 0))) return { records };
+    if (!saved.player_id || !saved.inat_id || !saved.username) return { records, partial: true };
+    return {
+      records,
+      atlas: {
+        player: saved.player_id,
+        inat: saved.inat_id,
+        count: saved.atlas_count,
+        revision: saved.atlas_revision
+      }
+    };
+  }
+
   function calculate(c, detail) {
     const id = String(c.id);
     const old = cache.get(id);
@@ -51,12 +71,19 @@
     const entry = { geometry: c.geometries, key, detail };
     cache.set(id, entry);
     try {
+      clearTimeout(idle);
       if (!worker) {
         const task = (worker = new Worker("js/gw-survey-coverage.js"));
         task.onmessage = ({ data }) => {
           if (task !== worker || owner !== identity()) return;
           const pending = requests.get(data.id);
           requests.delete(data.id);
+          // Keep the small coverage results, release the archive between visits.
+          if (!requests.size) idle = setTimeout(() => {
+            if (worker !== task || requests.size) return;
+            task.terminate();
+            worker = null;
+          }, 30000);
           if (!pending || pending.entry !== cache.get(pending.id)) return;
           Object.assign(pending.entry, { result: data.result, error: data.error });
           refresh();
@@ -71,7 +98,7 @@
           worker = null;
           refresh();
         };
-        task.postMessage({ records: coverageRecords(), photos: window.GridWildOfflineField?.photos() });
+        task.postMessage({ ...workerInput(), photos: window.GridWildOfflineField?.photos() });
       }
       requests.set(++serial, { id, entry });
       worker.postMessage({
@@ -134,6 +161,7 @@
             : "Coverage unavailable"
           : "Checking saved history…";
       else if (!detail) el.textContent = "My coverage · " + summary(r) +
+        (r.partial ? " · Partial history" : "") +
         (r.drafts ? " · " + r.drafts + " possible " + (r.drafts === 1 ? "match" : "matches") : "");
       else display(el, c, r);
     }
@@ -206,11 +234,13 @@
       el.innerHTML = `<div class="gw-coverage-heading"><strong>My coverage</strong><b></b></div>
         <progress max="${r.total}" value="${r.sampled}" aria-label="My sampled squares"></progress>
         <div>${number(r.sampled)} of ${number(r.total)} squares · ${number(r.observations)} matching ${r.observations === 1 ? "observation" : "observations"}</div>
+        ${r.partial ? `<p>Partial history. Older Atlas records are unavailable. <button type="button" class="gw-mini-btn" data-retry-atlas>Retry</button></p>` : ""}
+        ${r.archived ? `<div>Includes ${number(r.archived)} older Atlas ${r.archived === 1 ? "observation" : "observations"}.</div>` : ""}
         <canvas width="640" height="320" role="img"></canvas>
         <div class="gw-coverage-legend"><span>Sampled</span><span>Unsampled</span><span>↑ North</span></div>
         ${r.drafts ? `<p style="color:#f5bf52">Possible matches · ${number(r.drafts)} saved ${r.drafts === 1 ? "draft" : "drafts"} · ${number(r.possible)} new ${r.possible === 1 ? "square" : "squares"}${r.possible ? " in gold" : ""}. Coverage changes only after iNaturalist verification.</p>` : ""}
         <div class="gw-coverage-groups"></div>
-        <p>From saved iNaturalist photos with GPS accuracy of 20 m or better, including sightings before you joined. Exclusions don’t count.</p>
+        <p>Based on iNaturalist photo observations saved on this device with GPS accuracy of 20 m or better. Sightings before you joined count. Excluded areas don’t.</p>
         ${r.missing ? `<p>${number(r.missing)} saved ${r.missing === 1 ? "record needs" : "records need"} photo or taxon details. Check history to verify.</p>` : ""}
         <div class="gw-coverage-controls">
           <button type="button" class="gw-quest-btn secondary" data-check-history>Check iNaturalist history</button>
@@ -227,6 +257,7 @@
         layer().render();
       };
       el.querySelector("[data-check-history]").onclick = () => checkHistory(el, c, r);
+      if (r.partial) el.querySelector("[data-retry-atlas]").onclick = invalidate;
     }
     const button = el.querySelector("[data-highlight]");
     button.disabled = !visible(id);
@@ -371,7 +402,11 @@
     refresh();
     if (active) layer().render();
   }
-  for (const event of ["gwRecentINatUpdated", "gwQuestObservationsUpdated"])
-    window.addEventListener(event, invalidate);
-  window.GridWildSurveyProgress = { refresh, draw2d, inView, invalidate, coverageRecords };
+  window.addEventListener("gwRecentINatUpdated", () => {
+    // An earlier area check must not override a later correction or removal.
+    checked.clear();
+    invalidate();
+  });
+  window.addEventListener("gwQuestObservationsUpdated", invalidate);
+  window.GridWildSurveyProgress = { refresh, draw2d, inView, invalidate, coverageRecords, workerInput };
 })();

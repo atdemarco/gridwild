@@ -19,54 +19,21 @@
       /[&<>"']/g,
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
     );
-  const ranks = new Set([
-    "genus",
-    "subgenus",
-    "section",
-    "subsection",
-    "series",
-    "complex",
-    "species",
-    "hybrid",
-    "subspecies",
-    "variety",
-    "form",
-    "infrahybrid"
-  ]);
   const pageSize = 24;
-
-  function sightingHistory(observations) {
-    const seen = new Map();
-    const calendar = months.map(() => new Set());
-    for (const obs of observations) {
-      const name = obs?.genus_name;
-      if (!name || name === "Unknown" || !/^[A-Z][A-Za-z-]+$/.test(name)) continue;
-      if (obs.taxon_rank && !ranks.has(obs.taxon_rank)) continue;
-      // The older cache derived genus from the first word of any taxon.
-      if (
-        !obs.taxon_rank &&
-        obs.scientific_name === name &&
-        !window.GridWildGenusLocal.knownGenus(name)
-      )
-        continue;
-      const date = /^(\d{4}-(0[1-9]|1[0-2])-\d{2})/.exec(
-        obs.observed_on || obs.time_observed_at || ""
-      );
-      if (date) calendar[Number(date[2]) - 1].add(name);
-      if (!seen.has(name) || (date && date[1] > seen.get(name))) seen.set(name, date?.[1] || "");
-    }
-    return { seen, calendar };
-  }
+  const sightingHistory = (rows) => window.GridWildAtlasHistory.summarize(rows);
+  const sightings = (n) => n.toLocaleString() + (n === 1 ? " sighting" : " sightings");
 
   function summarize(observations, progress) {
     const accounts = window.GridWildGenusAccounts;
     const lessons = window.GridWildFieldCourses.track.lessons;
-    const { seen, calendar } = sightingHistory(observations);
+    const history = Array.isArray(observations) ? sightingHistory(observations) : observations;
+    const { seen, byGenus } = history;
     const cards = Object.entries(accounts).map(([genus, account]) => ({
       genus,
       account,
       group: window.GridWildFieldMarks.get(account.fieldMarks[0])?.lane,
       seen: seen.has(genus),
+      count: byGenus.get(genus)?.count || 0,
       goal: !!progress.goals[genus],
       studied: 0,
       mastered: 0,
@@ -110,8 +77,7 @@
       index,
       byGroup,
       other,
-      seen,
-      calendar,
+      ...history,
       mastered,
       studied: cards.filter((c) => c.studied).length,
       lessonCount: lessons.length
@@ -162,7 +128,7 @@
       <span class="kn-art" aria-hidden="true">${art}</span>
       <span class="kn-caption">
         <em>${genus}</em><strong>${esc(account.common)}</strong>
-        <span class="kn-labels">${card.seen ? "<b>✓ Seen</b>" : card.goal ? "<b>Field goal</b>" : "No sighting"}${studied ? " · Studied" : ""}</span>
+        <span class="kn-labels">${card.seen ? `<b>✓ ${sightings(card.count)}</b>` : card.goal ? "<b>Field goal</b>" : "No sighting"}${studied ? " · Studied" : ""}</span>
         ${
           total
             ? `<span class="kn-track" aria-hidden="true">${Array.from({ length: total }, (_, i) => `<i class="${i < mastered ? "perfect" : i < studied ? "done" : ""}"></i>`).join("")}</span>
@@ -192,7 +158,7 @@
         <span style="height:${Math.max(2, Math.round((60 * set.size) / max))}px"></span>${months[i][0]}</button>`
         )
         .join("")}</div>
-      <strong>${months[selected]} · ${countLabel(data.calendar[selected].size)} in your saved sightings</strong></section>`;
+      <strong>${months[selected]} · ${countLabel(data.calendar[selected].size)} · ${sightings(data.monthTotals[selected])}</strong></section>`;
   }
 
   function gapList(data, area, month, limit) {
@@ -253,9 +219,9 @@
         <button type="button" data-close aria-label="Close My Knowledge">×</button></header>
       <div class="kn-scroll">
         <div class="kn-counts"></div>
-        <p class="kn-source">Sightings come from iNaturalist history saved on this device and may be incomplete. Finishing a lesson counts both genera as studied.</p>
+        <p class="kn-source">Your Personal Atlas includes iNaturalist sightings saved on this device. History may be incomplete. Finishing a lesson counts both genera as studied.</p>
         <div class="kn-tabs"></div>
-        <div class="kn-panel"></div>
+        <div class="kn-panel"><p role="status">Reading your Personal Atlas…</p></div>
       </div>
     </section>`;
     document.body.appendChild(root);
@@ -290,9 +256,10 @@
         target.innerHTML =
           names
             .slice(0, limit)
-            .map((g) =>
-              genusRow(g, data.seen.get(g) ? "Last seen · " + data.seen.get(g) : "Saved sighting")
-            )
+            .map((g) => {
+              const { count, last } = data.byGenus.get(g);
+              return genusRow(g, sightings(count) + (last ? " · Last seen " + last : ""));
+            })
             .join("") + more(names.length, limit) ||
           "<p>No other genera match your saved sightings.</p>";
       } else {
@@ -361,12 +328,23 @@
       }
       scroll.scrollTop = top;
     }
-    function update() {
+    let historyRequest = 0;
+    async function update() {
       if (!root.isConnected) return;
-      data = summarize(
-        window.GridWildRecentINat.getRecentObservations(),
-        window.GridWildDuoClassroom.getFieldProgress()
-      );
+      const ticket = ++historyRequest;
+      const history = await window.GridWildAtlasHistory.read();
+      if (!root.isConnected || ticket !== historyRequest) return;
+      if (history.unavailable) {
+        $(".kn-counts").replaceChildren();
+        $(".kn-tabs").replaceChildren();
+        panel.innerHTML = '<p role="status">Your Personal Atlas is unavailable. <button type="button" data-retry>Try again</button></p>';
+        data = null;
+        request++;
+        return;
+      }
+      const retryArea = !data && page === "gaps" && !area;
+      data = summarize(history, window.GridWildDuoClassroom.getFieldProgress());
+      if (retryArea) return readArea();
       display();
     }
     async function readArea() {
@@ -400,6 +378,7 @@
       if (evt.target === root || btn?.hasAttribute("data-close")) return close();
       if (!btn) return;
       const d = btn.dataset;
+      if (d.retry != null) return update();
       if (d.page) {
         if (page === d.page) return;
         page = d.page;
@@ -468,7 +447,7 @@
       window.addEventListener(
         name,
         () => {
-          if (page === "gaps") readArea();
+          if (data && page === "gaps") readArea();
         },
         options
       );
@@ -482,11 +461,7 @@
     );
     update();
     $("[data-close]").focus({ preventScroll: true });
-    Promise.allSettled([
-      window.GridWildRecentINat.ready(),
-      window.GridWildGenusLocal.ready(),
-      window.GridWildDuoClassroom.syncForGuide()
-    ]).then(update);
+    Promise.allSettled([window.GridWildDuoClassroom.syncForGuide()]).then(update);
   }
   window.GridWildKnowledge = { open, summarize, matches, sightingHistory };
 })();

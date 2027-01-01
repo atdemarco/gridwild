@@ -45,6 +45,7 @@
     version,
     refreshTimer,
     tapTimer,
+    personalRequest = 0,
     revision = 0;
   const panel = document.createElement("aside");
   panel.id = "gwPaths";
@@ -111,7 +112,7 @@
   function sampleColor(s, mode) {
     if (mode === "off") return theme.light;
     if (mode === "personal")
-      return scene.mine ? (s.personal.length ? "#ffc95d" : theme.empty) : theme.light;
+      return scene.mine ? (s.personal.length || s.archived ? "#ffc95d" : theme.empty) : theme.light;
     if (!scene.stats) return theme.light;
     if (mode === "coverage") return s.count ? theme.data : theme.empty;
     if (mode === "density") {
@@ -307,12 +308,12 @@
     }
     show();
   }
-  function bar(label, value) {
+  function bar(label, value, estimated = false) {
     return (
       '<div class="gp-stat">' +
       label +
       " <b>" +
-      pct(value) +
+      (estimated ? "≈" : "") + pct(value) +
       '</b><div><i style="width:' +
       100 * (value || 0) +
       "%;background:" +
@@ -386,6 +387,31 @@
      <div>${checkbox("corridor", "Corridor")}${checkbox("cells", "Squares")}${checkbox("endpoints", "Ends")}</div>
      <p>${scene.selection.cells.length} square centers within ${distanceLabel(options.width)}. Smoothing affects richness, life, season and recency colors only.</p>`;
   }
+  function personalDetails(mine, archive, open) {
+    const total = mine.length + (archive?.count || 0);
+    const size = 40;
+    const start = Math.min(scene.page || 0, Math.max(0, Math.floor((total - 1) / size) * size));
+    scene.page = start;
+    const list = mine.slice(start, start + size);
+    if (archive && list.length < size)
+      list.push(...archive.page(Math.max(0, start - mine.length), size - list.length));
+    const precision = archive
+      ? `Estimated length uses square centers for ${archive.count.toLocaleString()} older ${archive.count === 1 ? "record" : "records"} (≈). Precise points take priority.`
+      : "Based on point locations saved on this device.";
+    const rows = list.map(obs => {
+      const archived = obs.day != null;
+      const date = archived
+        ? obs.day === window.GridWildPersonalAtlas.NO_DATE ? "" : new Date(obs.day * 86400000).toISOString()
+        : obs.d || obs.observed_on || "";
+      const label = obs.taxon || obs.com || obs.sci || obs.gen || "Observation " + obs.id;
+      return `<div class="gp-row"><a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${encodeURIComponent(obs.id)}">${archived ? "≈ " : ""}${esc(label)}</a> ${esc(String(date).slice(0, 10))}</div>`;
+    });
+    const pages = total > size ? `<div class="gp-row">
+      <button data-personal-page="${start - size}" ${start ? "" : "disabled"}>Previous</button>
+      ${start + 1}–${start + list.length} of ${total}
+      <button data-personal-page="${start + size}" ${start + size < total ? "" : "disabled"}>Next</button></div>` : "";
+    return `<details data-personal ${open ? "open" : ""}><summary>Your cached observations · ${total.toLocaleString()}</summary><p>${precision} History may be incomplete.</p>${rows.join("")}${pages}</details>`;
+  }
   function details() {
     const el = panel.querySelector(".gp-details");
     if (el.hidden) return;
@@ -431,10 +457,12 @@
             : "") +
           (m.last_observed ? " · Latest " + esc(m.last_observed.slice(0, 10)) : "") +
           "</p>";
-      const local = new Set((mine || []).map((o) => o.genus_name).filter(Boolean));
+      const local = new Set((mine || []).map((o) => o.genus_name || o.gen).filter(Boolean));
+      for (const genus of selection.archive?.genera || []) local.add(genus);
       content +=
         "<p>Community estimates use square centers. Counts are grouped by genus or a broader taxon. Species totals are unavailable.</p>";
-      content += "<details open><summary>Community inventory · " + rows.size + "</summary>";
+      const expanded = el.querySelector("[data-community]")?.open !== false;
+      content += '<details data-community ' + (expanded ? "open" : "") + '><summary>Community inventory · ' + rows.size + "</summary>";
       if (local.size)
         content +=
           '<label><input type="checkbox" data-unmatched> Only genera absent from your cached IDs</label>';
@@ -454,29 +482,21 @@
       }
       content += "</details>";
     }
-    if (mine) {
-      content +=
-        "<details><summary>Your cached observations · " +
-        mine.length +
-        "</summary><p>Exact point locations on this device. Incomplete identifications and history can leave gaps.</p>";
-      for (const obs of mine)
-        content +=
-          '<div class="gp-row"><a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/' +
-          encodeURIComponent(obs.id) +
-          '">' +
-          esc(obs.taxon || "Observation " + obs.id) +
-          "</a> " +
-          esc(String(obs.observed_on || "").slice(0, 10)) +
-          "</div>";
-      content += "</details>";
-    } else
-      content +=
-        "<p>Personal coverage requires linked or locally cached iNaturalist observations. Walking alone does not document a stretch.</p>";
+    if (mine)
+      content += personalDetails(mine, selection.archive, el.querySelector("[data-personal]")?.open);
+    else if (!scene.reading)
+      content += "<p>Link iNaturalist to see your personal coverage. Walking alone does not document a stretch.</p>";
+    const unmatched = el.querySelector("[data-unmatched]")?.checked;
     el.innerHTML = content;
+    if (unmatched && el.querySelector("[data-unmatched]")) {
+      el.querySelector("[data-unmatched]").checked = true;
+      el.querySelectorAll("[data-missing=false]").forEach(row => row.hidden = true);
+    }
   }
   function render() {
     if (!scene) return;
     const { selection, stats, error, mine } = scene;
+    const personalBar = bar("You", mine ? model.personalLength(selection, mine) / selection.line.lengthMeters : null, !!selection.archive);
     const status = panel.querySelector(".gp-status");
     const mode = lens();
     const key = panel.querySelector(".gp-key");
@@ -493,7 +513,7 @@
       status.innerHTML =
         '<div class="gp-bars">' +
         bar("Documented", stats.coverage) +
-        bar("You", stats.personalCoverage) +
+        personalBar +
         "</div><span>" +
         stats.metrics.count.toLocaleString() +
         " records in squares · " +
@@ -511,19 +531,17 @@
         (mine
           ? '<div class="gp-bars">' +
             bar("Documented", null) +
-            bar("You", model.personalLength(selection, mine) / selection.line.lengthMeters) +
+            personalBar +
             "</div>"
           : "") + pending;
       if (mode !== "personal") key.textContent = "";
     }
+    if (scene.partial) status.innerHTML += ' <span>Recent only · <button data-retry-mine>Retry Atlas</button></span>';
     details();
     paint();
   }
   function recalculate() {
     if (!scene) return;
-    const obs = window.GridWildQuestObservations?.getObservations({ coverage: true }) || [];
-    const linked = obs.length || window.GridWildRecentINat?.getCache?.()?.username;
-    scene.mine = model.personal(scene.selection, linked ? obs : null);
     if (scene.records)
       scene.stats = model.summarize(
         scene.selection,
@@ -534,12 +552,30 @@
       );
     render();
   }
+  async function refreshPersonal(event) {
+    if (!scene) return;
+    const request = ++personalRequest;
+    const selection = scene.selection;
+    scene.reading = true;
+    if (!event || event.detail?.reset) {
+      scene.mine = model.personal(selection, null);
+      scene.partial = false;
+      scene.page = 0;
+      render();
+    }
+    const result = await window.GridWildAtlasCoverage.read();
+    if (!result || request !== personalRequest || scene?.selection !== selection) return;
+    scene.reading = false;
+    scene.partial = result.partial;
+    scene.mine = model.personal(selection, result.linked ? result.points : null, result.visitArchived);
+    render();
+  }
   async function hydrate() {
     const request = ++revision;
     scene.error = false;
     scene.stats = null;
     scene.records = null;
-    recalculate();
+    refreshPersonal();
     if (!scene.selection.cells.length) return;
     try {
       const records = await grid.metadataRecordsForCells(scene.selection.cells);
@@ -578,6 +614,13 @@
     if (!btn) return;
     if (btn.hasAttribute("data-close")) return clear();
     if (btn.hasAttribute("data-retry")) return hydrate();
+    if (btn.hasAttribute("data-retry-mine")) return refreshPersonal();
+    if (btn.hasAttribute("data-personal-page")) {
+      scene.page = Number(btn.dataset.personalPage);
+      details();
+      panel.querySelector("[data-personal] summary")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (btn.hasAttribute("data-fit")) {
       panel.querySelectorAll("section").forEach((el) => (el.hidden = true));
       if (window.__gwState?.lockToLocation) window.disableLocationLock?.();
@@ -634,15 +677,7 @@
     inspect();
     render();
   });
-  for (const event of [
-    "gwRecentINatUpdated",
-    "gwQuestObservationsUpdated",
-    "gwINatObservationUploaded",
-    "gwINatAuthChanged",
-    "gwAccountChanged",
-    "gwDraftObservationsChanged"
-  ])
-    window.addEventListener(event, recalculate);
+  window.addEventListener("gwAtlasCoverageChanged", refreshPersonal);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !panel.hidden) clear();
   });

@@ -137,8 +137,8 @@
     return keys;
   }
 
-  function suggestion(rows) {
-    const history = window.GridWildKnowledge.sightingHistory(window.GridWildRecentINat.getRecentObservations());
+  function suggestion(rows, history) {
+    if (history.unavailable) return null;
     const area = window.GridWildGenusLocal.analyze(rows, window.GridWildGenusCodex.genera, history.seen);
     const {completedLessons, goals} = window.GridWildDuoClassroom.getFieldProgress();
     const lessons = window.GridWildFieldLearning.recommendations(area, completedLessons, goals);
@@ -289,12 +289,12 @@
       frame("Walk ideas", "Explore nearby", '<p role="status">Checking local sightings and squares…</p>');
       const ticket = version;
       try {
-        const [area] = await Promise.all([
-          window.GridWildPatches.walkArea(patch), window.GridWildGenusLocal.ready(),
-          window.GridWildRecentINat.ready(), window.GridWildDraftStorage.ready()
+        const [area, history] = await Promise.all([
+          window.GridWildPatches.walkArea(patch), window.GridWildAtlasHistory.read(),
+          window.GridWildGenusLocal.ready(), window.GridWildDraftStorage.ready()
         ]);
         if (!valid() || ticket !== version) return;
-        display(area);
+        display(area, history);
       } catch (error) {
         if (!valid() || ticket !== version) return;
         console.warn("Walk area unavailable", error);
@@ -307,8 +307,8 @@
       }
     }
 
-    function display(area) {
-      const clue = suggestion(area.genera);
+    function display(area, history) {
+      const clue = suggestion(area.genera, history);
       const pool = candidates(area.cells, recentSquares());
       const skipped = new Set();
       let cells = pickSquares(pool, skipped);

@@ -240,6 +240,7 @@
       const end = Math.min(start + interval, line.lengthMeters);
       samples.push({ start, end, points: slice(line, start, end), cells: [], personal: [] });
     }
+    const pointBounds = { south: Infinity, north: -Infinity, west: Infinity, east: -Infinity };
     const cells = [],
       seen = new Set();
     const sample = (along) => samples[Math.min(samples.length - 1, Math.floor(along / interval))];
@@ -250,6 +251,11 @@
         b = line.points[i];
       const dy = width / meter,
         dx = width / Math.min(east(a.lat), east(b.lat));
+      pointBounds.south = Math.min(pointBounds.south, Math.min(a.lat, b.lat) - dy);
+      pointBounds.north = Math.max(pointBounds.north, Math.max(a.lat, b.lat) + dy);
+      const pointDx = width / east(Math.max(Math.abs(a.lat), Math.abs(b.lat)) + dy);
+      pointBounds.west = Math.min(pointBounds.west, Math.min(a.lng, b.lng) - pointDx);
+      pointBounds.east = Math.max(pointBounds.east, Math.max(a.lng, b.lng) + pointDx);
       const lo = grid.latLngToCell([Math.min(a.lat, b.lat) - dy, Math.min(a.lng, b.lng) - dx]);
       const hi = grid.latLngToCell([Math.max(a.lat, b.lat) + dy, Math.max(a.lng, b.lng) + dx]);
       for (let ix = lo.ix; ix <= hi.ix; ix++)
@@ -266,16 +272,56 @@
           sample(pos.along).cells.push(cell);
         }
     }
-    return { line, width, cells, samples, sample };
+    return { line, width, cells, samples, sample, pointBounds };
   }
 
-  function personal(selection, observations) {
-    const { line, width, samples, sample } = selection;
-    for (const s of samples) s.personal = [];
+  // The corridor already projects each cell center onto its closest stretch,
+  // including at switchbacks. Never expand a whole archive into GPS points.
+  function archiveAlong(selection, visit) {
+    if (!visit || !selection.cells.length) return null;
+    const stations = new Map();
+    const bounds = { minIx: Infinity, minIy: Infinity, maxIx: -Infinity, maxIy: -Infinity };
+    for (const { ix, iy, along } of selection.cells) {
+      stations.set(ix + "," + iy, selection.sample(along));
+      bounds.minIx = Math.min(bounds.minIx, ix);
+      bounds.maxIx = Math.max(bounds.maxIx, ix);
+      bounds.minIy = Math.min(bounds.minIy, iy);
+      bounds.maxIy = Math.max(bounds.maxIy, iy);
+    }
+    let count = 0;
+    const genera = new Set();
+    visit(bounds, (ix, iy, id, day, genus) => {
+      const station = stations.get(ix + "," + iy);
+      if (!station) return;
+      station.archived++;
+      count++;
+      if (genus && genus !== "Unknown") genera.add(genus);
+    });
+    // Materialize links only for the page the explorer asks to see.
+    function page(skip, limit) {
+      const records = [];
+      visit(bounds, (ix, iy, id, day, genus) => {
+        if (records.length >= limit || !stations.has(ix + "," + iy) || skip-- > 0) return;
+        records.push({ id, day, gen: genus });
+      });
+      return records;
+    }
+    return count ? { count, genera, page } : null;
+  }
+
+  function personal(selection, observations, visitArchived) {
+    const { line, width, samples, sample, pointBounds: box } = selection;
+    for (const s of samples) {
+      s.personal = [];
+      s.archived = 0;
+    }
+    selection.archive = observations ? archiveAlong(selection, visitArchived) : null;
     if (!observations) return null;
     const found = new Map();
     for (const obs of observations) {
       if (!valid(obs) || !obs.id || found.has(String(obs.id))) continue;
+      if (obs.lat < box.south || obs.lat > box.north || obs.lng < box.west || obs.lng > box.east)
+        continue;
       const pos = project(obs, line);
       if (pos.distanceM <= width) {
         found.set(String(obs.id), obs);
@@ -287,7 +333,7 @@
 
   function personalLength(selection, mine) {
     return mine
-      ? selection.samples.reduce((n, s) => n + (s.personal.length ? s.end - s.start : 0), 0)
+      ? selection.samples.reduce((n, s) => n + (s.personal.length || s.archived ? s.end - s.start : 0), 0)
       : null;
   }
   function summarize(selection, records, mine, merge, windowM = 30) {

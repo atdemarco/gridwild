@@ -6,6 +6,10 @@ const { lessons, courses } = require("../js/gw-duo-classroom");
 const { scoreRuns, goalChanges } = require("../netlify/functions/classroom-progress");
 const learning = require("../js/gw-field-learning");
 const sample = lessons.field_Acer_Platanus;
+const atlasWindow = {};
+vm.runInNewContext(fs.readFileSync("js/gw-atlas-history.js", "utf8"), { window: atlasWindow });
+const historyOf = atlasWindow.GridWildAtlasHistory.summarize;
+const june = { index: 5, name: "June" };
 
 test("all legacy and Field Guide lessons score from choices, not client counts", () => {
   assert.equal(Object.keys(lessons).length, 221);
@@ -58,16 +62,27 @@ test("course status and seasonal context use the named genus and local observati
   assert.equal(courses.status(sample, {}), "New");
   assert.equal(courses.status(sample, { [sample.id]: { bestCorrect: 0 } }), "Review");
   assert.equal(courses.status(sample, { [sample.id]: { bestCorrect: 3 } }), "Mastered");
-  const found = courses.sightings(
-    [
-      { genus_name: "Acer", observed_on: "2023-12-02" },
-      { genus_name: "Acer", observed_on: "2024-05-06" },
-      { genus_name: "Platanus" }
-    ],
-    12
-  );
-  assert.equal(found.get("Acer"), true);
-  assert.equal(found.get("Platanus"), false);
+  const found = historyOf([
+    { gen: "Acer", d: "2023-12-02" },
+    { genus_name: "Acer", observed_on: "2024-05-06" },
+    { genus_name: "Platanus" },
+    { gen: "Viburnum", r: "family" },
+    { gen: "Unlisted", d: "2023-12-02" }
+  ]);
+  const done = {
+    [sample.id]: { bestCorrect: 3 },
+    field_Acer_Viburnum: { bestCorrect: 3 }
+  };
+  assert.deepEqual(courses.fieldSummary(found, done, 11), {
+    total: 250, seen: 2, seasonal: 1, mastered: 2, both: 1
+  });
+  assert.equal(courses.fieldSummary(found, done, 0).seasonal, 0);
+  assert.equal(courses.fieldSummary(found, {}, 0).mastered, 0);
+  assert.equal(courses.fieldSummary(found, { [sample.id]: { bestCorrect: 2 } }, 0).both, 0);
+  const html = learning.fieldRows(sample, found, {}, { index: 11, name: "December" }, true);
+  assert.match(html, /2 sightings · 1 in December/);
+  assert.match(html, /1 sighting · Date unknown/);
+  assert.doesNotMatch(html, /data-gw-goal/);
 });
 
 test("local lessons use selected genera with explicit goals, both matches and seasonal records first", () => {
@@ -99,13 +114,28 @@ test("local lessons use selected genera with explicit goals, both matches and se
 });
 
 test("one saved genus is discovered independently of the other, even in older history", () => {
-  const seen = courses.sightings([{ genus_name: "Acer", observed_on: "2011-03-01" }], 6);
-  const html = learning.fieldRows(sample, seen, {}, "June", true);
-  assert.match(html, /Acer<\/i> · Seen/);
+  const seen = historyOf([{ genus_name: "Acer", observed_on: "2011-03-01" }]);
+  const html = learning.fieldRows(sample, seen, {}, june, true);
+  assert.match(html, /Acer<\/i> · 1 sighting · No June record/);
   assert.doesNotMatch(html, /data-gw-goal="Acer"/);
   assert.match(html, /data-gw-goal="Platanus"/);
-  assert.doesNotMatch(learning.fieldRows(sample, seen, {}, "June", false), /data-gw-goal/);
-  assert.match(learning.savedGoals({ Acer: sample.id }, seen, String), /Found/);
+  assert.doesNotMatch(learning.fieldRows(sample, seen, {}, june, false), /data-gw-goal/);
+  assert.match(learning.savedGoals({ Acer: sample.id }, seen, String), /Found[\s\S]*Last seen 2011-03-01/);
+});
+
+test("pending and unavailable Atlas reads preserve goals without inferring absence", () => {
+  const goals = { Acer: sample.id };
+  for (const history of [null, { unavailable: true }]) {
+    assert.equal(courses.fieldSummary(history, {}, 5), null);
+    assert.doesNotMatch(
+      learning.fieldRows(sample, history, goals, june, true),
+      /No saved sighting|data-gw-goal/
+    );
+    const html = learning.savedGoals(goals, history, String);
+    assert.match(html, /Goal · <i>Acer/);
+    assert.doesNotMatch(html, /✓ Found|Find ·/);
+    assert.match(html, /Remove field goal/);
+  }
 });
 
 test("goals are restricted to lesson genera and contain no sightings", () => {

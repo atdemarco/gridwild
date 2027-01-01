@@ -89,6 +89,25 @@ test("switchbacks use one station per square, and personal points use the exact 
     50
   );
 });
+test("stored square centers use existing Path stations and count an interval only once", () => {
+  const s = model.corridor(model.measure([p(0),p(25)]), grid, 5, 10);
+  const visit = (bounds, fn) => {
+    assert.ok(bounds.minIx <= 0 && bounds.maxIx >= 4);
+    fn(0,0,1,12000,"Pinus"); // same interval as a precise observation
+    fn(4,-1,2,12001,"Acer"); // last five meters
+    fn(4,0,3,12002,"Acer");
+    fn(5,1,4,12003,"Other"); // center outside the corridor
+  };
+  const mine = model.personal(s, [{id: "5", ...p(3)}], visit);
+  near(model.personalLength(s,mine), 15);
+  assert.equal(s.archive.count, 3);
+  assert.deepEqual([...s.archive.genera], ["Pinus","Acer"]);
+  assert.deepEqual(s.archive.page(1,1), [{id:2,day:12001,gen:"Acer"}]);
+  model.personal(s, [], null);
+  assert.equal(s.archive, null);
+  assert.equal(model.personalLength(s, []), 0);
+});
+
 test("length weighting includes the final short interval and smoothing never changes totals", () => {
   const s = model.corridor(model.measure([p(0), p(25)]), grid, 5, 10);
   const records = new Map([[s.samples.at(-1).cells[0].key, { count: 2 }]]);

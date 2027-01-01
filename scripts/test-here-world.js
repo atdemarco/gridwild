@@ -87,7 +87,7 @@ test("GPS discovery waits for dwell, drops late responses, respects cooldown and
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), {
     querySelector: () => null, getElementById: () => null,
-    createElement: () => ({ querySelector: () => ({}), remove() {} }),
+    createElement: () => ({ strong: {}, querySelector() { return this.strong; }, remove() {} }),
     body: { append: el => hints.push(el) }
   });
   const tick = async ms => {
@@ -108,7 +108,11 @@ test("GPS discovery waits for dwell, drops late responses, respects cooldown and
     }
   };
   window.GridWildRecentINat = {getCache: () => ({observations:[{gen:"Acer"}]})};
-  window.GridWildGenusLocal = { ready() {}, analyze: () => ({unseen:[{genus:"Quercus"}]}) };
+  const seen = new Map([["Acer","2026-01-01"], ["Pinus","2018-11-12"]]);
+  window.GridWildAtlasHistory = { read: async () => ({ seen }) };
+  window.GridWildGenusLocal = { ready() {}, analyze: (_rows, _catalog, history) => ({
+    unseen: ["Pinus", "Quercus"].filter(genus => !history.has(genus)).map(genus => ({genus}))
+  }) };
   const context = {
     window, document, Date: { now: () => now, parse: Date.parse },
     setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
@@ -130,6 +134,7 @@ test("GPS discovery waits for dwell, drops late responses, respects cooldown and
   request();
   await tick(0);
   assert.equal(hints.length, 1);
+  assert.match(hints[0].querySelector("strong").textContent, /Quercus/);
   move(3);
   await tick(59999);
   assert.equal(calls, 2);
@@ -143,6 +148,7 @@ test("GPS discovery waits for dwell, drops late responses, respects cooldown and
   assert.equal(calls, 3);
   move(4);
   layer.stop();
+  assert.equal(seen.size, 2);
   await tick(60000);
   assert.equal(calls, 3);
 });

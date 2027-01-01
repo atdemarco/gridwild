@@ -6,14 +6,13 @@
   const ENABLED_KEY = "gw_pyrite_lake_enabled";
   const TAXONOMY_URL = "assets/genus_taxonomy_dictionary.json";
 
-  const PER_PAGE = 200;
-  const PAGE_DELAY_MS = 1100;
+  const {
+    coordsForApiObs, isOpenObservation, isPreciseEnough, genusFromTaxon, observedDate,
+    cellForObservation, formatFetchError, fetchInatPageJson, perPage: PER_PAGE, dateIsoFromMs, heatMetrics
+  } = window.GridWildPyriteCore;
   const MAX_PAGES = 50;
   const MAX_OBSERVATIONS_PER_SEED = 10000;
   const MAX_ACCURACY_M = 100;
-  const REQUEST_TIMEOUT_MS = 25000;
-  const MAX_PAGE_RETRIES = 2;
-  const RETRY_DELAY_MS = 1800;
   const MONTH_COUNT = 12;
 
   let dbPromise = null;
@@ -25,10 +24,6 @@
   let summary = emptySummary();
   let enabled = localStorage.getItem(ENABLED_KEY) === "true";
   let readyPromise = loadPersisted();
-
-  function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
 
   function emptySummary() {
     return {
@@ -180,42 +175,6 @@
     };
   }
 
-  function coordsForApiObs(obs) {
-    const coords = obs?.geojson?.coordinates;
-    if (!Array.isArray(coords) || coords.length < 2) return null;
-
-    const lng = Number(coords[0]);
-    const lat = Number(coords[1]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    return { lat, lng };
-  }
-
-  function isOpenObservation(obs) {
-    const geoprivacy = obs?.geoprivacy || "open";
-    const taxonGeoprivacy = obs?.taxon_geoprivacy || "open";
-    if (obs?.obscured === true || obs?.coordinates_obscured === true) return false;
-    if (geoprivacy !== "open") return false;
-    if (taxonGeoprivacy !== "open") return false;
-    return true;
-  }
-
-  function isPreciseEnough(obs, maxAccuracyM = MAX_ACCURACY_M) {
-    const acc = Number(obs?.positional_accuracy);
-    return Number.isFinite(acc) && acc > 0 && acc <= maxAccuracyM;
-  }
-
-  function genusFromTaxon(taxon) {
-    const sci = String(taxon?.name || "").trim();
-    const m = sci.match(/^([A-Z][a-zA-Z-]+)(?:\s|$)/);
-    return m ? m[1] : "";
-  }
-
-  function observedDate(obs) {
-    const raw = obs?.observed_on || obs?.time_observed_at || obs?.created_at || "";
-    const text = String(raw || "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
-  }
-
   function compactObservation(obs) {
     if (!obs || typeof obs !== "object") return null;
 
@@ -280,22 +239,10 @@
     });
   }
 
-  function cellForObservation(obs) {
-    const api = window.GridWildGrid;
-    if (!api?.latLngToCell) return null;
-    const cell = api.latLngToCell([obs.lat, obs.lng]);
-    return Number.isFinite(cell?.ix) && Number.isFinite(cell?.iy) ? cell : null;
-  }
-
   function dateMs(value) {
     if (!value) return 0;
     const ms = Date.parse(`${String(value).slice(0, 10)}T00:00:00Z`);
     return Number.isFinite(ms) ? ms : 0;
-  }
-
-  function dateIsoFromMs(ms) {
-    if (!Number.isFinite(ms) || ms <= 0) return null;
-    return new Date(ms).toISOString().slice(0, 10);
   }
 
   function median(values) {
@@ -315,15 +262,6 @@
       .sort((a, b) => b - a)
       .slice(0, 10);
     return dateIsoFromMs(median(newest));
-  }
-
-  function entropy(values) {
-    const total = values.reduce((sum, value) => sum + (Number(value) || 0), 0);
-    if (!total) return 0;
-    return values.reduce((h, value) => {
-      const p = (Number(value) || 0) / total;
-      return p > 0 ? h - p * Math.log2(p) : h;
-    }, 0);
   }
 
   function metricsFromRecord(record) {
@@ -355,31 +293,10 @@
     const observers = Array.isArray(record?.top_observers)
       ? record.top_observers.filter((row) => Number(row?.count) > 0).length
       : 0;
-    const peak = Math.max(...monthTotals);
-    const total = monthTotals.reduce((sum, value) => sum + value, 0);
-    const dominant = Object.entries(iconicCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || "Unknown";
-
-    return {
-      count,
-      species: genusSet.size,
-      genera: genusSet.size,
-      observers,
-      n_captive: Number(record?.n_captive) || 0,
-      iconic_counts: iconicCounts,
-      dominant_iconic: dominant,
-      iconic_n: Object.keys(iconicCounts).length,
-      month_totals: monthTotals,
-      peak_month: monthTotals.indexOf(peak) + 1,
-      seasonal_strength: total ? peak / total : 0,
-      month_entropy: entropy(monthTotals),
-      last_observed: dateIsoFromMs(latestMs),
-      median_last10_observed: dateIsoFromMs(medianMs),
-      last_observed_ms: latestMs,
-      median_last10_observed_ms: medianMs,
-      nActiveSquares: count > 0 ? 1 : 0,
-      activity_score: Math.log1p(count) * (1 + genusSet.size * 0.05),
-      source: "pyrite"
-    };
+    return heatMetrics({
+      count, genusSet, observers, captive: Number(record?.n_captive) || 0,
+      iconicCounts, monthTotals, latestMs, medianMs, source: "pyrite"
+    });
   }
 
   function filteredRecord(record, iconicTaxa = [], options = {}) {
@@ -675,58 +592,6 @@
     return url;
   }
 
-  function formatFetchError(err) {
-    if (err?.name === "AbortError") return "request timed out";
-    return err?.message || String(err || "request failed");
-  }
-
-  function isRetryableFetchError(err) {
-    if (err?.name === "AbortError") return true;
-    const message = String(err?.message || "");
-    return /HTTP (429|5\d\d)/.test(message);
-  }
-
-  async function fetchJsonWithTimeout(url, timeoutMs = REQUEST_TIMEOUT_MS) {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const resp = await fetch(url.toString(), {
-        signal: controller.signal,
-        cache: "no-store"
-      });
-      if (!resp.ok) throw new Error(`iNaturalist request failed: HTTP ${resp.status}`);
-      return await resp.json();
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }
-
-  async function fetchInatPageJson(url, progress = {}) {
-    let lastErr = null;
-
-    for (let attempt = 1; attempt <= MAX_PAGE_RETRIES + 1; attempt++) {
-      try {
-        return await fetchJsonWithTimeout(url);
-      } catch (err) {
-        lastErr = err;
-        const canRetry = attempt <= MAX_PAGE_RETRIES && isRetryableFetchError(err);
-        if (!canRetry) break;
-
-        emitProgress({
-          ...progress,
-          status: "retrying",
-          attempt,
-          maxAttempts: MAX_PAGE_RETRIES + 1,
-          message: `iNaturalist page ${progress.page || "?"} ${formatFetchError(err)}; retrying`
-        });
-        await sleep(RETRY_DELAY_MS * attempt);
-      }
-    }
-
-    throw lastErr || new Error("iNaturalist request failed.");
-  }
-
   async function seedFromBounds(bounds, options = {}) {
     await readyPromise;
 
@@ -794,7 +659,7 @@
           duplicates,
           totalResults,
           pct: totalResults ? Math.min(98, (fetched / totalResults) * 100) : null
-        });
+        }, emitProgress);
       } catch (err) {
         stoppedEarly = {
           page,
@@ -871,7 +736,6 @@
       if (additions.length >= maxObservations) break;
       if (results.length < PER_PAGE) break;
       if (totalResults != null && fetched >= totalResults) break;
-      await sleep(PAGE_DELAY_MS);
     }
 
     for (const obs of additions) {

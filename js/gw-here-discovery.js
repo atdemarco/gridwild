@@ -65,8 +65,7 @@
 
   function create({ openGenus, redraw, close, onHint }) {
     let active = false,
-      index = new Map(),
-      history = new Map();
+      index = new Map();
     let candidates = [],
       boundsKey,
       pins = [],
@@ -113,8 +112,12 @@
         !document.hidden &&
         settings().hints !== false &&
         gpsCell()?.key === cell.key;
-      if (!valid() || !history.size) return;
+      if (!valid()) return;
       try {
+        // Only compare after dwelling. The Atlas summary is shared with
+        // My Knowledge even if both Me heat and personal pins are hidden.
+        const { seen } = await window.GridWildAtlasHistory.read();
+        if (!valid() || !seen.size) return;
         const local = window.GridWildGenusLocal;
         const records = await grid().metadataRecordsForCells([cell]);
         const rows = records.get(cell.key)?.genera;
@@ -126,7 +129,7 @@
           document.querySelector("dialog[open], #gwHereNavigation.is-arrived")
         )
           return;
-        const area = local.analyze(rows, window.GridWildGenusCodex?.genera || {}, history);
+        const area = local.analyze(rows, window.GridWildGenusCodex?.genera || {}, seen);
         const genus = area.unseen[0]?.genus;
         if (!genus) return;
         announced.add(cell.key);
@@ -150,7 +153,7 @@
       }
     }
     function locate() {
-      const cell = settings().hints !== false && !document.hidden && history.size && gpsCell();
+      const cell = settings().hints !== false && !document.hidden && gpsCell();
       if (!cell) return leave();
       if (cell.key === cellKey) return;
       leave();
@@ -176,15 +179,14 @@
           add(index, grid(), row);
       }
       const recent = window.GridWildRecentINat;
-      if (settings().markers === false && settings().hints === false) return;
-      // Only the current account's local, public observation cache. Process
-      // long histories in slices and publish a complete comparison together.
+      locate();
+      if (settings().markers === false) return;
+      // Pins still require precise coordinates from recent sightings.
       const cache = recent?.getCache?.();
       const rows =
         cache?.player_id && cache.player_id !== window.GridWildAPI?.getPlayerId?.()
           ? []
           : cache?.observations || [];
-      const seen = new Map();
       let i = 0;
       function batch() {
         const end = Math.min(i + 512, rows.length);
@@ -192,7 +194,6 @@
           const row = rows[i];
           if (!row) continue;
           const genus = row.gen || row.genus_name;
-          if (genus && genus !== "Unknown") seen.set(genus, true);
           if (settings().markers === false || !/^[1-9]\d*$/.test(String(row.id))) continue;
           add(index, grid(), {
             kind: "sighting",
@@ -205,9 +206,7 @@
         }
         if (i < rows.length) buildFrame = requestAnimationFrame(batch);
         else {
-          history = seen;
           boundsKey = null;
-          locate();
           if (rows.length > 512) redraw(index.size > 0);
         }
       }
@@ -221,7 +220,6 @@
       // rebuild. Remember whether an old pin needs removing across the burst.
       hadPins ||= pins.length > 0;
       clearRecords();
-      history.clear();
       if (event?.type === "gwAccountChanged") {
         announced.clear();
         lastHint = -Infinity;
@@ -379,7 +377,6 @@
       cancelAnimationFrame(buildFrame);
       clearTimeout(updateTimer);
       hadPins = false;
-      history.clear();
       clearRecords();
       announced.clear();
       lastHint = -Infinity;

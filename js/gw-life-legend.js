@@ -90,5 +90,9 @@
     }
     return true;
   }
-  window.GridWildLifeLegend = { paint };
+  function iconFor(iconic) {
+    const group = window.GWLenses?.dominantLifeGroups?.find((g) => g.iconic === iconic);
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[group?.icon] || icons.other}</svg>`;
+  }
+  window.GridWildLifeLegend = { paint, iconFor };
 })();

@@ -1,1046 +1,398 @@
-// -----------------------------------------------------------------------------
-// GridWild Achievements / Accomplishments
-// Permanent account-wide milestone layer, separate from quests.
-// -----------------------------------------------------------------------------
-
+// Me → Achievement Codex. Personal progress is derived from the current
+// Atlas. Only verified account rows are exposed to profile/store callers.
 (function () {
-  const STORAGE_KEY = "gw_user_achievements_v1";
-  const PROFILE_KEY = "gw_achievement_profile_v1";
-  const ANNOUNCED_KEY = "gw_achievement_announced_v1";
-  const QUIET_EVALUATION_SOURCES = new Set(["startup", "codex_open", "manual_recalculate"]);
-
-  const RANKS = ["Novice", "Apprentice", "Adept", "Master", "Grandmaster", "Legend"];
-  let pendingBootstrapSync = false;
-
-  const TAXON_LINES = window.GridWildTaxonomy?.taxonLines || [];
-
-  const DEFINITIONS = buildDefinitions();
-
-  function esc(s) {
-    return String(s ?? "")
+  const model = window.GridWildAtlasMilestones;
+  const DEFINITIONS = model?.definitions || [];
+  const tracks = new Map((model?.tracks || []).map((t) => [t.key, t]));
+  const fmt = new Intl.NumberFormat();
+  const num = (n) => fmt.format(n);
+  const dayFormat = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC"
+  });
+  const date = (day) => (day ? dayFormat.format(new Date(day + "T00:00:00Z")) : "Date unavailable");
+  const esc = (s) =>
+    String(s ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
-  }
-
-  function nowISO() {
-    return new Date().toISOString();
-  }
-
-  function announcementStorageKey() {
-    const playerId = window.GridWildAPI?.getPlayerId?.() || window.__gwState?.player?.id || "local";
-
-    return `${ANNOUNCED_KEY}:${playerId}`;
-  }
-
-  function loadAnnouncedAchievements() {
-    try {
-      const raw = localStorage.getItem(announcementStorageKey());
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) return new Set(parsed.filter(Boolean));
-      if (parsed && typeof parsed === "object") {
-        return new Set(Object.keys(parsed).filter((id) => parsed[id]));
-      }
-    } catch {
-      // If localStorage is unavailable, toasts still work for the current run.
-    }
-
-    return new Set();
-  }
-
-  function saveAnnouncedAchievements(ids) {
-    try {
-      localStorage.setItem(announcementStorageKey(), JSON.stringify([...ids]));
-    } catch {
-      // Non-critical: announcement state only controls duplicate toasts.
-    }
-  }
-
-  function markAchievementsAnnounced(achievementIds = []) {
-    const ids = achievementIds.filter(Boolean);
-    if (!ids.length) return;
-
-    const announced = loadAnnouncedAchievements();
-    ids.forEach((id) => announced.add(id));
-    saveAnnouncedAchievements(announced);
-  }
-
-  function markUnlockedAchievementsAnnounced(store = loadStore()) {
-    markAchievementsAnnounced(
-      Object.entries(store || {})
-        .filter(([, state]) => state?.unlocked)
-        .map(([id]) => id)
+      .replace(/"/g, "&quot;");
+  const art = {
+    medal: '<circle cx="12" cy="9" r="6.8"/><path d="m7.7 14-2 8 6.3-3 6.3 3-2-8M9 9l2 2 4-4"/>',
+    close: '<path d="M6 6l12 12M6 18 18 6"/>',
+    obs_total: '<path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/>',
+    species_total: '<path d="M4 21 16 9M6 18C1 7 10 4 21 3c0 13-6 20-15 15Z"/>',
+    genera_total:
+      '<path d="M12 21V10M12 17C4 17 3 12 3 9c6 0 9 2 9 8Zm0-6c0-5 3-8 9-8 0 6-4 8-9 8Z"/>',
+    grid_cells: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
+    research_grade: '<path d="m12 2 8 3v7q0 6-8 10-8-4-8-10V5ZM8 12l3 3 5-6"/>',
+    calendar:
+      '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h1m3 0h1"/>',
+    arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    check: '<path d="m5 12 4 4 10-10"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>'
+  };
+  const icon = (key) => `<svg viewBox="0 0 24 24" aria-hidden="true">${art[key]}</svg>`;
+  const userId = () => window.GridWildAPI?.getPlayerId?.();
+  function getStore() {
+    const player = userId();
+    if (!player) return {};
+    const rows = window.__gwState?.playerAchievements || [];
+    return Object.fromEntries(
+      rows.filter((row) => row.player_id === player).map((row) => [row.achievement_id, row])
     );
   }
-
-  function shouldAnnounceAwards(options = {}) {
-    if (options.announce === false || options.silent === true) return false;
-    return !QUIET_EVALUATION_SOURCES.has(String(options.source || ""));
-  }
-
-  function loadStore() {
-    const dbRows = window.__gwState?.playerAchievements;
-    let out = {};
-
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      out = parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      out = {};
-    }
-
-    if (Array.isArray(dbRows)) {
-      dbRows.forEach((row) => {
-        out[row.achievement_id] = {
-          unlocked: !!row.unlocked,
-          progress: Number(row.progress || 0),
-          target: Number(row.target || 1),
-          achieved_at: row.achieved_at || null,
-          achieved_where: row.achieved_where || null,
-          source: row.source || "db"
-        };
-      });
-    }
-
-    return out;
-  }
-
-  function saveStore(store, source) {
-    const safeStore = store || {};
-
-    // Keep local fallback mirror for now.
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(safeStore));
-
-    // The server only counts verified iNaturalist observations. Draft edits,
-    // thumbnail updates and queue transitions change the local mirror only.
-    if (source === "draft_observation_update") {
-      window.dispatchEvent(new CustomEvent("gwAchievementsChanged"));
-      refreshAchievementSummary();
+  // Only an explicit verification refresh requests the existing server rollup.
+  // Never send local counters or request verification on draft edits or Atlas page writes.
+  async function evaluateCurrent({ source } = {}) {
+    const owner = userId();
+    if (
+      !["verified_refresh", "recent_inat_update"].includes(source) ||
+      !owner ||
+      window.GridWildOnline?.isReady?.() !== true
+    )
       return;
-    }
+    const result = await window.GridWildAPI.upsertPlayerAchievements();
+    if (owner !== userId()) return;
+    window.__gwState.playerAchievements = result.achievements || [];
+    window.dispatchEvent(new CustomEvent("gwAchievementsChanged"));
+    return true;
+  }
 
-    if (!window.GridWildAPI?.getPlayerId?.() || window.GridWildOnline?.isReady?.() !== true) {
-      if (!pendingBootstrapSync) {
-        pendingBootstrapSync = true;
-        window.addEventListener(
-          "gwBootstrapReady",
-          () => {
-            pendingBootstrapSync = false;
-            saveStore(safeStore);
-          },
-          { once: true }
+  function dayLink(day, contents = date(day)) {
+    return day
+      ? `<button type="button" data-day="${day}" title="View ${date(day)} in Activity">${contents} ${icon("arrow")}</button>`
+      : `<span>${date(day)}</span>`;
+  }
+  function meter(value, target) {
+    return `<div class="ach-meter" aria-hidden="true"><i style="width:${Math.min(100, (value / target) * 100)}%"></i></div>`;
+  }
+  function sidebar(s) {
+    const count = Object.keys(s.earned).length;
+    return `<section class="ach-life">
+      <div class="ach-identity"><span class="ach-mark">${icon("medal")}</span>
+        <div><small>Private · @${esc(s.login)}</small>
+        <h2>${num(count)} <span>of ${num(DEFINITIONS.length)} milestones</span></h2></div>
+        <button type="button" data-activity>${icon("calendar")} Activity</button>
+      </div>
+      ${meter(count, DEFINITIONS.length)}
+      <div class="ach-pair">
+        <div><b>${num(s.activeDays)}</b><small>Active days</small></div>
+        <div><b>${num(s.streak)}${s.streak === 1 ? " day" : " days"}</b><small>Longest streak</small></div>
+      </div>
+    </section>
+    <section class="ach-highlights"><h2>Field highlights</h2>
+      ${
+        s.first
+          ? `<div>First find ${dayLink(s.first)}</div>
+      <div>Latest find ${dayLink(s.last)}</div>
+      <div>Busiest day ${dayLink(s.busiest)}</div>
+      <small>${num(s.peak)} ${s.peak === 1 ? "observation" : "observations"} on your busiest day</small>`
+          : "<p>No dated observations yet.</p>"
+      }
+    </section>
+    <p class="ach-about">These totals use eligible iNaturalist observations saved on this device. Corrections and removals can change them. Use Get more observations in Me to add older finds.</p>`;
+  }
+  function card(s, key, note = "", label = "") {
+    const track = tracks.get(key);
+    const value = s.totals[key];
+    const next = track.steps.find((d) => d.threshold > value);
+    const target = (next || track.steps.at(-1)).threshold;
+    const hidden = track.hidden && !!next;
+    const mark = hidden ? icon("lock") : art[key] ? icon(key) : track.icon;
+    const title = hidden ? "Hidden achievement" : label || track.family;
+    const reached = track.steps.filter((d) => d.threshold <= value);
+    const last = reached.at(-1);
+    const caption = hidden ? "Still a secret" : next ? "Next at " + num(target) : "All earned";
+    return `<details class="ach-track" data-track="${key}">
+      <summary>
+        <div class="ach-name"><span class="ach-emblem">${mark}</span><h3>${esc(title)}</h3>${icon("down")}</div>
+        <div class="ach-number"><b>${hidden ? "?" : num(value)}</b><span>${caption}</span></div>
+        ${meter(value, target)}
+        <div class="ach-recent">${last ? icon("check") + esc(last.name) : hidden ? "Observe at a special time" : esc(next.name)}</div>
+      </summary>
+      <div class="ach-details">
+      ${!hidden && note ? `<p>${esc(note)}</p>` : ""}
+      ${[next, ...reached.reverse()]
+        .filter(Boolean)
+        .map((step) => {
+          const done = step !== next;
+          const name = hidden ? "Secret milestone" : step.name;
+          return `<div class="ach-step" data-achievement-id="${step.id}">
+          <span>${icon(done ? "check" : "lock")}${esc(name)}</span>
+          ${done ? dayLink(s.earned[step.id]) : `<small>${num(step.threshold - value)} to go</small>`}</div>`;
+        })
+        .join("")}</div>
+    </details>`;
+  }
+
+  function breakdown(s) {
+    const groups = window.GWLenses.dominantLifeGroups;
+    const rows = groups.map((group) => ({ ...group, count: s.life[group.iconic] || 0 }));
+    const other = rows.find((row) => row.iconic === "Unknown");
+    other.count += s.totals.obs_total - rows.reduce((n, row) => n + row.count, 0);
+    const visible = rows.filter((row) => row.count).sort((a, b) => b.count - a.count);
+    return `<details class="ach-track ach-breakdown">
+      <summary>
+      <div class="ach-name"><span class="ach-emblem">${window.GridWildLifeLegend.iconFor(visible[0].iconic)}</span><h3>Life groups</h3>${icon("down")}</div>
+      <div class="ach-number"><b>${num(visible[0].count)}</b><span>${visible[0].label}</span></div>
+      <div class="ach-spectrum" aria-hidden="true">${visible
+        .map(
+          (row) =>
+            `<i style="flex:${row.count};background:${row.iconic === "Unknown" ? "#baa994" : "hsl(" + row.hue + " 56% 69%)"}"></i>`
+        )
+        .join("")}</div>
+      <div class="ach-recent">View all groups</div>
+      </summary><div class="ach-details">${visible
+        .map(
+          (row) =>
+            `<div class="ach-step"><span>${window.GridWildLifeLegend.iconFor(row.iconic)}${row.label}</span><b>${num(row.count)}</b></div>`
+        )
+        .join("")}</div>
+      </details>`;
+  }
+  function overview(s) {
+    return `<div class="ach-intro"><h2>Lifetime milestones</h2><small>Open a card to revisit the days you earned them.</small></div>
+    <div class="ach-cards">
+      ${card(s, "obs_total", "Each eligible observation counts once, including records without an identification.")}
+      ${card(s, "species_total", "Distinct species names at species rank or below. Subspecies count with their parent. Older records with no rank are excluded.")}
+      ${card(s, "genera_total", "Uses the same saved genera as My Knowledge. Higher ranks are excluded.")}
+      ${card(s, "grid_cells", "Each GridWild square with at least one saved observation counts once.")}
+      ${card(s, "research_grade", "Observations marked research grade at the last sync.")}
+      ${breakdown(s)}
+    </div>`;
+  }
+  function calendar(s) {
+    return `<div class="ach-intro"><h2>Calendar Creature</h2><small>${s.totals.all_12_months} of 12 months across all years</small></div>
+      <section class="ach-months">${model.monthNames
+        .map((month, i) => {
+          const key = "month_" + (i + 1),
+            count = s.totals[key],
+            first = s.earned[key];
+          return `<button type="button" data-achievement-id="${key}" ${first ? `data-day="${first}" title="First ${month} sighting · ${date(first)}"` : "disabled"}>
+          <span>${month} ${first ? icon("check") : ""}</span><b>${num(count)}</b></button>`;
+        })
+        .join("")}</section>
+      <div class="ach-caption">${s.earned.all_12_months ? "All twelve reached " + dayLink(s.earned.all_12_months) : "Choose a month to revisit your first sighting that month."}</div>
+      <div class="ach-cards">
+        ${card(s, "weekend_25", "Saturday and Sunday observations, using the recorded calendar date.")}
+        ${card(s, "dawn_10", "Observations from 4 am until 7 am.")}
+        ${card(s, "night_10", "Observations from 9 pm until 5 am.")}
+        ${card(s, "secret_444", "Make an observation at 4:44 am.")}
+      </div>
+      <p class="ach-about">${num(s.timed)} observations have a time. Hour milestones use device time (${esc(s.zone.replaceAll("_", " "))}), like Activity.</p>`;
+  }
+  function groups(s) {
+    return `<div class="ach-intro"><h2>Life groups</h2>
+      <small>Estimates from saved names, life groups and insect orders. Some identifications lack these details.</small></div>
+      <div class="ach-cards">${[...window.GridWildTaxonomy.taxonLines]
+        .sort((a, b) => s.totals[b.key + "_obs"] - s.totals[a.key + "_obs"])
+        .map(
+          (line) =>
+            card(
+              s,
+              line.key + "_obs",
+              "Each matching observation counts once.",
+              line.label + " observations"
+            ) + card(s, line.key + "_genera")
+        )
+        .join("")}</div>`;
+  }
+  function verified() {
+    const store = getStore();
+    const rows = DEFINITIONS.filter((d) => store[d.id]);
+    return `<div class="ach-intro"><h2>Verified achievements</h2>
+      <small>GridWild verifies qualifying records separately for your public profile and store unlocks. Private Atlas milestones do not award currency or unlock equipment.</small></div>
+      ${
+        rows.length
+          ? `<div class="ach-cards">${rows
+              .map((def) => {
+                const row = store[def.id];
+                return `<section class="ach-verified"><h3>${def.icon} ${esc(def.name)}</h3>
+          <div>${row.unlocked ? "Verified" : "In progress"} · ${num(row.progress)} / ${num(row.target)}</div>${meter(row.progress, row.target)}</section>`;
+              })
+              .join("")}</div>`
+          : '<p class="ach-about">No verified achievement data available on this device.</p>'
+      }
+      ${userId() ? '<button type="button" class="ach-refresh" data-verify>Refresh verified achievements</button>' : ""}
+      <p class="ach-about" role="status"></p>`;
+  }
+
+  let dialog;
+  const tabs = {
+    overview: "Milestones",
+    calendar: "Calendar",
+    groups: "Life groups",
+    verified: "Verified"
+  };
+  function openCodex() {
+    if (dialog) return;
+    const root = document.createElement("dialog");
+    root.className = "gw-activity gw-ach-backdrop";
+    root.setAttribute("aria-labelledby", "gwAchTitle");
+    root.innerHTML = `<div class="ac-shell">
+      <header class="ac-mast">
+        <div class="ac-heading"><div>${icon("medal")} Personal Atlas</div><h1 id="gwAchTitle">Achievement Codex</h1></div>
+        <button type="button" id="gwAchCloseBtn" class="ac-icon" aria-label="Close Achievement Codex">${icon("close")}</button>
+      </header>
+      <div class="ach-layout">
+        <aside class="ach-aside"></aside>
+        <nav aria-label="Achievement views">${Object.entries(tabs)
+          .map(([key, name]) => `<button type="button" data-tab="${key}">${name}</button>`)
+          .join("")}</nav>
+        <div class="ach-body"></div>
+      </div>
+    </div>`;
+    dialog = root;
+    document.body.append(root);
+    root.showModal();
+    const controller = new AbortController(),
+      { signal } = controller;
+    let current = "overview",
+      stats,
+      request = 0,
+      loading = false,
+      failed = false;
+    const $ = (selector) => root.querySelector(selector);
+    const content = $(".ach-body");
+    function close() {
+      if (dialog !== root) return;
+      controller.abort();
+      dialog = null;
+      root.close();
+      root.remove();
+    }
+    function render() {
+      for (const button of root.querySelectorAll("[data-tab]"))
+        button.setAttribute("aria-pressed", String(button.dataset.tab === current));
+      const layout = $(".ach-layout");
+      layout.classList.toggle("has-stats", !!stats);
+      layout.dataset.view = current;
+      $(".ach-aside").innerHTML = stats ? sidebar(stats) : "";
+      content.scrollTop = layout.scrollTop = 0;
+      if (current === "verified") content.innerHTML = verified();
+      else if (stats) content.innerHTML = { overview, calendar, groups }[current](stats);
+      else
+        content.innerHTML = `<div class="ach-empty" role="status">${
+          loading
+            ? "Reading your Personal Atlas…"
+            : failed
+              ? 'Couldn’t read the full Atlas. <button type="button" data-retry>Try again</button>'
+              : "No mapped observations saved yet. Link iNaturalist and use Sync now in Me to get started."
+        }</div>`;
+    }
+    async function load() {
+      const ticket = ++request;
+      loading = true;
+      failed = false;
+      stats = null;
+      render();
+      try {
+        const result = await model.read();
+        if (ticket !== request || signal.aborted) return;
+        if (result?.totals.obs_total && result === model.cached()) stats = result;
+      } catch (error) {
+        if (ticket !== request || signal.aborted) return;
+        console.warn("Could not read Atlas milestones.", error);
+        failed = true;
+      }
+      loading = false;
+      refreshAchievementSummary();
+      render();
+    }
+    root.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      close();
+    });
+    root.addEventListener("close", close);
+    root.addEventListener("keydown", (e) => e.stopPropagation());
+    root.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button");
+      if (!btn || btn.disabled) return;
+      const { tab, day } = btn.dataset;
+      if (btn.id === "gwAchCloseBtn") return close();
+      if (tab) {
+        current = tab;
+        return render();
+      }
+      if (btn.hasAttribute("data-retry")) return load();
+      if (btn.hasAttribute("data-verify")) {
+        btn.disabled = true;
+        try {
+          if (await evaluateCurrent({ source: "verified_refresh" })) return;
+        } catch (error) {
+          console.warn("Could not refresh verified achievements.", error);
+        }
+        if (btn.isConnected) {
+          btn.disabled = false;
+          $("[role=status]").textContent = "Couldn’t refresh. Check your connection and try again.";
+        }
+        return;
+      }
+      if (day || btn.hasAttribute("data-activity")) {
+        if (!stats || stats !== model.cached()) return load();
+        close();
+        window.GridWildObservationActivity.open(
+          day ? { year: +day.slice(0, 4), month: +day.slice(5, 7), day } : {}
         );
       }
-      window.dispatchEvent(new CustomEvent("gwAchievementsChanged"));
-      refreshAchievementSummary();
-      return;
-    }
-
-    window.GridWildAPI?.upsertPlayerAchievements?.()
-      .then((result) => {
-        window.__gwState = window.__gwState || {};
-        window.__gwState.playerAchievements = result.achievements || [];
-        window.dispatchEvent(new CustomEvent("gwAchievementsChanged"));
-        refreshAchievementSummary();
-      })
-      .catch((err) => {
-        console.warn("Could not sync achievements:", err);
-        window.dispatchEvent(new CustomEvent("gwAchievementsChanged"));
-        refreshAchievementSummary();
-      });
-  }
-
-  function loadProfile() {
-    try {
-      const raw = localStorage.getItem(PROFILE_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function saveProfile(profile) {
-    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile || {}));
-  }
-
-  function buildDefinitions() {
-    const defs = [];
-
-    function add(d) {
-      defs.push({
-        id: d.id,
-        name: d.name,
-        category: d.category,
-        family: d.family || d.category,
-        rule_type: d.rule_type,
-        threshold: d.threshold,
-        tier: d.tier || "Novice",
-        icon: d.icon || "🏅",
-        hidden: !!d.hidden,
-        reward: d.reward || { xp: 10 },
-        retroactive_allowed: d.retroactive_allowed !== false,
-        description: d.description || "",
-        flavor: d.flavor || ""
-      });
-    }
-
-    const countTiers = [
-      ["Novice", 1],
-      ["Apprentice", 5],
-      ["Adept", 10],
-      ["Master", 25],
-      ["Grandmaster", 50],
-      ["Legend", 100]
-    ];
-
-    for (const [tier, n] of countTiers) {
-      add({
-        id: `obs_total_${n}`,
-        name: `${tier} Observer`,
-        category: "Diversity",
-        family: "Total observations",
-        rule_type: "total_observations",
-        threshold: n,
-        tier,
-        icon: "📷",
-        reward: { xp: n * 2, title: tier === "Legend" ? "Life Mapper" : null },
-        description: `Record ${n} total observations.`
-      });
-
-      add({
-        id: `species_total_${n}`,
-        name: `${tier} Species Scout`,
-        category: "Diversity",
-        family: "Species",
-        rule_type: "unique_species",
-        threshold: n,
-        tier,
-        icon: "🧬",
-        reward: { xp: n * 3 },
-        description: `Observe ${n} unique species.`
-      });
-
-      add({
-        id: `genera_total_${n}`,
-        name: `${tier} Genus Collector`,
-        category: "Diversity",
-        family: "Genera",
-        rule_type: "unique_genera",
-        threshold: n,
-        tier,
-        icon: "📚",
-        reward: { xp: n * 3 },
-        description: `Observe ${n} unique genera.`
-      });
-
-      add({
-        id: `grid_cells_${n}`,
-        name: `${tier} Gridwalker`,
-        category: "Space",
-        family: "Grid squares",
-        rule_type: "unique_cells",
-        threshold: n,
-        tier,
-        icon: "🗺️",
-        reward: { xp: n * 2 },
-        description: `Make observations in ${n} unique grid squares.`
-      });
-    }
-
-    for (const line of TAXON_LINES) {
-      for (const [tier, n] of countTiers) {
-        add({
-          id: `${line.key}_obs_${n}`,
-          name: `${line.label} ${tier}`,
-          category: "Specificity / Mastery",
-          family: line.label,
-          rule_type: "taxon_line_count",
-          threshold: n,
-          tier,
-          icon: line.icon,
-          reward: { xp: n * 3, title: tier === "Master" ? `${line.label} Master` : null },
-          description: `Record ${n} ${line.label.toLowerCase()} observations.`,
-          flavor: `A lifetime path for becoming known as a ${line.label.toLowerCase()} specialist.`,
-          matcher: line.terms
-        });
-
-        add({
-          id: `${line.key}_genera_${n}`,
-          name: `${line.label} Genera ${tier}`,
-          category: "Specificity / Mastery",
-          family: `${line.label} genera`,
-          rule_type: "taxon_line_genera",
-          threshold: n,
-          tier,
-          icon: line.icon,
-          reward: { xp: n * 4 },
-          description: `Record ${n} ${line.label.toLowerCase()} genera.`,
-          matcher: line.terms
-        });
-      }
-    }
-
-    const monthNames = [
-      "Jan",
-      "Feb",
-      "Mar",
-      "Apr",
-      "May",
-      "Jun",
-      "Jul",
-      "Aug",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dec"
-    ];
-    monthNames.forEach((m, idx) => {
-      add({
-        id: `month_${idx + 1}`,
-        name: `${m} Naturalist`,
-        category: "Time",
-        family: "Calendar months",
-        rule_type: "observed_in_month",
-        threshold: idx + 1,
-        tier: "Novice",
-        icon: "📅",
-        reward: { xp: 15 },
-        description: `Make at least one observation in ${m}.`
-      });
     });
-
-    add({
-      id: "all_12_months",
-      name: "Calendar Creature",
-      category: "Time",
-      family: "Calendar months",
-      rule_type: "all_months",
-      threshold: 12,
-      tier: "Master",
-      icon: "🗓️",
-      reward: { xp: 250, title: "Calendar Creature" },
-      description: "Observe life in all 12 months."
-    });
-
-    [
-      ["dawn_10", "Dawn Watcher", "dawn_count", 10, "🌅"],
-      ["night_10", "Night Explorer", "night_count", 10, "🌙"],
-      ["weekend_25", "Weekend Wanderer", "weekend_count", 25, "🥾"],
-      ["research_grade_1", "First Research Grade", "research_grade_count", 1, "🔬"],
-      ["research_grade_25", "Research Grade Regular", "research_grade_count", 25, "🔬"],
-      ["unknown_helper_1", "First ID Given", "ids_given", 1, "🤝"],
-      ["unknown_helper_25", "Unknowns Helper", "ids_given", 25, "🤝"],
-      ["survey_join_1", "Joined the Expedition", "surveys_joined", 1, "🏕️"]
-    ].forEach(([id, name, rule, n, icon]) => {
-      add({
-        id,
-        name,
-        category:
-          rule.includes("survey") || rule.includes("ids") ? "Community" : "Behavior / Style",
-        family: name,
-        rule_type: rule,
-        threshold: n,
-        tier: n >= 25 ? "Adept" : "Novice",
-        icon,
-        reward: { xp: n * 10 },
-        description: `Milestone: ${name}.`
-      });
-    });
-
-    [
-      ["secret_444", "The Witching Minute", "secret_444", 1, "🕯️", "Observe at 4:44 AM."],
-      [
-        "secret_three_in_minute",
-        "Life Burst",
-        "three_taxa_one_minute",
-        1,
-        "⚡",
-        "Record 3 taxa within 1 minute."
-      ],
-      [
-        "secret_storm",
-        "Stormbringer",
-        "storm_observation",
-        1,
-        "⛈️",
-        "Upload during stormy weather. Placeholder until weather integration."
-      ]
-    ].forEach(([id, name, rule, n, icon, desc]) => {
-      add({
-        id,
-        name,
-        category: "Hidden",
-        family: "Secrets",
-        rule_type: rule,
-        threshold: n,
-        tier: "Secret",
-        icon,
-        hidden: true,
-        reward: { xp: 100, title: name },
-        description: desc
-      });
-    });
-
-    // Pad to ~300 using themed generated micro-lines.
-    const biomes = [
-      "Park",
-      "Campus",
-      "Creek",
-      "Alley",
-      "Garden",
-      "Forest Edge",
-      "Sidewalk",
-      "Wetland"
-    ];
-    const behaviors = ["Returner", "Mapper", "Specialist", "Scout", "Sentinel", "Archivist"];
-    for (const biome of biomes) {
-      for (const behavior of behaviors) {
-        for (const [tier, n] of [
-          ["Novice", 3],
-          ["Apprentice", 7],
-          ["Adept", 15]
-        ]) {
-          add({
-            id: `style_${biome}_${behavior}_${n}`.toLowerCase().replaceAll(" ", "_"),
-            name: `${biome} ${behavior}`,
-            category: "Behavior / Style",
-            family: `${biome} style`,
-            rule_type: "style_placeholder",
-            threshold: n,
-            tier,
-            icon: "🎒",
-            reward: { xp: n * 5 },
-            description: `Placeholder achievement for ${biome.toLowerCase()} exploration style.`
-          });
-        }
-      }
-    }
-
-    return defs.slice(0, 300);
-  }
-
-  function normalizeObsForStats(obs) {
-    const sci = String(obs.scientific_name || obs.taxon || "").trim();
-    const genus = String(obs.genus_name || sci.split(/\s+/)[0] || "").trim();
-    const date = obs.observed_on ? new Date(obs.observed_on) : null;
-    const located = window.GridWildTripFinds.located(obs);
-
-    return {
-      id: String(obs.id || ""),
-      lat: located ? Number(obs.lat) : null,
-      lng: located ? Number(obs.lng) : null,
-      cellKey:
-        located && window.getCellKeyForLatLng
-          ? window.getCellKeyForLatLng(obs.lat, obs.lng)
-          : "",
-      scientific: sci,
-      common: String(obs.common_name || obs.taxon || "").toLowerCase(),
-      iconic: String(obs.iconic_taxon_name || "").toLowerCase(),
-      genus,
-      observedDate: date && !Number.isNaN(date.getTime()) ? date : null,
-      qualityGrade: String(obs.quality_grade || "").toLowerCase()
-    };
-  }
-
-  function computeStats(observations) {
-    const rows = observations.map(normalizeObsForStats);
-
-    const species = new Set();
-    const genera = new Set();
-    const cells = new Set();
-    const months = new Set();
-
-    let dawn = 0;
-    let night = 0;
-    let weekend = 0;
-    let researchGrade = 0;
-
-    const taxonLineCounts = {};
-    const taxonLineGenera = {};
-
-    for (const line of TAXON_LINES) {
-      taxonLineCounts[line.key] = 0;
-      taxonLineGenera[line.key] = new Set();
-    }
-
-    for (const r of rows) {
-      if (r.scientific) species.add(r.scientific);
-      if (r.genus) genera.add(r.genus);
-      if (r.cellKey) cells.add(r.cellKey);
-
-      if (r.observedDate) {
-        months.add(r.observedDate.getMonth() + 1);
-        const h = r.observedDate.getHours();
-        if (h >= 4 && h < 7) dawn++;
-        if (h >= 21 || h < 5) night++;
-        const day = r.observedDate.getDay();
-        if (day === 0 || day === 6) weekend++;
-      }
-
-      if (r.qualityGrade === "research") researchGrade++;
-
-      for (const line of TAXON_LINES) {
-        const hay = `${r.scientific} ${r.common} ${r.iconic}`.toLowerCase();
-        const matchesLine = window.GridWildTaxonomy?.matchesTaxonLine
-          ? window.GridWildTaxonomy.matchesTaxonLine(line, hay)
-          : line.terms.some((t) => hay.includes(t));
-        if (matchesLine) {
-          taxonLineCounts[line.key]++;
-          if (r.genus) taxonLineGenera[line.key].add(r.genus);
-        }
-      }
-    }
-
-    return {
-      total_observations: rows.length,
-      unique_species: species.size,
-      unique_genera: genera.size,
-      unique_cells: cells.size,
-      months,
-      dawn_count: dawn,
-      night_count: night,
-      weekend_count: weekend,
-      research_grade_count: researchGrade,
-      ids_given: Number(loadProfile().ids_given || 0),
-      surveys_joined: Number(loadProfile().surveys_joined || 0),
-      taxonLineCounts,
-      taxonLineGenera
-    };
-  }
-
-  function progressFor(def, stats) {
-    if (def.rule_type === "total_observations") return stats.total_observations;
-    if (def.rule_type === "unique_species") return stats.unique_species;
-    if (def.rule_type === "unique_genera") return stats.unique_genera;
-    if (def.rule_type === "unique_cells") return stats.unique_cells;
-    if (def.rule_type === "all_months") return stats.months.size;
-    if (def.rule_type === "observed_in_month") return stats.months.has(def.threshold) ? 1 : 0;
-    if (def.rule_type === "dawn_count") return stats.dawn_count;
-    if (def.rule_type === "night_count") return stats.night_count;
-    if (def.rule_type === "weekend_count") return stats.weekend_count;
-    if (def.rule_type === "research_grade_count") return stats.research_grade_count;
-    if (def.rule_type === "ids_given") return stats.ids_given;
-    if (def.rule_type === "surveys_joined") return stats.surveys_joined;
-
-    if (def.rule_type === "taxon_line_count") {
-      const lineKey = def.id.split("_obs_")[0];
-      return stats.taxonLineCounts[lineKey] || 0;
-    }
-
-    if (def.rule_type === "taxon_line_genera") {
-      const lineKey = def.id.split("_genera_")[0];
-      return stats.taxonLineGenera[lineKey]?.size || 0;
-    }
-
-    if (def.rule_type === "secret_444") {
-      const obs = window.GridWildRecentINat?.getRecentObservations?.() || [];
-      return obs.some((o) => {
-        const d = o.observed_on ? new Date(o.observed_on) : null;
-        return d && d.getHours() === 4 && d.getMinutes() === 44;
-      })
-        ? 1
-        : 0;
-    }
-
-    return 0;
-  }
-
-  function evaluate(observations, options = {}) {
-    const store = loadStore();
-    const stats = computeStats(observations || []);
-    const newlyAwarded = [];
-
-    for (const def of DEFINITIONS) {
-      if (store[def.id]?.unlocked) continue;
-      if (options.retroactive && def.retroactive_allowed === false) continue;
-
-      const progress = progressFor(def, stats);
-      const target = Number(def.threshold || 1);
-      const unlocked = progress >= target;
-
-      if (unlocked) {
-        store[def.id] = {
-          unlocked: true,
-          achieved_at: nowISO(),
-          achieved_where: inferWhere(observations),
-          source: options.source || "achievement_engine",
-          progress,
-          target
-        };
-        newlyAwarded.push(def);
-      } else {
-        store[def.id] = {
-          unlocked: false,
-          progress,
-          target
-        };
-      }
-    }
-
-    saveStore(store, options.source);
-
-    if (newlyAwarded.length) {
-      const announced = loadAnnouncedAchievements();
-      const unannouncedAwards = newlyAwarded.filter((def) => !announced.has(def.id));
-
-      if (shouldAnnounceAwards(options) && unannouncedAwards.length) {
-        showAwardToast(unannouncedAwards[0], unannouncedAwards.length);
-      }
-
-      markAchievementsAnnounced(newlyAwarded.map((def) => def.id));
-    }
-
-    return { newlyAwarded, store, stats };
-  }
-
-  function inferWhere(observations) {
-    const last = observations?.[0];
-    if (!last) return null;
-
-    return {
-      lat: last.lat ?? null,
-      lng: last.lng ?? null,
-      cellKey:
-        window.GridWildTripFinds.located(last) && window.getCellKeyForLatLng
-          ? window.getCellKeyForLatLng(last.lat, last.lng)
-          : null
-    };
-  }
-
-  function getAllObservationEvidence() {
-    const recent = window.GridWildRecentINat?.getRecentObservations?.() || [];
-
-    const drafts = (window.GridWildDraftObservations?.loadDrafts?.() || [])
-      .filter((d) => d.status !== "deleted")
-      .map((d) => ({
-        id: d.id,
-        lat: d.location?.lat,
-        lng: d.location?.lng,
-        observed_on: d.observedAt || d.createdAt,
-        scientific_name: d.suggestedId?.taxonName || "",
-        common_name: "",
-        genus_name: "",
-        iconic_taxon_name: d.suggestedId?.iconicTaxon || "Unknown"
-      }));
-
-    return [...recent, ...drafts];
-  }
-
-  function evaluateCurrent(options = {}) {
-    return evaluate(getAllObservationEvidence(), options);
-  }
-
-  async function importHistoricalINat(username, options = {}) {
-    username = window.GridWildINatAuth.requireUsername(username);
-
-    const perPage = 100;
-    const maxPages = options.maxPages || 50;
-    const accepted = [];
-
-    for (let page = 1; page <= maxPages; page++) {
-      const url = new URL("https://api.inaturalist.org/v1/observations");
-      url.searchParams.set("user_login", username);
-      url.searchParams.set("order_by", "observed_on");
-      url.searchParams.set("order", "desc");
-      url.searchParams.set("geo", "true");
-      url.searchParams.set("per_page", String(perPage));
-      url.searchParams.set("page", String(page));
-      url.searchParams.set("geoprivacy", "open");
-      url.searchParams.set("taxon_geoprivacy", "open");
-
-      window.dispatchEvent(
-        new CustomEvent("gwAchievementImportProgress", {
-          detail: { page, accepted: accepted.length }
-        })
+    for (const event of ["gwAccountChanged", "gwINatDisconnected"])
+      window.addEventListener(event, close, { signal });
+    for (const event of ["gwRecentINatUpdated", "gwINatAuthChanged"])
+      window.addEventListener(
+        event,
+        () => {
+          if (!stats || stats !== model.cached()) load();
+        },
+        { signal }
       );
-
-      const resp = await fetch(url.toString());
-      if (!resp.ok) throw new Error(`iNaturalist historical import failed: HTTP ${resp.status}`);
-
-      const data = await resp.json();
-      const results = Array.isArray(data.results) ? data.results : [];
-      if (!results.length) break;
-
-      for (const obs of results) {
-        const coords = obs?.geojson?.coordinates;
-        const taxon = obs?.taxon || {};
-        if (!Array.isArray(coords) || coords.length < 2) continue;
-        if (obs?.obscured === true) continue;
-
-        const sci = taxon.name || "";
-        accepted.push({
-          id: obs.id,
-          lat: Number(coords[1]),
-          lng: Number(coords[0]),
-          accuracy: Number(obs.positional_accuracy || 0),
-          observed_on: obs.observed_on || obs.time_observed_at || null,
-          taxon: taxon.preferred_common_name || sci || "Unknown taxon",
-          common_name: taxon.preferred_common_name || "",
-          scientific_name: sci,
-          genus_name: sci.match(/^([A-Z][a-zA-Z-]+)/)?.[1] || "",
-          iconic_taxon_name: taxon.iconic_taxon_name || "Unknown",
-          quality_grade: obs.quality_grade || "",
-          uri: obs.uri || null
-        });
-      }
-
-      if (results.length < perPage) break;
-    }
-
-    window.GridWildINatAuth.requireUsername(username);
-    const result = evaluate(accepted, {
-      retroactive: true,
-      source: "inat_historical_import"
-    });
-
-    window.dispatchEvent(
-      new CustomEvent("gwAchievementImportDone", {
-        detail: { username, imported: accepted.length, newlyAwarded: result.newlyAwarded.length }
-      })
-    );
-
-    return { observations: accepted, ...result };
+    for (const event of ["gwAchievementsChanged", "gwBootstrapDetailsReady"])
+      window.addEventListener(
+        event,
+        () => {
+          if (current === "verified") render();
+        },
+        { signal }
+      );
+    load();
   }
 
-  function injectStyles() {
-    if (document.getElementById("gwAchievementStyles")) return;
-
-    const style = document.createElement("style");
-    style.id = "gwAchievementStyles";
-    style.textContent = `
-      .gw-ach-backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: 99997;
-        background: rgba(13,20,15,0.78);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 16px;
-        box-sizing: border-box;
-      }
-
-      .gw-ach-card {
-        width: min(980px, 96vw);
-        max-height: 92vh;
-        overflow: hidden;
-        border-radius: 26px;
-        background: linear-gradient(180deg, rgba(52,73,46,0.98), rgba(24,35,25,0.99));
-        border: 2px solid rgba(240,207,132,0.72);
-        box-shadow: 0 24px 80px rgba(0,0,0,0.58);
-        color: #fff7df;
-        display: grid;
-        grid-template-rows: auto auto 1fr;
-      }
-
-      .gw-ach-head {
-        padding: 16px;
-        border-bottom: 1px solid rgba(240,207,132,0.20);
-      }
-
-      .gw-ach-title {
-        font-size: 24px;
-        font-weight: 950;
-        color: #ffe7a3;
-      }
-
-      .gw-ach-sub {
-        margin-top: 4px;
-        font-size: 12px;
-        color: rgba(255,247,223,0.70);
-      }
-
-      .gw-ach-actions {
-        display: flex;
-        gap: 8px;
-        padding: 10px 16px;
-        border-bottom: 1px solid rgba(240,207,132,0.16);
-        flex-wrap: wrap;
-      }
-
-      .gw-ach-grid {
-        padding: 14px;
-        overflow: auto;
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-        gap: 10px;
-      }
-
-      .gw-ach-tile {
-        min-height: 132px;
-        border-radius: 18px;
-        border: 1px solid rgba(240,207,132,0.22);
-        background: rgba(255,255,255,0.08);
-        padding: 10px;
-        cursor: pointer;
-        text-align: left;
-        color: inherit;
-      }
-
-      .gw-ach-tile.locked {
-        filter: grayscale(1);
-        opacity: 0.46;
-      }
-
-      .gw-ach-icon {
-        font-size: 28px;
-        margin-bottom: 8px;
-      }
-
-      .gw-ach-name {
-        font-size: 13px;
-        font-weight: 950;
-        line-height: 1.15;
-      }
-
-      .gw-ach-meta {
-        margin-top: 5px;
-        font-size: 10px;
-        color: rgba(255,247,223,0.62);
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        font-weight: 900;
-      }
-
-      .gw-ach-progress {
-        margin-top: 8px;
-        height: 7px;
-        border-radius: 999px;
-        overflow: hidden;
-        background: rgba(0,0,0,0.22);
-      }
-
-      .gw-ach-progress > span {
-        display: block;
-        height: 100%;
-        background: #ffe082;
-      }
-
-      .gw-ach-detail {
-        position: fixed;
-        inset: 0;
-        z-index: 99998;
-        background: rgba(0,0,0,0.45);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 18px;
-      }
-
-      .gw-ach-detail-card {
-        width: min(430px, 94vw);
-        border-radius: 24px;
-        padding: 18px;
-        background: linear-gradient(180deg, rgba(47,40,33,0.99), rgba(20,17,15,0.99));
-        border: 2px solid rgba(255,224,130,0.72);
-        color: #efe6d3;
-      }
-
-      .gw-ach-toast {
-        position: fixed;
-        left: 14px;
-        right: 14px;
-        top: calc(max(12px, env(safe-area-inset-top)) + 48px);
-        z-index: 99999;
-        border-radius: 18px;
-        padding: 12px;
-        background: linear-gradient(180deg, #ffe082, #d7b774);
-        color: #21301f;
-        font-weight: 950;
-        box-shadow: 0 16px 44px rgba(0,0,0,0.35);
-        animation: gwAchPop 220ms ease-out;
-      }
-
-      @keyframes gwAchPop {
-        from { transform: translateY(-12px); opacity: 0; }
-        to { transform: translateY(0); opacity: 1; }
-      }
-    `;
-
-    document.head.appendChild(style);
+  function summary() {
+    const s = model?.cached();
+    if (s?.totals.obs_total)
+      return (
+        num(Object.keys(s.earned).length) +
+        " private milestones · " +
+        num(s.totals.obs_total) +
+        " saved observations"
+      );
+    return "Lifetime field statistics, private milestones and verified achievements.";
   }
-
-  function openCodex() {
-    injectStyles();
-    evaluateCurrent({ source: "codex_open" });
-
-    document.querySelectorAll(".gw-ach-backdrop").forEach((el) => el.remove());
-
-    const store = loadStore();
-    const unlockedCount = Object.values(store).filter((x) => x?.unlocked).length;
-
-    const root = document.createElement("div");
-    root.className = "gw-ach-backdrop";
-    root.innerHTML = `
-      <div class="gw-ach-card">
-        <div class="gw-ach-head">
-          <div class="gw-ach-title">Achievement Codex</div>
-          <div class="gw-ach-sub">
-            ${unlockedCount} / ${DEFINITIONS.length} revealed · lifetime account-wide accomplishments
-          </div>
-        </div>
-
-        <div class="gw-ach-actions">
-          <button class="gw-mini-btn" id="gwAchEvalBtn">Recalculate</button>
-          <button class="gw-mini-btn" id="gwAchImportBtn">Import iNaturalist History</button>
-          <button class="gw-mini-btn" id="gwAchCloseBtn">Close</button>
-        </div>
-
-        <div class="gw-ach-grid">
-          ${DEFINITIONS.map((def) => renderTile(def, store[def.id])).join("")}
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(root);
-
-    root.addEventListener("click", (evt) => {
-      if (evt.target === root) root.remove();
-    });
-
-    root.querySelector("#gwAchCloseBtn").onclick = () => root.remove();
-    root.querySelector("#gwAchEvalBtn").onclick = () => {
-      evaluateCurrent({ source: "manual_recalculate", announce: false });
-      root.remove();
-      openCodex();
-    };
-
-    root.querySelector("#gwAchImportBtn").onclick = async () => {
-      const btn = root.querySelector("#gwAchImportBtn");
-      btn.disabled = true;
-      btn.textContent = "Importing...";
-      try {
-        await importHistoricalINat();
-        root.remove();
-        openCodex();
-      } catch (err) {
-        console.warn(err);
-        alert(err.message);
-        btn.disabled = false;
-        btn.textContent = "Import iNaturalist History";
-      }
-    };
-
-    root.querySelectorAll(".gw-ach-tile").forEach((tile) => {
-      tile.addEventListener("click", () => openDetail(tile.dataset.achievementId));
-    });
-  }
-
-  function renderTile(def, state) {
-    const unlocked = !!state?.unlocked;
-    const progress = Number(state?.progress || 0);
-    const target = Number(state?.target || def.threshold || 1);
-    const pct = Math.max(0, Math.min(100, (progress / target) * 100));
-
-    const visibleName = def.hidden && !unlocked ? "Hidden achievement" : def.name;
-    const visibleIcon = def.hidden && !unlocked ? "❔" : def.icon;
-
-    return `
-      <button class="gw-ach-tile ${unlocked ? "unlocked" : "locked"}" data-achievement-id="${esc(def.id)}">
-        <div class="gw-ach-icon">${esc(visibleIcon)}</div>
-        <div class="gw-ach-name">${esc(visibleName)}</div>
-        <div class="gw-ach-meta">${esc(unlocked ? "Unlocked" : def.tier)} · ${esc(def.category)}</div>
-        <div class="gw-ach-progress"><span style="width:${pct}%"></span></div>
-      </button>
-    `;
-  }
-
-  function openDetail(id) {
-    const def = DEFINITIONS.find((d) => d.id === id);
-    if (!def) return;
-
-    const state = loadStore()[id] || {};
-    const unlocked = !!state.unlocked;
-    const hiddenLocked = def.hidden && !unlocked;
-
-    const root = document.createElement("div");
-    root.className = "gw-ach-detail";
-    root.innerHTML = `
-      <div class="gw-ach-detail-card">
-        <div style="font-size:44px;">${esc(hiddenLocked ? "❔" : def.icon)}</div>
-        <div style="font-size:22px;font-weight:950;color:#ffe082;margin-top:8px;">
-          ${esc(hiddenLocked ? "Hidden achievement" : def.name)}
-        </div>
-        <div class="gw-muted" style="color:rgba(239,230,211,0.68);margin-top:4px;">
-          ${esc(def.category)} · ${esc(def.tier)}
-        </div>
-
-        <div style="margin-top:14px;line-height:1.4;">
-          ${esc(hiddenLocked ? "This accomplishment is secret until unlocked." : def.description)}
-        </div>
-
-        <div style="margin-top:14px;font-size:12px;line-height:1.45;color:rgba(239,230,211,0.72);">
-          <b>Status:</b> ${unlocked ? "Unlocked" : "Locked"}<br>
-          <b>Progress:</b> ${Number(state.progress || 0)} / ${Number(state.target || def.threshold || 1)}<br>
-          ${unlocked ? `<b>Achieved:</b> ${esc(new Date(state.achieved_at).toLocaleString())}<br>` : ""}
-          ${state.achieved_where?.cellKey ? `<b>Grid square:</b> ${esc(state.achieved_where.cellKey)}<br>` : ""}
-          ${def.reward?.title ? `<b>Title:</b> ${esc(def.reward.title)}<br>` : ""}
-          <b>XP:</b> ${Number(def.reward?.xp || 0)}
-        </div>
-
-        <button class="gw-mini-btn" style="width:100%;margin-top:16px;" id="gwAchDetailClose">Close</button>
-      </div>
-    `;
-
-    document.body.appendChild(root);
-    root.querySelector("#gwAchDetailClose").onclick = () => root.remove();
-    root.addEventListener("click", (evt) => {
-      if (evt.target === root) root.remove();
-    });
-  }
-
-  function showAwardToast(def, extraCount = 1) {
-    injectStyles();
-
-    const old = document.querySelector(".gw-ach-toast");
-    old?.remove();
-
-    const toast = document.createElement("div");
-    toast.className = "gw-ach-toast";
-    toast.innerHTML = `
-      🏅 Achievement unlocked: ${esc(def.name)}
-      ${extraCount > 1 ? `<span style="opacity:.75;"> +${extraCount - 1} more</span>` : ""}
-    `;
-
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 3600);
-  }
-
-  function getUnlockedCount() {
-    return Object.values(loadStore()).filter((x) => x?.unlocked).length;
-  }
-
   function refreshAchievementSummary() {
     const el = document.getElementById("gwAchievementSummaryText");
-    if (!el) return;
-
-    el.textContent = `${getUnlockedCount()} accomplishments unlocked. Lifetime milestones, separate from quests.`;
+    if (el) el.textContent = summary();
   }
-
   function renderButtonHtml() {
-    const store = loadStore();
-    const unlockedCount = Object.values(store).filter((x) => x?.unlocked).length;
-
-    return `
-      <div class="gw-card">
-        <div class="gw-card-title">Achievements</div>
-        <div class="gw-muted" style="font-size:12px;line-height:1.35;margin-bottom:10px;">
-          <span id="gwAchievementSummaryText">
-                ${unlockedCount} accomplishments unlocked. Lifetime milestones, separate from quests.
-            </span>
-        </div>
-        <button class="gw-mini-btn" id="gwAchievementCodexBtn">Achievement Codex</button>
-      </div>
-    `;
+    return `<div class="gw-card">
+       <div class="gw-card-title">Achievements</div>
+       <div id="gwAchievementSummaryText" class="gw-muted" style="font-size:12px;line-height:1.35;margin-bottom:10px;">${summary()}</div>
+       <button class="gw-mini-btn" id="gwAchievementCodexBtn">Achievement Codex</button>
+    </div>`;
   }
-
   function bindButtons(root = document) {
     root.querySelector("#gwAchievementCodexBtn")?.addEventListener("click", openCodex);
   }
+  for (const event of [
+    "gwAccountChanged",
+    "gwINatDisconnected",
+    "gwRecentINatUpdated",
+    "gwINatAuthChanged"
+  ])
+    window.addEventListener(event, refreshAchievementSummary);
 
   window.GridWildAchievements = {
     DEFINITIONS,
@@ -1048,26 +400,7 @@
     bindButtons,
     openCodex,
     evaluateCurrent,
-    evaluate,
-    importHistoricalINat,
-    getStore: loadStore,
+    getStore,
     refreshAchievementSummary
   };
-
-  window.addEventListener("gwRecentINatUpdated", () => {
-    evaluateCurrent({ source: "recent_inat_update" });
-  });
-
-  window.addEventListener("gwDraftObservationsChanged", () => {
-    evaluateCurrent({ source: "draft_observation_update" });
-  });
-
-  window.addEventListener(
-    "gwBootstrapReady",
-    () => {
-      markUnlockedAchievementsAnnounced();
-      setTimeout(() => evaluateCurrent({ source: "startup", announce: false }), 0);
-    },
-    { once: true }
-  );
 })();

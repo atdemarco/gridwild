@@ -1,0 +1,558 @@
+/* Share Activity's full-screen frame, title and safe-area handling. */
+.gw-ach-backdrop .ac-shell {
+  max-width: 1460px;
+}
+.gw-ach-backdrop #gwAchCloseBtn {
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  width: 42px;
+  height: 42px;
+  background: #2a241b;
+}
+.gw-ach-backdrop .ach-layout {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--gap);
+}
+.gw-ach-backdrop .ach-layout.has-stats {
+  grid-template-columns: minmax(295px, 0.85fr) minmax(0, 2fr);
+}
+.gw-ach-backdrop :is(.ach-body, .ach-aside, .ach-layout) {
+  overscroll-behavior: contain;
+  scrollbar-color: #816e49 transparent;
+  scrollbar-width: thin;
+}
+.gw-ach-backdrop .ach-aside {
+  grid-row: 1 / -1;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.gw-ach-backdrop .ach-aside:empty {
+  display: none;
+}
+.gw-ach-backdrop .ach-body {
+  overflow-y: auto;
+  min-width: 0;
+  padding: 0 3px 20px;
+}
+.gw-ach-backdrop
+  :is(.ach-life, .ach-highlights, .ach-track, .ach-months, .ach-verified, .ach-empty) {
+  border: 1px solid var(--edge);
+  border-radius: 19px;
+  background: #2b251e;
+}
+.gw-ach-backdrop :is(.ach-life, .ach-highlights, .ach-months, .ach-verified) {
+  padding: clamp(14px, 1.5vw, 24px);
+}
+.gw-ach-backdrop .ach-life {
+  background:
+    radial-gradient(ellipse at left top, #395a45 0, transparent 76%),
+    linear-gradient(135deg, #233b32, #23291e);
+  border-color: #95d4a247;
+}
+.gw-ach-backdrop .ach-identity {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.gw-ach-backdrop .ach-identity > div {
+  min-width: 0;
+}
+.gw-ach-backdrop .ach-identity small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #c7dfca;
+}
+.gw-ach-backdrop .ach-identity h2 {
+  font-size: clamp(26px, 2.45vw, 39px);
+  margin-top: 2px;
+}
+.gw-ach-backdrop .ach-identity h2 span {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.gw-ach-backdrop .ach-mark {
+  display: grid;
+  place-content: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid #e8cd84a6;
+  border-radius: 50%;
+  background: #232c20;
+  color: var(--gold);
+  box-shadow: inset 0 0 0 4px #d4b66815;
+}
+.gw-ach-backdrop .ach-mark svg {
+  width: 33px;
+  height: 33px;
+  stroke-width: 1.4;
+}
+.gw-ach-backdrop :is([data-activity], .ach-refresh, [data-retry]) {
+  background: var(--gold);
+  color: #261e14;
+  gap: 7px;
+  min-height: 42px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+.gw-ach-backdrop :is([data-activity], .ach-refresh, [data-retry]):enabled:hover {
+  background: #ffe0a0;
+  color: #23190d;
+}
+.gw-ach-backdrop [data-activity] {
+  grid-column: 1/-1;
+}
+.gw-ach-backdrop .ach-meter {
+  background: #130f0a8c;
+  overflow: hidden;
+  border-radius: 7px;
+  height: 6px;
+}
+.gw-ach-backdrop .ach-spectrum {
+  display: flex;
+  height: 6px;
+  gap: 2px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.gw-ach-backdrop .ach-meter i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #669b79, #bce59d);
+  border-radius: 7px;
+}
+.gw-ach-backdrop .ach-life .ach-meter {
+  margin: 19px 0;
+}
+.gw-ach-backdrop .ach-life .ach-meter i {
+  background: linear-gradient(90deg, #c69e5c, #f9dc91);
+}
+.gw-ach-backdrop .ach-pair {
+  display: flex;
+  text-align: center;
+}
+.gw-ach-backdrop .ach-pair > div {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+.gw-ach-backdrop .ach-pair > div + div {
+  border-left: 1px solid var(--edge);
+}
+.gw-ach-backdrop .ach-pair b {
+  font-size: 21px;
+}
+.gw-ach-backdrop .ach-pair small {
+  color: #ccdeca;
+}
+.gw-ach-backdrop .ach-highlights h2 {
+  margin-bottom: 12px;
+  font:
+    600 22px Georgia,
+    serif;
+}
+.gw-ach-backdrop .ach-highlights > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--edge);
+  min-height: 46px;
+}
+.gw-ach-backdrop :is(.ach-highlights, .ach-step, .ach-caption) button {
+  gap: 4px;
+  color: var(--gold);
+  font-weight: 650;
+  min-height: 40px;
+  border-radius: 8px;
+}
+.gw-ach-backdrop :is(.ach-highlights, .ach-step, .ach-caption) button svg {
+  width: 15px;
+}
+.gw-ach-backdrop :is(.ach-about, .ach-caption) {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+  padding: 4px;
+}
+.gw-ach-backdrop .ach-layout nav {
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  background: #100e0b85;
+  border: 1px solid #ffffff12;
+  border-radius: 15px;
+}
+.gw-ach-backdrop nav button {
+  flex: 1;
+  color: #e4d4ba;
+  min-height: 40px;
+  border-radius: 10px;
+  font-weight: 650;
+}
+.gw-ach-backdrop nav button[aria-pressed="true"] {
+  color: #ffdc95;
+  background: #4a4030;
+  box-shadow: inset 0 0 0 1px #ffe7c31f;
+}
+.gw-ach-backdrop .ach-intro {
+  margin: 4px 1px 14px;
+  display: flex;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.gw-ach-backdrop .ach-intro h2 {
+  font:
+    600 clamp(21px, 2vw, 29px) Georgia,
+    serif;
+}
+.gw-ach-backdrop .ach-intro small {
+  font-size: 13px;
+}
+.gw-ach-backdrop .ach-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: start;
+}
+.gw-ach-backdrop .ach-track {
+  overflow: hidden;
+  min-width: 0;
+  background: linear-gradient(120deg, #332c22, #27221c);
+}
+.gw-ach-backdrop .ach-track[open] {
+  border-color: #e2c2869e;
+}
+.gw-ach-backdrop .ach-track summary {
+  display: block;
+  list-style: none;
+  cursor: pointer;
+  padding: clamp(13px, 1.4vw, 22px);
+  border-radius: inherit;
+}
+.gw-ach-backdrop summary::-webkit-details-marker {
+  display: none;
+}
+.gw-ach-backdrop .ach-track summary:hover {
+  background: #fff4c904;
+}
+.gw-ach-backdrop .ach-track summary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
+}
+.gw-ach-backdrop .ach-name {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.gw-ach-backdrop .ach-name h3 {
+  font-size: 17px;
+  flex: 1;
+  letter-spacing: -0.02em;
+}
+.gw-ach-backdrop .ach-emblem {
+  display: grid;
+  place-content: center;
+  background: #e9be661a;
+  border-radius: 50%;
+  height: 35px;
+  width: 35px;
+  color: var(--gold);
+  font-size: 20px;
+  flex: none;
+}
+.gw-ach-backdrop .ach-name > svg {
+  color: var(--muted);
+}
+.gw-ach-backdrop [open] .ach-name > svg {
+  transform: rotate(180deg);
+}
+.gw-ach-backdrop .ach-number {
+  display: flex;
+  justify-content: space-between;
+  gap: 3px 7px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 12px 0 9px;
+}
+.gw-ach-backdrop .ach-number b {
+  font-size: clamp(25px, 2vw, 32px);
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  color: var(--cream);
+}
+.gw-ach-backdrop .ach-recent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--leaf);
+  margin-top: 10px;
+  font-size: 13px;
+  min-height: 19px;
+}
+.gw-ach-backdrop .ach-recent svg {
+  width: 15px;
+}
+.gw-ach-backdrop .ach-details {
+  padding: 0 14px 7px;
+  background: #14110e6b;
+}
+.gw-ach-backdrop .ach-details p {
+  padding: 13px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gw-ach-backdrop .ach-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-size: 13px;
+  min-height: 41px;
+  border-top: 1px solid var(--edge);
+  padding: 3px 0;
+}
+.gw-ach-backdrop .ach-step span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.gw-ach-backdrop .ach-step span svg {
+  width: 15px;
+  color: var(--leaf);
+}
+.gw-ach-backdrop .ach-step button {
+  min-height: 36px;
+}
+.gw-ach-backdrop .ach-months {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+  background: #221e17;
+}
+.gw-ach-backdrop .ach-months button {
+  flex-direction: column;
+  gap: 3px;
+  border-radius: 10px;
+  background: #2e4638;
+  padding: 8px 4px;
+  border: 1px solid #cdffd928;
+}
+.gw-ach-backdrop .ach-months button:disabled {
+  background: #42382b;
+}
+.gw-ach-backdrop .ach-months button span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 13px;
+  color: #c4e7be;
+}
+.gw-ach-backdrop .ach-months button svg {
+  width: 15px;
+}
+.gw-ach-backdrop .ach-caption {
+  margin: 6px 0 12px;
+}
+.gw-ach-backdrop .ach-verified > div {
+  margin: 12px 0;
+}
+.gw-ach-backdrop .ach-refresh {
+  margin-top: 16px;
+}
+.gw-ach-backdrop .ach-empty {
+  padding: 32px;
+  text-align: center;
+}
+@media (min-width: 801px) and (max-width: 945px) {
+  .gw-ach-backdrop .ach-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 800px) {
+  .gw-ach-backdrop .ac-mast::before {
+    inset: 0 5% 0 20%;
+    opacity: 0.58;
+  }
+  .gw-ach-backdrop .ach-layout,
+  .gw-ach-backdrop .ach-layout.has-stats {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding-bottom: 10px;
+  }
+  .gw-ach-backdrop .ach-layout > * {
+    flex-shrink: 0;
+  }
+  .gw-ach-backdrop .ach-aside {
+    display: contents;
+  }
+  .gw-ach-backdrop .ach-body {
+    overflow: visible;
+    padding: 0;
+  }
+  .gw-ach-backdrop .ach-highlights {
+    order: 2;
+  }
+  .gw-ach-backdrop .ach-aside .ach-about {
+    order: 3;
+  }
+  .gw-ach-backdrop .ach-layout:not([data-view="overview"]) .ach-aside {
+    display: none;
+  }
+  .gw-ach-backdrop .ach-layout nav {
+    position: sticky;
+    top: 0;
+    background: #181511;
+    z-index: 1;
+    padding: 3px;
+    gap: 1px;
+  }
+  .gw-ach-backdrop .ach-layout nav button {
+    font-size: clamp(11px, 3vw, 14px);
+    letter-spacing: -0.02em;
+  }
+  .gw-ach-backdrop .ach-life {
+    padding: 12px;
+  }
+  .gw-ach-backdrop .ach-identity {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .gw-ach-backdrop .ach-identity h2 {
+    font-size: 22px;
+  }
+  .gw-ach-backdrop .ach-identity h2 span {
+    font-size: 12px;
+  }
+  .gw-ach-backdrop [data-activity] {
+    grid-column: auto;
+    font-size: 13px;
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+  .gw-ach-backdrop .ach-mark {
+    width: 37px;
+    height: 37px;
+  }
+  .gw-ach-backdrop .ach-mark svg {
+    width: 24px;
+    height: 24px;
+  }
+  .gw-ach-backdrop .ach-life .ach-meter {
+    margin: 11px 0;
+  }
+  .gw-ach-backdrop .ach-pair b {
+    font-size: 17px;
+  }
+  .gw-ach-backdrop .ach-intro {
+    margin: 5px 3px 11px;
+  }
+  .gw-ach-backdrop .ach-name {
+    gap: 6px;
+  }
+  .gw-ach-backdrop .ach-name h3 {
+    font-size: 15px;
+  }
+  .gw-ach-backdrop .ach-emblem {
+    height: 26px;
+    width: 26px;
+    font-size: 16px;
+  }
+  .gw-ach-backdrop .ach-emblem svg {
+    width: 16px;
+    height: 16px;
+  }
+  .gw-ach-backdrop .ach-track summary {
+    padding: 12px;
+  }
+  .gw-ach-backdrop .ach-track {
+    border-radius: 14px;
+  }
+  .gw-ach-backdrop .ach-step {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 6px 0;
+    gap: 3px;
+  }
+  .gw-ach-backdrop .ach-number {
+    font-size: 11px;
+    margin: 9px 0;
+  }
+  .gw-ach-backdrop .ach-number b {
+    font-size: 22px;
+  }
+  .gw-ach-backdrop .ach-recent {
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  .gw-ach-backdrop .ach-details {
+    padding: 0 10px 4px;
+  }
+  .gw-ach-backdrop .ach-months {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 10px;
+    gap: 5px;
+  }
+  .gw-ach-backdrop .ach-step button {
+    font-size: 12px;
+  }
+  .gw-ach-backdrop .ach-track[open] {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 480px) {
+  .gw-ach-backdrop .ach-cards .ach-track summary {
+    padding: 10px;
+  }
+  .gw-ach-backdrop .ach-cards .ach-name h3 {
+    font-size: 13px;
+  }
+  .gw-ach-backdrop .ach-cards .ach-name > svg {
+    width: 15px;
+  }
+  .gw-ach-backdrop .ach-identity [data-activity] svg {
+    display: none;
+  }
+  .gw-ach-backdrop .ach-number {
+    align-items: start;
+    flex-direction: column;
+  }
+  .gw-ach-backdrop .ach-cards .ach-track[open] .ach-step {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+@media (max-width: 370px) {
+  .gw-ach-backdrop .ach-mark {
+    display: none;
+  }
+  .gw-ach-backdrop .ach-identity {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .gw-ach-backdrop .ac-heading h1 {
+    font-size: 23px;
+  }
+  .gw-ach-backdrop .ach-cards .ach-name {
+    flex-wrap: wrap;
+  }
+  .gw-ach-backdrop .ach-cards .ach-name h3 {
+    min-width: min-content;
+  }
+}

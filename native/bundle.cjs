@@ -11,6 +11,11 @@ function publicFiles() {
     "assets/genuscodex", "assets/offline-id/v1"], { cwd: root, encoding: "utf8" });
   const files = new Set(["index.html", "js/gw-trip-finds.js", "js/gw-trip-replay.js", "js/gw-trip-overlay.js", "js/gw-location-repair.js", ...adapters, "manifest.webmanifest", "favicon.ico",
     "css/gw-walk-goals.css", "js/gw-walk-goals.js", "js/gw-walk-review.js",
+    "assets/gw-activity-hills.svg", "css/gw-observation-activity.css", "js/gw-activity-map.js",
+    "js/gw-atlas-activity.js", "js/gw-atlas-coverage.js", "js/gw-atlas-history.js",
+    "js/gw-atlas-milestones.js", "js/gw-survey-atlas.js", "css/gw-achievements.css",
+    "js/gw-atlas-heat.js", "js/gw-atlas-spatial.js", "js/gw-personal-atlas.js",
+    "js/gw-pyrite-core.js", "js/gw-inat-sync.js",
     "assets/gridwild-icon.svg", "assets/playable_taxonomy/playable_taxon_profiles.json",
     "assets/playable_taxonomy/generated_playable_taxa_manifest.json",
     "assets/playable_taxonomy/scored_playable_taxa_manifest.json"]);

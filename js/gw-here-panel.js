@@ -3335,6 +3335,13 @@
   function contextCells(bounds, selection = null) {
     const api = gridApi();
     const selectedCells = Array.isArray(selection?.cells) ? selection.cells : [];
+    const me = window.GridWildMeOverlayFilter;
+    // The selection can outlive both a filter change and a sign-out.
+    if (selectedCells.length && (me?.isActive() ||
+        selectedCells.some(cell => cell.metrics?.source === "personal_atlas"))) {
+      const read = me?.isActive() ? me.cellReader() : api.metricsForCell;
+      return selectedCells.map(({ ix, iy }) => ({ metrics: read(ix, iy) }));
+    }
     return selectedCells.length ? selectedCells : api?.cellsForBounds?.(bounds) || [];
   }
 
@@ -4450,7 +4457,7 @@
       .then((codex) => {
         if (context?.current && !context.current()) return null;
         if (typeof codex?.open === "function") {
-          return codex.open(discover ? null : clean, { rows, preview, discover });
+          return codex.open(discover ? null : clean, { rows, preview, discover, current: context?.current });
         } else {
           toast("Codex is still loading");
           return null;
@@ -5082,9 +5089,9 @@
 
     const [record, observerDict] = await Promise.all([
       readTaxa(api, taxaContext),
-      api.loadObserverDictionary?.().catch(() => null)
+      window.GridWildMeOverlayFilter?.isActive?.() ? null : api.loadObserverDictionary?.().catch(() => null)
     ]);
-    if (token !== refreshToken) return;
+    if (token !== refreshToken || filterSignature !== (api.activeFilterSignature?.() || "")) return;
     herePieState.taxaContext = taxaContext;
     herePieState.observerDict = observerDict || null;
     herePieState.previewNote = taxaContext.capped
@@ -5231,6 +5238,8 @@
 
     function hydrateCells(rawCells = []) {
       const api = gridApi();
+      const me = window.GridWildMeOverlayFilter;
+      const personal = me?.isActive() && me.cellReader();
       const seen = new Set();
       return (Array.isArray(rawCells) ? rawCells : [])
         .map((cell) => ({
@@ -5246,8 +5255,9 @@
         })
         .map((cell) => {
           const key = `${cell.ix},${cell.iy}`;
-          const metrics =
-            api?.metricsForCell?.(cell.ix, cell.iy) ||
+          const metrics = personal
+            ? personal(cell.ix, cell.iy)
+            : api?.metricsForCell?.(cell.ix, cell.iy) ||
             window.getGridWildRuntimeMetricsForCell?.(cell.ix, cell.iy) ||
             window.__richGridMetrics?.get?.(key) ||
             window.__staticGridCounts?.get?.(key) ||

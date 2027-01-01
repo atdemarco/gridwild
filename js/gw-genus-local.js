@@ -45,14 +45,7 @@
   }
 
   function history(observations) {
-    const seen = new Map();
-    for (const obs of observations) {
-      const genus = obs?.genus_name;
-      if (!genus || genus === "Unknown") continue;
-      const date = /^(\d{4}-\d\d-\d\d)/.exec(obs.observed_on || obs.time_observed_at)?.[1] || "";
-      if (!seen.has(genus) || date > seen.get(genus)) seen.set(genus, date);
-    }
-    return seen;
+    return window.GridWildAtlasHistory.summarize(observations).seen;
   }
 
   function analyze(rows, catalog, seen, month = new Date().getMonth()) {

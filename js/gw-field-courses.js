@@ -62,20 +62,25 @@
     return best == null ? "New" : best === lesson.items.length ? "Mastered" : "Review";
   }
 
-  // This personal context is read only while rendering the guide. No observation
-  // locations, observer names or dates go to the classroom sync endpoint.
-  function sightings(observations, month = new Date().getMonth() + 1) {
-    const found = new Map();
-    for (const obs of observations) {
-      if (!obs?.genus_name) continue;
-      const date = obs.observed_on || obs.time_observed_at || "";
-      const thisMonth = Number(/^\d{4}-(\d\d)-/.exec(date)?.[1]) === month;
-      found.set(obs.genus_name, thisMonth || found.get(obs.genus_name) || false);
+  // A genus can appear in multiple lessons. Count it once for field coverage,
+  // while keeping each perfect run's lesson separate from its field discoveries.
+  const genera = new Set(lessons.flatMap((lesson) => lesson.pair.genera));
+  function fieldSummary(history, done, monthIndex) {
+    if (!history || history.unavailable) return null;
+    let seen = 0, seasonal = 0, mastered = 0, both = 0;
+    for (const genus of genera) {
+      if (history.seen.has(genus)) seen++;
+      if (history.calendar[monthIndex].has(genus)) seasonal++;
     }
-    return found;
+    for (const lesson of lessons) {
+      if (status(lesson, done) !== "Mastered") continue;
+      mastered++;
+      if (lesson.pair.genera.every((g) => history.seen.has(g))) both++;
+    }
+    return { total: genera.size, seen, seasonal, mastered, both };
   }
 
-  const api = { track, questions, status, sightings };
+  const api = { track, questions, status, fieldSummary };
   if (server) module.exports = api;
   else window.GridWildFieldCourses = api;
 })();

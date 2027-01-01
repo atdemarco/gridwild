@@ -1738,6 +1738,7 @@
           <div class="gw-patch-explorer-stat"><b>${esc(formatNumber(metrics.genera || metrics.species))}</b><span>Genera</span></div>
         </div>
 
+        <div class="gw-patch-explorer-section-note">Your coverage · <strong data-gw-personal-coverage></strong></div>
         ${renderPatchStatus(profile)}
 
         ${dataWarning}
@@ -1926,6 +1927,7 @@
       if (!profile) throw new Error("This saved Patch could not be read.");
       root.innerHTML = detailHtml(profile);
       bind(root, patch.id, options);
+      window.GridWildAtlasCoverage.bindPatch(root, patch);
       root.querySelector(".gw-patch-explorer")?.scrollTo?.({ top: 0 });
       return profile;
     } catch (err) {

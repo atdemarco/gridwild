@@ -11,7 +11,7 @@
     /* Storage may be disabled. */
   }
 
-  let point, selected, lastFixAt, observations;
+  let point, selected, lastFixAt, personalRequest = 0;
   let dwellTimer,
     introTimer,
     mapTimer,
@@ -57,13 +57,7 @@
   const find = (name) => root.querySelector(".gw-pb-" + name);
   const toggle = find("toggle");
   const panel = root.querySelector("#gwPatchBannerPanel");
-  const percent = (data) => {
-    if (!data?.total) return "—";
-    const value = data.percent * 100;
-    const label =
-      value > 0 && value < 1 ? "<1" : value < 100 && value > 99 ? ">99" : Math.round(value);
-    return (data.sampled ? "≈" : "") + label + "%";
-  };
+  const { percent } = window.GridWildAtlasCoverage;
   const source = (patch) =>
     patch.source_label ||
     (patch.source === "inat_project"
@@ -102,41 +96,27 @@
   const mounts = new MutationObserver(watchLayout);
   window.addEventListener("resize", position);
 
-  function updatePersonal() {
+  async function updatePersonal() {
     if (!selected) return;
-    if (!observations)
-      observations = window.GridWildQuestObservations?.getObservations({ coverage: true }) || [];
-    const linked = !!(
-      window.GridWildINatAuth?.getUsername?.() ||
-      window.GridWildRecentINat?.getCache?.()?.username ||
-      observations.length
-    );
-    const data = linked
-      ? locations.personalCoverage(api, window.GridWildGrid, selected, observations)
-      : null;
-    const count = data
-      ? data.observed.toLocaleString() +
-        " of " +
-        (data.sampled ? "≈" : "") +
-        data.total.toLocaleString() +
-        " squares"
-      : "";
+    const request = ++personalRequest;
+    const result = await window.GridWildAtlasCoverage.patch(selected);
+    if (!result || request !== personalRequest || !selected) return;
+    const { data, count, note } = result;
     find("percent").textContent = percent(data);
     find("mine").textContent = percent(data);
     find("count").textContent = count ? "You · " + count : "";
     find("rail").hidden = !data;
     root.style.setProperty("--pb-progress", (data?.percent || 0) * 100 + "%");
     root.style.setProperty("--pb-color", data ? api.completenessColor(data.percent) : "#c7bdab");
-    const note = linked
-      ? count
-        ? "Based on your iNaturalist observations on this device."
-        : "No grid squares available for this boundary."
-      : "Link iNaturalist to see your coverage.";
-    find("note").textContent =
-      note +
-      (selected.metadata?.clipped_to_tile || selected.metadata?.clipped_group
-        ? " Coverage uses the loaded portion of this boundary."
-        : "");
+    find("note").textContent = note;
+  }
+
+  function clearPersonal() {
+    personalRequest++;
+    clearTimeout(statsTimer);
+    find("percent").textContent = find("mine").textContent = "…";
+    find("count").textContent = find("note").textContent = "";
+    find("rail").hidden = true;
   }
 
   async function updateCommunity() {
@@ -172,6 +152,7 @@
     if (changed) {
       clearTimeout(introTimer);
       root.classList.remove("is-entering");
+      clearPersonal();
       updatePersonal();
       updateCommunity();
     }
@@ -210,7 +191,7 @@
 
   function hide() {
     selected = null;
-    observations = null;
+    clearPersonal();
     root.hidden = true;
     setExpanded(false);
     mounts.disconnect();
@@ -259,9 +240,10 @@
     else if (point && Date.now() - lastFixAt > 60000) reset();
   }
 
-  function refreshStats() {
-    observations = null;
+  function refreshStats(event) {
     if (!selected) return;
+    // Preserve the current rail during a same-player refresh.
+    if (event.detail?.reset) clearPersonal();
     clearTimeout(statsTimer);
     statsTimer = setTimeout(updatePersonal, 100);
   }
@@ -299,15 +281,7 @@
   window.addEventListener("gwUserLocationUpdated", (event) => fix(event.detail));
   for (const name of ["gwOsmFeaturesUpdated", "gwPatchesChanged", "gwPatchPreviewsChanged"])
     window.addEventListener(name, refreshBoundaries);
-  for (const name of [
-    "gwRecentINatUpdated",
-    "gwQuestObservationsUpdated",
-    "gwINatObservationUploaded",
-    "gwINatAuthChanged",
-    "gwDraftObservationsChanged",
-    "gwBootstrapReady"
-  ])
-    window.addEventListener(name, refreshStats);
+  window.addEventListener("gwAtlasCoverageChanged", refreshStats);
   window.addEventListener("gwAccountChanged", () => {
     reset();
     resume();

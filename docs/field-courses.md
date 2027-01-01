@@ -20,7 +20,9 @@ Each example carries a guide link and an iNaturalist observation and photo ID. C
 
 Here → Discover nearby suggests lessons with at least one mapped genus in the selection. Unfound goals come first, followed by lessons with both genera present, seasonal evidence, unfinished mastery and record counts. Local counts cover all species in each genus. Practice also opens from genus cards and comparisons.
 
-After mastery, save an optional goal for either unseen genus. Goals are independent of quests and rewards. A goal stays in Field Guide until removed. Found status follows the current player's cached iNaturalist history anywhere, including past observations. It can differ between devices. Goal edits sync privately with lesson scores. The server accepts additions only for mastered lessons and keeps one goal per genus. Different devices can edit different goals without overwriting the entire list. For conflicting edits to one genus the last change received wins.
+The course list, lesson results and saved goals read the full [Personal Atlas](personal-atlas.md) on this device. The overview counts unique course genera and shows how many mastered lessons have sightings of both genera. The same genus can contribute to several pairs. Sightings never change a lesson score.
+
+After mastery, save an optional goal for either unseen genus. Goals are independent of quests and rewards. A goal stays in Field Guide until removed. Found status follows saved observations anywhere, including past observations, and can differ between devices. Goal edits sync privately with lesson scores. The server accepts additions only for mastered lessons and keeps one goal per genus. Different devices can edit different goals without overwriting the entire list. For conflicting edits to one genus the last change received wins.
 
 ## Me → My Knowledge
 

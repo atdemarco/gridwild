@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 106" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <radialGradient id="sky"><stop stop-color="#f8b957" stop-opacity=".24"/><stop offset="1" stop-color="#f8b957" stop-opacity="0"/></radialGradient>
+    <path id="pine" d="M0 0l-4 13 2-1-5 12 3-1-5 10h8v7h2v-7h8l-5-10 3 1-5-12 2 1Z"/>
+    <g id="grove">
+      <use href="#pine" x="0" y="11"/>
+      <use href="#pine" x="14" y="24"/>
+      <use href="#pine" x="25"/>
+      <use href="#pine" x="38" y="13"/>
+      <use href="#pine" x="53" y="17"/>
+    </g>
+  </defs>
+  <ellipse fill="url(#sky)" cx="484" cy="64" rx="300" ry="82"/>
+  <circle fill="#f7cd77" cx="484" cy="64" r="26"/>
+  <path fill="#735d3c" d="M0 96 186 36 288 58 376 29 448 63 483 71 518 60 626 24 738 56 840 36v70H0Z"/>
+  <path fill="#465442" d="M0 70 186 56 258 71 307 58 427 84 487 73 588 57 643 67 758 37 840 53v53H0Z"/>
+  <g fill="#2b4034">
+    <path d="M0 51Q116 44 240 78L368 85 523 98 674 70 840 57v49H0Z"/>
+    <use href="#grove" x="220" y="55"/><use href="#grove" x="623" y="45"/><use href="#grove" x="690" y="28"/>
+  </g>
+  <path fill="#837d53" d="M410 88h149l-32 6 49 2-120 10H324l179-12Z"/>
+  <g fill="#1b241d">
+    <path d="M0 35 181 73 369 98 474 106H0Zm840 10L697 81l-204 25h347Z"/>
+    <use href="#grove" x="122" y="34"/><use href="#grove" x="180" y="51"/><use href="#grove" x="280" y="70"/>
+    <use href="#grove" x="564" y="74"/><use href="#grove" x="660" y="57"/><use href="#grove" x="728" y="24"/>
+  </g>
+  <path fill="none" stroke="#e9c985" stroke-width="1.6" stroke-linecap="round" d="M380 20q6 0 9 5 4-6 10-6m6 15q4 0 7 3 3-4 7-4m-64-4q4 1 6 4 2-4 6-4"/>
+</svg>

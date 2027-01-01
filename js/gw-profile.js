@@ -41,13 +41,8 @@
   }
 
   function getAchievementsUnlockedCount() {
-    try {
-      const raw = localStorage.getItem("gw_user_achievements_v1");
-      const store = raw ? JSON.parse(raw) : {};
-      return Object.values(store).filter((x) => x?.unlocked).length;
-    } catch {
-      return 0;
-    }
+    const verified = window.GridWildAchievements?.getStore?.() || {};
+    return Object.values(verified).filter((x) => x?.unlocked).length;
   }
 
   function getQuestStats() {
@@ -150,7 +145,7 @@
             <div class="gw-store-desc" style="font-size:24px;font-weight:950;color:#ffe082;">
               🏅 ${achCount.toLocaleString()}
             </div>
-            <div class="gw-store-meta">Unlocked</div>
+            <div class="gw-store-meta">Verified</div>
           </div>
 
           <div class="gw-store-item">

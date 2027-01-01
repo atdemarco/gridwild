@@ -143,25 +143,27 @@
 
         <div id="gwRecentINatActions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <button class="gw-mini-btn" id="gwRefreshRecentINatBtn" type="button">
-            Refresh Recent Observations
+            Sync now
           </button>
           <button class="gw-mini-btn" id="gwGetMoreRecentINatBtn" type="button">
             Get more observations
           </button>
+          <div class="gw-muted" id="gwAtlasStatus" role="status"
+               style="grid-column:1/-1;font-size:12px;line-height:1.4;min-height:1.4em"></div>
         </div>
 
-        <div id="gwRecentINatProgress" style="display:none;margin-top:12px;">
-          <div class="gw-muted" id="gwRecentINatProgressText" style="font-size:12px;margin-bottom:6px;">
+        <div id="gwRecentINatProgress" style="visibility:hidden;margin-top:4px;">
+          <div class="gw-muted" id="gwRecentINatProgressText" hidden style="font-size:12px;margin-bottom:6px;">
             Preparing download...
           </div>
 
           <div style="
-            height:12px;
+            height:6px;
             border-radius:999px;
             overflow:hidden;
             background:rgba(255,255,255,0.08);
             border:1px solid rgba(215,183,116,0.16);
-          ">
+          " role="progressbar" aria-label="Observation sync" aria-valuemin="0" aria-valuemax="100">
             <div id="gwRecentINatProgressBar" style="
               width:0%;
               height:100%;
@@ -427,14 +429,32 @@
         overflow-wrap: anywhere;
       }
 
-      .gw-observation-gallery-floating-close {
+      .gw-observation-gallery-nav {
         position: sticky;
         bottom: 0;
-        display: block;
-        width: min(260px, 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        width: fit-content;
+        max-width: 100%;
         margin: 18px auto -54px;
+        padding: 4px;
+        border-radius: 24px;
+        background: #281f18;
         border: 1px solid rgba(215,183,116,0.42);
         box-shadow: 0 -8px 26px rgba(0,0,0,0.28), 0 8px 22px rgba(0,0,0,0.28);
+      }
+      .gw-observation-gallery-nav select {
+        color: #f0d18a;
+        background: #281f18;
+        border: 0;
+        min-height: 40px;
+        min-width: 0;
+        font-weight: 700;
+      }
+      .gw-observation-gallery-nav button:disabled { opacity: .35; }
+      .gw-observation-gallery-floating-close {
         background: linear-gradient(180deg, #f0d18a, #b8893e);
         color: #201510;
       }
@@ -999,6 +1019,8 @@
       renderRecentINatList();
     });
     window.addEventListener("gwRecentINatUpdated", renderRecentINatList);
+    window.addEventListener("gwRecentINatUpdated", renderAtlasStatus);
+    window.addEventListener("gwAtlasSyncChanged", renderAtlasStatus);
     window.addEventListener("gwRecentUploadsUpdated", renderRecentINatList);
   }
 
@@ -1015,12 +1037,21 @@
   }
 
   let recentLimit = RECENT_OBS_LIST_LIMIT;
+  function recentPage(start, limit) {
+    const finds = window.GridWildTripFinds;
+    if (finds?.recentPage) return finds.recentPage(start, limit);
+    const rows = finds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
+    return { items: rows.slice(start, start + limit), total: rows.length };
+  }
+
   function renderRecentINatList() {
     const el = document.getElementById("gwRecentINatList");
     if (!el) return;
 
-    const obs = window.GridWildTripFinds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
-    window.GridWildTripFinds?.ensureUploads?.(obs.slice(0, recentLimit));
+    const { items: obs, total } = recentPage(0, recentLimit);
+    window.GridWildTripFinds?.ensureUploads?.(obs);
+    const atlas = window.GridWildRecentINat?.getCache?.();
+    const hasOlder = atlas?.atlas_count > atlas?.observations?.length;
 
     if (!obs.length) {
       el.innerHTML = `<div class="gw-muted">No recent observations loaded yet.</div>`;
@@ -1030,7 +1061,6 @@
     el.innerHTML = `
     <div class="gw-list">
       ${obs
-        .slice(0, recentLimit)
         .map((o) => {
           const genus = getRecentObsGenus(o);
           const displayName = o.taxon || o.common_name || o.scientific_name || "Unknown taxon";
@@ -1091,10 +1121,10 @@
     </div>
 
     ${
-      obs.length > recentLimit
+      total > recentLimit
         ? `
       <div class="gw-muted" style="font-size:11px;margin-top:8px;">
-        Showing ${recentLimit} of ${formatNum(obs.length)} observations. <button class="gw-mini-btn" data-more-recent>Show more</button>
+        Showing ${recentLimit} of ${formatNum(total)} recent observations. <button class="gw-mini-btn" data-more-recent>Show more</button>
       </div>
     `
         : ""
@@ -1102,7 +1132,7 @@
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
       <button class="gw-mini-btn" id="gwAllPriorObservationsBtn" type="button">
-        All Prior Observations
+        ${hasOlder ? "Recent gallery" : "All Prior Observations"}
       </button>
       <button class="gw-mini-btn" id="gwObservationActivityBtn" type="button">
         Activity
@@ -1145,7 +1175,7 @@
     });
 
     requestObservationThumbnails(
-      obs.slice(0, recentLimit).map((o) => o.id),
+      obs.filter(o => !getObservationPhotoUrl(o)).map((o) => o.id),
       el
     );
   }
@@ -1190,13 +1220,11 @@
       : `<span class="gw-observation-gallery-placeholder" data-obs-photo-slot="gallery" data-obs-id="${id}" aria-hidden="true">${initial}</span>`;
   }
 
-  function updateObservationPhotoSlots(root = document) {
-    const latest = new Map(
-      (window.GridWildRecentINat?.getRecentObservations?.() || []).map((obs) => [
-        String(obs.id),
-        obs
-      ])
-    );
+  function updateObservationPhotoSlots(root, ids) {
+    if (!root.isConnected) return;
+    const recent = window.GridWildRecentINat;
+    const rows = recent?.getRecentByIds?.(ids) || recent?.getRecentObservations?.() || [];
+    const latest = new Map(rows.map(o => [String(o.id), o]));
 
     root.querySelectorAll("[data-obs-photo-slot]").forEach((slot) => {
       const obs = latest.get(String(slot.dataset.obsId || ""));
@@ -1225,24 +1253,20 @@
 
   function requestObservationThumbnails(ids, root = document) {
     const ensure = window.GridWildRecentINat?.ensureObservationPhotos;
-    if (typeof ensure !== "function") return Promise.resolve();
+    if (typeof ensure !== "function" || navigator.onLine === false) return Promise.resolve();
 
     const cleaned = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
     if (!cleaned.length) return Promise.resolve();
 
     return ensure(cleaned)
-      .then(() => updateObservationPhotoSlots(root))
+      .then(() => updateObservationPhotoSlots(root, cleaned))
       .catch((err) => console.warn("Could not fetch observation thumbnails:", err));
   }
 
   function observeObservationThumbnails(root = document) {
-    const slots = Array.from(root.querySelectorAll("[data-obs-photo-slot]")).filter((slot) => {
-      const id = String(slot.dataset.obsId || "");
-      const obs = (window.GridWildRecentINat?.getRecentObservations?.() || []).find(
-        (o) => String(o.id) === id
-      );
-      return id && !getObservationPhotoUrl(obs);
-    });
+    if (navigator.onLine === false) return;
+    // Only placeholders lack photos. No history lookup is needed per tile.
+    const slots = Array.from(root.querySelectorAll(".gw-observation-gallery-placeholder"));
 
     if (!slots.length) return;
 
@@ -1283,14 +1307,20 @@
     );
 
     slots.forEach((slot) => observer.observe(slot));
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      queued.clear();
+    };
   }
 
   function openObservationGallery() {
     injectINatAccountStyles();
 
-    const obs = window.GridWildTripFinds?.recent() || window.GridWildRecentINat?.getRecentObservations?.() || [];
+    const pageSize = 48;
+    const first = recentPage(0, pageSize);
 
-    if (!obs.length) {
+    if (!first.total) {
       alert("No cached recent observations are available yet.");
       return;
     }
@@ -1309,38 +1339,73 @@
             Observation Gallery
           </div>
           <div class="gw-observation-gallery-subtitle">
-            ${formatNum(obs.length)} cached observations from ${escapeHtmlLocal(window.__gwUser?.username || "this user")}.
+            ${formatNum(first.total)} recent observations on this device
           </div>
         </div>
         <button class="gw-obs-btn" id="gwObservationGalleryCloseBtn" type="button">Close</button>
       </div>
 
-      <div class="gw-observation-gallery-grid">
-        ${obs
-          .map((o) => {
-            return `
-            <button class="gw-observation-gallery-tile" type="button" data-obs-id="${escapeHtmlLocal(o.id)}">
-              ${renderObservationPhotoSlot(o, "gallery")}
-              <span class="gw-observation-gallery-meta">
-                <span class="gw-observation-gallery-name">${escapeHtmlLocal(getObservationDisplayName(o))}</span>
-                <span class="gw-observation-gallery-date">${escapeHtmlLocal(o.observed_on || "unknown date")}</span>
-              </span>
-            </button>
-          `;
-          })
-          .join("")}
+      <div class="gw-observation-gallery-grid"></div>
+      <div class="gw-observation-gallery-nav">
+        <button class="gw-obs-btn" type="button" data-prev aria-label="Previous page">‹</button>
+        <select aria-label="Observation range"></select>
+        <button class="gw-obs-btn" type="button" data-next aria-label="Next page">›</button>
+        <button class="gw-obs-btn gw-observation-gallery-floating-close" id="gwObservationGalleryFloatingCloseBtn" type="button">Close</button>
       </div>
-
-      <button class="gw-obs-btn gw-observation-gallery-floating-close" id="gwObservationGalleryFloatingCloseBtn" type="button">
-        Close
-      </button>
     </div>
   `;
 
     document.body.appendChild(modal);
 
-    const close = () => modal.remove();
+    const grid = modal.querySelector(".gw-observation-gallery-grid");
+    const ranges = modal.querySelector("select");
+    const prev = modal.querySelector("[data-prev]");
+    const next = modal.querySelector("[data-next]");
+    const pages = Math.ceil(first.total / pageSize);
+    for (let i = 0; i < pages; i++) {
+      const from = i * pageSize;
+      ranges.add(new window.Option(`${formatNum(from + 1)}–${formatNum(Math.min(from + pageSize, first.total))}`, i));
+    }
+    for (const el of [prev, next, ranges]) el.hidden = pages === 1;
+    let disconnect, visible;
+    const listeners = new AbortController();
+    const identity = () => {
+      const cache = window.GridWildRecentINat?.getCache?.();
+      return JSON.stringify([cache?.player_id, cache?.inat_id, cache?.username]);
+    };
+    const owner = identity();
+    const close = () => {
+      listeners.abort();
+      disconnect?.();
+      modal.remove();
+    };
+    for (const name of ["gwINatDisconnected", "gwAccountChanged"])
+      window.addEventListener(name, close, { signal: listeners.signal });
+    for (const name of ["gwRecentINatUpdated", "gwINatAuthChanged"])
+      window.addEventListener(name, () => {
+        if (identity() !== owner) close();
+      }, { signal: listeners.signal });
 
+    function show(page, result = recentPage(page * pageSize, pageSize)) {
+      disconnect?.();
+      ranges.selectedIndex = page;
+      prev.disabled = !page;
+      next.disabled = page === pages - 1;
+      visible = result.items;
+      grid.innerHTML = visible.map(o => `
+        <button class="gw-observation-gallery-tile" type="button" data-obs-id="${escapeHtmlLocal(o.id)}">
+          ${renderObservationPhotoSlot(o, "gallery")}
+          <span class="gw-observation-gallery-meta">
+            <span class="gw-observation-gallery-name">${escapeHtmlLocal(getObservationDisplayName(o))}</span>
+            <span class="gw-observation-gallery-date">${escapeHtmlLocal(o.observed_on || "unknown date")}</span>
+          </span>
+        </button>`).join("");
+      modal.querySelector(".gw-obs-editor").scrollTop = 0;
+      disconnect = observeObservationThumbnails(modal);
+    }
+    prev.onclick = () => show(ranges.selectedIndex - 1);
+    next.onclick = () => show(ranges.selectedIndex + 1);
+    ranges.onchange = () => show(ranges.selectedIndex);
     modal.querySelector("#gwObservationGalleryCloseBtn").onclick = close;
     modal.querySelector("#gwObservationGalleryFloatingCloseBtn").onclick = close;
     modal.addEventListener("click", (evt) => {
@@ -1351,19 +1416,17 @@
       if (evt.key === "Escape") close();
     });
 
-    modal.querySelectorAll(".gw-observation-gallery-tile").forEach((tile) => {
-      tile.addEventListener("click", (evt) => {
-        evt.preventDefault();
-        const latestObs = window.GridWildRecentINat?.getRecentObservations?.() || obs;
-        const selected = latestObs.find((o) => String(o.id) === String(tile.dataset.obsId));
-        if (selected) openObservationDetails(selected);
-      });
-    });
-
-    observeObservationThumbnails(modal);
+    grid.onclick = (evt) => {
+      const id = evt.target.closest(".gw-observation-gallery-tile")?.dataset.obsId;
+      if (!id) return;
+      const selected = window.GridWildRecentINat?.getRecentByIds?.([id])[0] ||
+        visible.find(o => String(o.id) === id);
+      if (selected) openObservationDetails(selected, listeners.signal);
+    };
+    show(0, first);
   }
 
-  function openObservationDetails(obs) {
+  function openObservationDetails(obs, gallery) {
     injectINatAccountStyles();
 
     const photo = getObservationPhotoUrl(obs);
@@ -1412,7 +1475,11 @@
 
     document.body.appendChild(modal);
 
-    const close = () => modal.remove();
+    const close = () => {
+      gallery.removeEventListener("abort", close);
+      modal.remove();
+    };
+    gallery.addEventListener("abort", close, { once: true });
 
     modal.querySelector("#gwObservationDetailsCloseBtn").onclick = close;
     modal.querySelector("#gwObservationDetailsDoneBtn").onclick = close;
@@ -1434,69 +1501,80 @@
   `;
   }
 
+  let atlasProgress = null;
+  function renderAtlasStatus() {
+    const label = document.getElementById("gwAtlasStatus");
+    if (!label) return;
+    const cache = window.GridWildRecentINat?.getCache?.() || {};
+    const {busy, gettingHistory, error} = window.GridWildINatSync?.state() || {};
+    const btn = document.getElementById("gwRefreshRecentINatBtn");
+    const more = document.getElementById("gwGetMoreRecentINatBtn");
+    const offline = navigator.onLine === false;
+    if (btn) {
+      btn.textContent = busy ? "Syncing…" : "Sync now";
+      btn.disabled = offline || !!busy || gettingHistory;
+    }
+    if (more) {
+      more.textContent = gettingHistory ? "Getting history…" : "Get more observations";
+      more.disabled = offline || !!busy || gettingHistory;
+    }
+    const count = cache.atlas_count ?? cache.observations?.length ?? 0;
+    const time = cache.refreshed_at && new Date(cache.refreshed_at).toLocaleString(undefined, {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
+    });
+    const status = offline ? "Offline" : error || (cache.deletionLimit ? "Some deletions may be missing" :
+      cache.continuation ? "More updates pending" :
+      time ? "Synced " + time : "Syncs hourly while open");
+    const hint = count > cache.observations?.length ? " · Map all saved sightings in Layer Controls → Me" : "";
+    label.textContent = atlasProgress?.message ||
+      `Personal Atlas · ${formatNum(count)} saved · ${status}${hint}`;
+  }
+
   function bindRecentINatButton() {
     const btn = document.getElementById("gwRefreshRecentINatBtn");
     const moreBtn = document.getElementById("gwGetMoreRecentINatBtn");
     if (!btn && !moreBtn) return;
 
-    const setBusy = (isBusy, activeBtn, activeText) => {
-      [btn, moreBtn].forEach((control) => {
-        if (control) control.disabled = isBusy;
-      });
-
-      if (isBusy && activeBtn) {
-        activeBtn.textContent = activeText;
-        return;
-      }
-
-      if (btn) btn.textContent = "Refresh Recent Observations";
-      if (moreBtn) moreBtn.textContent = "Get more observations";
-    };
+    renderAtlasStatus();
 
     if (btn)
       btn.onclick = async () => {
-        if (!window.GridWildRecentINat) {
-          alert("Recent iNaturalist sync is not loaded.");
-          return;
-        }
-
-        setBusy(true, btn, "Downloading...");
-
         try {
-          await window.GridWildRecentINat.refreshRecentObservations();
-
+          const cache = await window.GridWildINatSync.sync();
+          showObservationCacheToast(cache?.continuation ? "History saved. Tap Sync now to continue." :
+            cache?.deletionLimit ? "Sync finished. Some older deletions may be missing." : "Recent changes synced");
           renderFogProgress();
           renderRecentINatList();
         } catch (err) {
           console.warn("Recent iNat refresh failed:", err);
-          alert(`Could not refresh recent observations: ${err.message}`);
+          showObservationCacheToast(err.message || "Sync paused. Try again.");
         } finally {
-          setBusy(false);
+          renderAtlasStatus();
         }
       };
 
     if (moreBtn)
       moreBtn.onclick = async () => {
         if (!window.GridWildRecentINat?.getMoreObservations) {
-          alert("Observation cache expansion is not loaded.");
+          showObservationCacheToast("Observation history is still loading.");
           return;
         }
 
-        setBusy(true, moreBtn, "Downloading more...");
-
         try {
-          const result = await window.GridWildRecentINat.getMoreObservations();
+          const result = await window.GridWildINatSync.history();
+          if (!result) return;
 
           renderFogProgress();
           renderRecentINatList();
           showObservationCacheToast(
-            `Cache updated: ${formatNum(result?.added || 0)} new observations added.`
+            result.complete && !result.added ? "No older observations found" :
+              `${formatNum(result.added)} observations added to your atlas`
           );
         } catch (err) {
           console.warn("More iNat observations failed:", err);
-          alert(`Could not get more observations: ${err.message}`);
+          showObservationCacheToast(err.message || "Could not load older observations.");
         } finally {
-          setBusy(false);
+          renderAtlasStatus();
         }
       };
   }
@@ -1533,19 +1611,26 @@
   }
 
   function updateRecentINatProgressUI(detail) {
+    if (detail.context === "atlas") {
+      atlasProgress = detail.status === "done" ? null : detail;
+      renderAtlasStatus();
+    } else if (atlasProgress) return;
     const wrap = document.getElementById("gwRecentINatProgress");
     const bar = document.getElementById("gwRecentINatProgressBar");
     const text = document.getElementById("gwRecentINatProgressText");
 
     if (!wrap || !bar || !text) return;
 
-    wrap.style.display = detail.status === "done" ? "none" : "block";
+    wrap.style.visibility = detail.status === "done" ? "hidden" : "visible";
+    text.hidden = detail.context === "atlas" || detail.status === "done";
 
     const pct = Number.isFinite(Number(detail.pct))
       ? Math.max(0, Math.min(100, Number(detail.pct)))
       : Math.min(95, (Number(detail.page || 0) / 10) * 100);
 
     bar.style.width = `${pct}%`;
+    bar.parentElement.setAttribute("aria-valuenow", Math.round(pct));
+    if (detail.context === "atlas") return;
 
     const duplicateText = detail.duplicates ? ` · cached ${detail.duplicates}` : "";
 
@@ -1944,7 +2029,7 @@
           ${layerToggle("toggleNicheSparkles", "Niche Sparkle", "Adds occasional glints to suggest squares worth exploring for local niches. Zoom in to see them.")}
           ${layerToggle("toggleSeasonality", "Seasonality", "Filters observations to this month, the month before and the month after, across all years. Turn it off to see the full year.")}
           ${layerToggle("togglePyritePool", "Pyrite pool", "Adds extra iNaturalist observations saved in the Pyrite pool on this device to the heat map. If the pool is empty, the map stays the same.")}
-          ${layerToggle("toggleMeFilter", "Me", "Shows heat from your recent iNaturalist observations saved on this device. If the map looks empty, refresh your recent observations in Me.")}
+          ${layerToggle("toggleMeFilter", "Me", "Shows heat from all iNaturalist observations saved in your Personal Atlas on this device. In Me, use Sync now for changes or Get more observations for older sightings.")}
           ${layerToggle("toggleHaptics", "Haptic enabled", "Gives a short vibration for certain map actions on phones that support it. Turn it off to stop the vibrations.", true)}
           ${layerToggle("toggleMetricUnits", "Metric", "Displays distances in meters and kilometers instead of feet and miles. Grid squares and quest targets stay the same size.")}
           ${layerToggle("toggleGpsCircle", "Show GPS circle", "Draws a circle around your position to show estimated GPS accuracy. A larger circle means your location is less certain.")}
@@ -2115,7 +2200,8 @@
       if (card) card.hidden = !linked?.id;
     }
     const recentActions = document.getElementById("gwRecentINatActions");
-    if (recentActions) recentActions.style.display = linked?.id ? "grid" : "none";
+    if (recentActions) recentActions.style.display = linked?.id ||
+      window.GridWildRecentINat?.getCache?.().inat_id ? "grid" : "none";
     if (!linked?.id) {
       if (progressEl) progressEl.textContent = "";
       if (extraEl) extraEl.textContent = "";

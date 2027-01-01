@@ -47,6 +47,9 @@ module.exports = async function checkProgress(page) {
     if (toggle) toggle.checked = true;
     window.GridWildSurveyLayer.render();
     await window.GridWildRecentINat.ready();
+    // The simulator boots a guest. A linked iNat history also requires a
+    // signed-in GridWild player to select that player's local atlas.
+    window.GridWildAPI.getSessionToken = () => "survey-test-session";
     const auth = window.GridWildINatAuth;
     auth.getUser = () => ({ id: 31, login: "walker" });
     auth.getUsername = () => "walker";
@@ -112,6 +115,51 @@ module.exports = async function checkProgress(page) {
   assert.ok(
     stored.some((obs) => !obs.photo_url && obs.hasPhoto && obs.surveyOrder === "Lepidoptera")
   );
+  // Simulate the same user's next download. Two more matches were saved
+  // outside Recent. The private coordinate from the last check is not stored.
+  await page.evaluate(async () => {
+    const cache = window.GridWildRecentINat.getCache();
+    const { ix, iy } = window.GridWildGrid.latLngToCell(window.map.getCenter());
+    window.reviseSurveyHistory = async (order) => {
+      const rows = [1, 2].map((x) => {
+        const { sw, ne } = window.GridWildGrid.cellBounds(ix + x, iy + 1);
+        return {
+          id: String(70 + x), acc: 20, hp: true, d: "2025-01-01",
+          icon: "Insecta", ord: order, lat: (sw.lat + ne.lat) / 2, lng: (sw.lng + ne.lng) / 2
+        };
+      });
+      const result = await window.GridWildObservationStore.updateAtlas(
+        [cache.player_id, cache.inat_id], {
+          rows, removed: [], guard() {},
+          update: (prev, _, count) => ({ meta: { ...prev, atlas_count: count } })
+        }
+      );
+      Object.assign(cache, result.meta);
+      window.dispatchEvent(new Event("gwRecentINatUpdated"));
+    };
+    await window.reviseSurveyHistory("Lepidoptera");
+  });
+  await card.filter({ hasText: "Includes 2 older Atlas observations" }).waitFor();
+  assert.match(await card.innerText(), /4 of 6 squares · 124 matching observations/);
+  assert.deepEqual(await page.evaluate(() => window.calls), calls);
+  await page.evaluate(() => window.reviseSurveyHistory("Diptera"));
+  await card.filter({ hasText: "2 of 6 squares" }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /older Atlas observations/);
+  await page.evaluate(() => window.reviseSurveyHistory("Lepidoptera"));
+  await card.filter({ hasText: "Includes 2 older Atlas observations" }).waitFor();
+  // A different revision must not mix old and new snapshots. Retry must
+  // restore the full local result without running another iNaturalist check.
+  await page.evaluate(() => {
+    window.GridWildRecentINat.getCache().atlas_revision--;
+    window.dispatchEvent(new Event("gwRecentINatUpdated"));
+  });
+  await card.filter({ hasText: "Partial history" }).waitFor();
+  assert.match(await card.innerText(), /2 of 6 squares/);
+  await page.evaluate(() => { window.GridWildRecentINat.getCache().atlas_revision++; });
+  await card.locator("[data-retry-atlas]").tap();
+  await card.filter({ hasText: "4 of 6 squares" }).waitFor();
+  assert.equal(await card.locator("[data-retry-atlas]").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.calls), calls);
   await card.getByText("Paths · 1").tap();
   await card.getByText("Meadow trail").waitFor();
   await card.getByText("Stations · 1 of 1 sampled").tap();
@@ -125,6 +173,9 @@ module.exports = async function checkProgress(page) {
     await page.screenshot({ path: process.env.GW_PROGRESS_SCREENSHOT });
   await card.locator("[data-highlight]").tap();
   await page.locator(".gw-survey-sampled canvas").first().waitFor({ state: "attached" });
+  assert.equal(await page.evaluate(() =>
+    window.GridWildSurveyProgress.inView({ minIx: -4e6, maxIx: 4e6, minIy: -4e6, maxIy: 4e6 })
+      .length), 4);
   await page.tap("#gwSurveyInfoClose");
   await page.evaluate(() => document.getElementById("gwHudViewSwitch").click());
   await page.waitForSelector('#gwHereImmersiveViewport [data-layer="survey-coverage"]', {
@@ -153,6 +204,6 @@ module.exports = async function checkProgress(page) {
   });
   assert.match(await card.innerText(), /Link iNaturalist/);
   console.log(
-    "Personal survey list, history paging, thumbnail eviction, privacy, 2D and 3D highlights passed."
+    "Personal surveys, history paging, Atlas corrections and retry, privacy, 2D and 3D highlights passed."
   );
 };

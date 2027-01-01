@@ -12,7 +12,8 @@
       .map((lesson) => {
         const local = lesson.pair.genera.map((g) => area.byGenus.get(g)).filter(Boolean);
         const status = courses.status(lesson, done);
-        const goal = local.some((e) => goals[e.genus] && !area.seen.has(e.genus));
+        const goal = !area.history?.unavailable &&
+          local.some((e) => goals[e.genus] && !area.seen.has(e.genus));
         const season = Math.max(
           0,
           ...local.map((e) => (e.when === area.month ? 2 : e.when === area.next ? 1 : 0))
@@ -49,7 +50,7 @@
             : ` · ${e.months[e.when].toLocaleString()} in ${new Date(2000, e.when, 1).toLocaleString("en-US", { month: "short" })}`;
         const personal = area.seen.has(e.genus)
           ? " · seen by you"
-          : progress.goals[e.genus]
+          : !area.history?.unavailable && progress.goals[e.genus]
             ? " · field goal"
             : "";
         return `<small><i>${e.genus}</i> · ${e.count.toLocaleString()} ${e.count === 1 ? "record" : "records"}${timing}${personal}</small>`;
@@ -75,33 +76,40 @@
     return `<div class="gw-study-line"><span>${status === "New" ? "New lesson" : status === "Review" ? "Studied" : "✓ Mastered"} · 3 questions</span>${action(lesson, status, esc)}</div>`;
   }
 
-  function fieldRows(lesson, sightings, goals, month, mastered) {
+  function fieldRows(lesson, history, goals, month, mastered) {
+    const available = history && !history.unavailable;
     return lesson.pair.genera
       .map((genus) => {
-        const seen = sightings.has(genus);
+        const item = available && history.byGenus.get(genus);
         const saved = !!goals[genus];
-        const label = seen
-          ? sightings.get(genus)
-            ? "Seen in " + month
-            : "Seen · no " + month + " record"
-          : "No saved sighting";
+        let label = available ? " · No saved sighting" : "";
+        if (item) {
+          const inMonth = item.months[month.index];
+          const summary = item.count.toLocaleString() + (item.count === 1 ? " sighting" : " sightings");
+          const seasonal = !item.last ? "Date unknown" : inMonth
+            ? inMonth.toLocaleString() + " in " + month.name
+            : "No " + month.name + " record";
+          label = " · " + summary + " · " + seasonal;
+        }
         return `<div class="gw-field-sighting">
-        <span><i>${genus}</i> · ${label}</span>
-        ${mastered && !seen ? `<button type="button" data-gw-goal="${genus}" data-lesson="${lesson.id}" aria-pressed="${saved}" aria-label="${saved ? "Remove field goal for" : "Find in the field ·"} ${genus}">${saved ? "✓ Goal saved" : "Find in the field"}</button>` : ""}
+        <span><i>${genus}</i>${label}</span>
+        ${mastered && available && !item ? `<button type="button" data-gw-goal="${genus}" data-lesson="${lesson.id}" aria-pressed="${saved}" aria-label="${saved ? "Remove field goal for" : "Find in the field ·"} ${genus}">${saved ? "✓ Goal saved" : "Find in the field"}</button>` : ""}
       </div>`;
       })
       .join("");
   }
 
-  function savedGoals(goals, sightings, esc) {
+  function savedGoals(goals, history, esc) {
     const list = Object.entries(goals)
       .map(([genus, id]) => {
         const lesson = lessons.find((l) => l.id === id && l.pair.genera.includes(genus));
         if (!lesson) return "";
-        const found = sightings.has(genus);
+        const available = history && !history.unavailable;
+        const found = available && history.byGenus.get(genus);
         return `<div class="gw-saved-goal">
-        <div><b>${found ? "✓ Found" : "Find"} · <i>${genus}</i></b>
-          <small>${esc(lesson.title)}</small></div>
+        <div><b>${found ? "✓ Found" : available ? "Find" : "Goal"} · <i>${genus}</i></b>
+          <small>${esc(lesson.title)}</small>
+          ${found?.last ? `<small>Last seen ${esc(found.last)}</small>` : ""}</div>
         <button type="button" data-gw-pair="${id}">Compare</button>
         <button type="button" data-gw-goal="${genus}" data-lesson="${id}" aria-label="Remove field goal for ${genus}">Remove</button>
       </div>`;

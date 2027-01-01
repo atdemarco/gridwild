@@ -1,8 +1,20 @@
-# GridWild for Android · Native 7E
+# GridWild for Android · Personal Atlas
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.7.12. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.8.0. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
+
+## Personal Atlas field check
+
+1. Install the update over 0.7.12. Keep the app's storage intact. On Wi-Fi,
+   open **Me** and check the linked iNaturalist username, saved count and
+   progress. Use **Sync now** for changes and **Get more observations** for
+   earlier history. Each device keeps its own Atlas.
+2. Open the gallery and try the range selector. In **Activity**, choose a
+   month, show it on the map and compare the same area in 2D and 3D.
+3. With the phone offline, close and reopen the app. Check an older sighting
+   in Activity, the Achievement Codex and a downloaded survey. Verify that
+   private drafts remain separate. See [Personal Atlas](../docs/personal-atlas.md).
 
 ## Short walk field check
 

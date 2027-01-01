@@ -38,15 +38,20 @@
       .slice(0, 100);
   }
 
-  function getObservations({ coverage = false } = {}) {
+  function getObservations({ coverage = false, compact = false } = {}) {
     const who = owner(),
       merged = new Map();
     const recent = window.GridWildRecentINat;
+    // Patch and Path queries only need point locations and small labels.
+    // Evidence and survey consumers still receive expanded observation objects.
+    const recentRows = () =>
+      (coverage && compact && recent?.getCache?.()?.observations) ||
+      recent?.getRecentObservations?.() || [];
     for (const obs of window.GridWildFieldSync?.records() || []) merged.set(String(obs.id), obs);
     // The recent store also validates the player for offline use without a live token.
     if (!who.playerId || !who.inatId) {
       if (!coverage) return [];
-      for (const obs of recent?.getRecentObservations?.() || []) merged.set(String(obs.id), obs);
+      for (const obs of recentRows()) merged.set(String(obs.id), obs);
       return [...merged.values()];
     }
     for (const draft of uploadedDrafts(who, coverage)) {
@@ -70,7 +75,7 @@
       who.login &&
       String(recent?.getCache?.()?.username || "").toLowerCase() === who.login.toLowerCase()
     ) {
-      for (const obs of recent.getRecentObservations?.() || []) merged.set(String(obs.id), obs);
+      for (const obs of recentRows()) merged.set(String(obs.id), obs);
     }
     if (cacheOwner === key(who)) for (const [id, obs] of observations) merged.set(id, obs);
     return [...merged.values()];

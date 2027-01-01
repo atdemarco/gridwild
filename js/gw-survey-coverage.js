@@ -6,12 +6,13 @@
   const rules = node ? require("./gw-survey-rules") : globalThis.GridWildSurveyRules;
   const grid = node ? require("./gw-survey-grid") : globalThis.GridWildSurveyGrid;
 
-  function indexHistory(records, localOnly = false) {
+  function indexHistory(records, localOnly = false, precise = null) {
     const byId = new Map();
     for (const obs of records) {
       if (!obs?.id || obs.evidencePending || obs.source === "draft") continue;
       if ((obs.source === "local_photo") !== localOnly) continue;
       byId.set(String(obs.id), obs);
+      precise?.add(Number(obs.id));
     }
     const cells = new Map();
     for (const obs of byId.values()) {
@@ -38,7 +39,7 @@
     if (!rules.dateMatches(filter, obs.observedDate || obs.observed_on)) return false;
     const taxon = {
       name: obs.taxonName || obs.scientific_name,
-      id: obs.taxonId,
+      id: obs.taxonId ?? obs.taxon_id,
       iconic_taxon_name: obs.iconic_taxon_name,
       ancestor_ids: obs.ancestorIds,
       ancestors: obs.ancestors
@@ -51,9 +52,14 @@
     return (obs.hasPhoto || obs.photo_square_url || obs.photo_url) ? true : null;
   }
 
-  function walkCoverage(surveys, history, ids, start) {
+  function walkCoverage(surveys, history, ids, start, archive = null) {
     const trip = new Set(ids.map(String));
-    const visited = [...history].filter(([, rows]) => rows.some(o => trip.has(String(o.id))));
+    const keys = new Set(archive?.tripKeys);
+    for (const [key, rows] of history)
+      if (rows.some(o => trip.has(String(o.id)))) keys.add(key);
+    const visited = [...keys].map(key => [
+      key, [...(history.get(key) || []), ...(archive?.get(key) || [])]
+    ]);
     const confirmed = new Set(), prior = new Set();
     if (visited.length) for (const survey of surveys) {
       const filter = rules.validate(survey);
@@ -74,12 +80,12 @@
     return { sampled: confirmed.size, added: [...confirmed].filter(key => !prior.has(key)).length };
   }
 
-  function compute(survey, history, detail = true, photos = null) {
+  function compute(survey, history, detail = true, photos = null, archive = null) {
     const filter = rules.validate(survey);
     const g = survey.geometries;
     const groups = { assets: [], paths: [], denseZones: [] };
     const counts = new Map();
-    let missing = 0;
+    let missing = 0, archived = 0;
     function matches(records, confirmed) {
       let n = 0;
       for (const obs of records) {
@@ -90,7 +96,12 @@
       return n;
     }
     function at(key) {
-      if (!counts.has(key)) counts.set(key, matches(history.get(key) || [], true));
+      if (!counts.has(key)) {
+        const older = archive?.get(key);
+        const n = older ? matches(older, true) : 0;
+        archived += n;
+        counts.set(key, n + matches(history.get(key) || [], true));
+      }
       return counts.get(key);
     }
     const { eligible } = grid.prepare(g, (group, index, footprint) => {
@@ -133,6 +144,7 @@
       if (count) hits.push([x, y]);
     }
     const summary = { total: eligible.size, observations, sampled, missing };
+    if (archived) summary.archived = archived;
     if (drafts) Object.assign(summary, { drafts, possible: possible.size });
     if (!detail) return summary;
     // Bound the preview independently of the survey's geographic extent.
@@ -152,23 +164,43 @@
     return { ...summary, groups, hits, bounds, raster: { pixels, w, h, stride } };
   }
 
+  async function prepareHistory(data) {
+    const precise = data.atlas ? new Set() : null;
+    const history = indexHistory(data.records, false, precise);
+    const photos = data.photos?.length ? indexHistory(data.photos, true) : null;
+    if (!data.atlas) return { history, photos, partial: data.partial };
+    try {
+      importScripts("gw-personal-atlas.js", "gw-observation-store.js", "gw-survey-atlas.js");
+      const archive = await globalThis.GridWildSurveyAtlas.read(data.atlas, precise, data.walk?.ids);
+      return { history, photos, archive };
+    } catch {
+      // A stale snapshot or interrupted read must never imply a first visit.
+      return { history, photos, partial: true };
+    }
+  }
+
   if (node) module.exports = { compute, indexHistory, walkCoverage };
   else {
-    let history, photos;
-    globalThis.onmessage = ({ data }) => {
-      if (data.records) {
-        history = indexHistory(data.records);
-        photos = data.photos?.length ? indexHistory(data.photos, true) : null;
-        return;
-      }
+    let ready;
+    globalThis.onmessage = async ({ data }) => {
       const { id, survey, detail } = data;
       try {
+        // Simultaneous list, detail and HUD requests share one snapshot.
+        if (data.records) ready = prepareHistory(data);
+        const { history, photos, archive, partial } = await ready;
         if (data.walk) {
           const { surveys, ids, start } = data.walk;
-          globalThis.postMessage({ id, result: walkCoverage(surveys, history, ids, start) });
+          const result = walkCoverage(surveys, history, ids, start, archive);
+          if (partial) {
+            result.partial = true;
+            delete result.added;
+          }
+          globalThis.postMessage({ id, result });
           return;
         }
-        const result = compute(survey, history, detail, photos);
+        if (!survey) return;
+        const result = compute(survey, history, detail, photos, archive);
+        if (partial) result.partial = true;
         globalThis.postMessage({ id, result }, detail ? [result.raster.pixels.buffer] : []);
       } catch (err) {
         globalThis.postMessage({

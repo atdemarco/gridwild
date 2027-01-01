@@ -8,6 +8,7 @@ const files = new Set([
   "/index.html",
   "/manifest.webmanifest",
   "/assets/gridwild-icon.svg",
+  "/assets/gw-activity-hills.svg",
   "/favicon.ico"
 ]);
 for (const match of html.matchAll(/(?:src|href)="((?:js|css|vendor)\/[^"#]+)"/g))

@@ -374,6 +374,9 @@
       .gw-month i { width: 70%; margin: 0 auto; border-radius: 3px 3px 0 0; }
       .gw-season-foot, .gw-codex-personal { font-size: 12px; color: #d6c9ad; }
       .gw-codex-personal { margin-top: 8px; color: #c0dca3; }
+      .gw-atlas-sightings { margin: 10px 0; padding: 9px 12px; border: 1px solid #b2d99247; border-radius: 12px; background: #a5cf8b0d; }
+      .gw-atlas-sightings summary { cursor: pointer; color: #c0dca3; font-size: 14px; font-weight: bold; }
+      .gw-atlas-sightings summary small { display: block; margin-top: 4px; color: #eee2c9; font-size: 12px; font-weight: normal; }
       .gw-local-share { margin-top: 7px; font-size: 13px; }
       .gw-local-share strong { color: var(--gold); }
       .gw-local-toggle { display: flex; gap: 6px; align-items: center; min-height: 42px; font-weight: bold; color: var(--gold); cursor: pointer; }
@@ -487,7 +490,7 @@
 
   const monthNames = "January February March April May June July August September October November December".split(" ");
 
-  function renderSeason(genus, months, count, local) {
+  function renderSeason(genus, months, count, local, personal = false) {
     const filter = local && window.GridWildSeasonalityFilter;
     const included = filter?.isActive?.() ? filter.activeMonthIndexes() : null;
     const visible = months.map((value, i) => included && !included.includes(i) ? null : value);
@@ -495,8 +498,8 @@
     const total = visible.reduce((sum, n) => sum + (n || 0), 0);
     if (!max && !count) return "";
     const peaks = visible.flatMap((n, i) => n === max ? [monthNames[i]] : []);
-    const prefix = local ? "Selected area" : "US · iNaturalist";
-    const records = local ? "mapped record" : "research-grade record";
+    const prefix = personal ? "All places" : local ? "Selected area" : "US · iNaturalist";
+    const records = personal ? "saved sighting" : local ? "mapped record" : "research-grade record";
     const summary = max && peaks.length === 1
       ? `Most in ${peaks[0]} (${max.toLocaleString()})`
       : "Tap a month for counts";
@@ -508,7 +511,7 @@
       return `<button type="button" class="gw-month" aria-label="${label}" title="${label}" ${value == null ? "disabled" : ""}>
         <span><i style="height:${height}%;background:${color}"></i></span>${monthNames[i][0]}</button>`;
     });
-    return `<section class="gw-codex-season" aria-label="${esc(genus)} observations by month">
+    return `<section class="gw-codex-season" aria-label="${personal ? "Your saved " : ""}${esc(genus)} observations by month">
       <div class="gw-season-heading"><strong>${esc(genus)} · ${prefix}</strong>
         ${max ? `<output aria-live="polite">${summary}</output>` : ""}</div>
       ${max ? `<div class="gw-months">${cells.join("")}</div>` : ""}
@@ -516,11 +519,23 @@
     </section>`;
   }
 
-  function localContext(rows) {
-    const recent = window.GridWildRecentINat?.getRecentObservations?.() || [];
+  function localContext(rows, history = window.GridWildAtlasHistory.peek()) {
     const local = window.GridWildGenusLocal;
-    const seen = local?.history(recent) || new Map();
-    return rows && local ? local.analyze(rows, GENERA, seen) : { seen };
+    const { seen } = history;
+    const area = rows && local ? local.analyze(rows, GENERA, seen) : { seen };
+    return { ...area, history };
+  }
+
+  function personalNotes(genus, item) {
+    const dates = item.first === item.last
+      ? (item.first || "Date unavailable")
+      : `First ${item.first} · Latest ${item.last}`;
+    return `<details class="gw-atlas-sightings">
+      <summary>Your Atlas · ${item.count.toLocaleString()} ${item.count === 1 ? "sighting" : "sightings"}
+        <small>${dates}</small></summary>
+      ${renderSeason(genus, item.months, item.count, false, true)}
+      <div class="gw-season-foot">All years on this device. Your iNaturalist history may be incomplete.</div>
+    </details>`;
   }
 
   function share(n, total) {
@@ -551,22 +566,26 @@
     return `<div class="gw-codex-section-title">${personal ? "Undiscovered nearby" : "Explore nearby"}</div>
       <div class="gw-season-foot">${personal
         ? "Compared with your iNaturalist sightings saved on this device, from anywhere. Your history may be incomplete."
-        : "Save your iNaturalist sightings on this device to compare discoveries."}</div>
+        : area.history?.unavailable ? "Your Personal Atlas is unavailable. Showing local genera." : "Save your iNaturalist sightings on this device to compare discoveries."}</div>
       ${items.slice(0, limit).map(e => suggestion(e, area)).join("")}
       ${items.length > limit ? '<button type="button" class="gw-nearby-more" data-gw-more>Discover nearby ›</button>' : ""}`;
   }
 
   function localNotes(rec, area, preview) {
     if (rec.ambiguous || rec.genus === "Unknown") return "";
-    const date = area.seen.get(rec.genus);
+    const item = area.history?.byGenus.get(rec.genus);
     const entry = area.byGenus?.get(rec.genus);
     let html = "";
     if (entry) {
       html += renderSeason(rec.genus, entry.months, entry.count, true);
       html += `<div class="gw-local-share">${preview ? esc(preview) + " · " : ""}<strong>${share(entry.count, area.total)}</strong> of ${area.total.toLocaleString()} mapped records in view</div>`;
-      if (entry.when != null) html += `<div class="gw-codex-personal">${timing(entry, area)}</div>`;
+      if (entry.when != null) {
+        const gap = item && !item.months[entry.when]
+          ? ` · No saved ${monthNames[entry.when]} sighting yet` : "";
+        html += `<div class="gw-codex-personal">${timing(entry, area)}${gap}</div>`;
+      }
     }
-    if (date) html += `<div class="gw-codex-personal">Your latest saved ${esc(rec.genus)} sighting · ${date}</div>`;
+    if (item) html += personalNotes(rec.genus, item);
     return html;
   }
 
@@ -590,7 +609,7 @@
       ${window.GridWildFieldLearning?.nearby(area,esc) || ""}
       ${area.entries.length ? `${personal ? `<label class="gw-local-toggle"><input type="checkbox" data-gw-unseen ${onlyUnseen ? "checked" : ""}> Undiscovered nearby (${area.unseen.length})</label>
         <div class="gw-season-foot">Compared with iNaturalist sightings saved on this device, from anywhere. Your history may be incomplete.</div>`
-        : '<p>Save your iNaturalist sightings on this device to compare discoveries.</p>'}
+        : area.history?.unavailable ? '<p>Your Personal Atlas is unavailable. Showing all local genera.</p>' : '<p>Save your iNaturalist sightings on this device to compare discoveries.</p>'}
         ${groups || "<p>All listed genera appear in your saved sightings.</p>"}
         ${items.length > limit ? `<button type="button" class="gw-nearby-more" data-gw-more>Show more (${items.length - limit} more)</button>` : ""}`
         : "<p>No genus-level matches here. Try a wider selection.</p>"}
@@ -692,8 +711,10 @@
     injectStyles();
     const local = opts.rows && window.GridWildGenusLocal;
     const loading = loadGenusCodex().catch(err => console.warn("GridWild Genus Codex unavailable", err));
-    await Promise.all([loading, local && local.ready(), window.GridWildRecentINat?.ready?.()]);
-    const area = localContext(opts.rows);
+    await Promise.all([loading, local && local.ready()]);
+    const history = await window.GridWildAtlasHistory.read();
+    if (opts.current && !opts.current()) return;
+    const area = localContext(opts.rows, history);
     const unresolved = !opts.discover && area.labels?.get(genusName) === "" ? genusName : "";
     const root = document.createElement("div");
     root.className = "gw-codex-backdrop";
@@ -737,15 +758,26 @@
 
     function close() {
       window.removeEventListener("gwRecentINatUpdated", refreshHistory);
+      window.removeEventListener("gwINatAuthChanged", refreshHistory);
+      window.removeEventListener("gwAccountChanged", close);
+      window.removeEventListener("gwINatDisconnected", close);
       root.remove();
       previous?.focus?.({ preventScroll: true });
     }
-    function refreshHistory() {
-      const observations = window.GridWildRecentINat?.getRecentObservations?.() || [];
-      area.seen = window.GridWildGenusLocal?.history(observations) || new Map();
+    let historyRequest = 0;
+    async function refreshHistory(event) {
+      const ticket = ++historyRequest;
+      const next = await window.GridWildAtlasHistory.read();
+      if (!root.isConnected || ticket !== historyRequest) return;
+      if (event && next === area.history) return;
+      area.history = next;
+      area.seen = next.seen;
       if (area.entries) area.unseen = area.entries.filter(e => !area.seen.has(e.genus));
-      if (!pair && !library) show(root.querySelector(".gw-codex-card").scrollTop,
-        root.querySelector(".gw-learn-nearby details")?.open);
+      if (!pair && !library) {
+        const details = root.querySelector(".gw-atlas-sightings")?.open;
+        show(root.querySelector(".gw-codex-card").scrollTop, root.querySelector(".gw-learn-nearby details")?.open);
+        if (details) root.querySelector(".gw-atlas-sightings")?.setAttribute("open", "");
+      }
     }
     root.addEventListener("change", (evt) => {
       if (library && evt.target.matches("[data-pair-filter]")) {
@@ -814,6 +846,9 @@
       });
     }
     window.addEventListener("gwRecentINatUpdated", refreshHistory);
+    window.addEventListener("gwINatAuthChanged", refreshHistory);
+    window.addEventListener("gwAccountChanged", close);
+    window.addEventListener("gwINatDisconnected", close);
   }
 
   function openFromTaxonName(name) {
