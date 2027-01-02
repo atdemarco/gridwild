@@ -15,7 +15,7 @@ function publicFiles() {
     "js/gw-atlas-activity.js", "js/gw-atlas-coverage.js", "js/gw-atlas-history.js",
     "js/gw-atlas-milestones.js", "js/gw-survey-atlas.js", "css/gw-achievements.css",
     "js/gw-atlas-heat.js", "js/gw-atlas-spatial.js", "js/gw-personal-atlas.js",
-    "js/gw-pyrite-core.js", "js/gw-inat-sync.js",
+    "js/gw-pyrite-core.js", "js/gw-inat-sync.js", "vendor/gw-realtime.js", "js/gw-live.js", "js/gw-route-sync.js",
     "assets/gridwild-icon.svg", "assets/playable_taxonomy/playable_taxon_profiles.json",
     "assets/playable_taxonomy/generated_playable_taxa_manifest.json",
     "assets/playable_taxonomy/scored_playable_taxa_manifest.json"]);

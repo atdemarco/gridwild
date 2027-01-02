@@ -454,10 +454,11 @@ window.GridWildAPI = {
     });
   },
 
-  async getParty(partyId = null) {
+  async getParty(partyId = null, include = null) {
     return postFunction("get-party", {
       player_id: this.getPlayerId(),
-      party_id: partyId
+      party_id: partyId,
+      ...(include ? { include } : {})
     });
   },
 
@@ -482,10 +483,11 @@ window.GridWildAPI = {
     });
   },
 
-  async setActiveParty(partyId = null) {
+  async setActiveParty(partyId = null, previousId = null) {
     return postFunction("set-active-party", {
       player_id: this.getPlayerId(),
-      party_id: partyId
+      party_id: partyId,
+      ...(!partyId && previousId ? { expected_party_id: previousId } : {})
     });
   },
 
@@ -497,8 +499,10 @@ window.GridWildAPI = {
     return postFunction("save-party-weather", {player_id:this.getPlayerId(),party_id:partyId,sample});
   },
 
-  async getPartyRoute(partyId) {
-    return postFunction("get-party-route", { party_id: partyId });
+  async getPartyRoute(partyId, routeSync = null) {
+    return postFunction("get-party-route", {
+      party_id: partyId, ...(routeSync ? { route_sync: routeSync } : {})
+    });
   },
 
   async getPartyReport(partyId) {
@@ -729,11 +733,15 @@ window.GridWildAPI = {
   async getPlayerInteractions(seenMessages = []) {
     const owner = this.getPlayerId(),
       since = Date.now();
+    const lease = window.GridWildLive?.request?.();
     const result = await postFunction("get-player-interactions", {
       seen_messages: seenMessages,
+      ...(lease ? { live_feed: true } : {}),
       player_id: owner,
       session_token: this.getPlayerSessionToken()
     });
+    lease?.(result?.live);
+    if (result) delete result.live;
     if (Array.isArray(result?.notifications)) {
       window.GridWildAlerts?.acknowledge?.({
         owner,

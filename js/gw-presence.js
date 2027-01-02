@@ -8,7 +8,9 @@
   const VISIBILITY_KEY = "gwPresenceVisibility";
   const PANE = "gw-player-presence-pane";
   const HEARTBEAT_INTERVAL_MS = 12000;
+  const IDLE_HEARTBEAT_MS = 45000;
   const POLL_INTERVAL_MS = 15000;
+  const EMPTY_INTERVAL_MS = 60000;
   const MIN_POLL_INTERVAL_MS = 8000;
   const ERROR_BACKOFF_MS = 30000;
   const MAX_POLL_RADIUS_M = 50000;
@@ -16,9 +18,12 @@
   let publishVisibility = localStorage.getItem(VISIBILITY_KEY) || "hidden";
   let lastLocation = null;
   let lastHeartbeatAt = 0;
+  let lastPublished = null;
   let nextHeartbeatRetryAt = 0;
   let heartbeatInFlight = false;
   let lastPollAt = 0;
+  let lastArea = null;
+  let pollRequested = false;
   let nextPollRetryAt = 0;
   let pollInFlight = false;
   let cancelPolling = null;
@@ -362,6 +367,8 @@
 
   function clearLayer() {
     generation++;
+    lastArea = null;
+    lastPublished = null;
     updateNearby([]);
     if (presenceLayer) presenceLayer.clearLayers();
   }
@@ -376,6 +383,29 @@
 
     if (!Number.isFinite(radius)) return 5000;
     return Math.max(500, Math.min(MAX_POLL_RADIUS_M, Math.round(radius)));
+  }
+
+  function distanceMeters(a, b) {
+    const north = (a.lat - b.lat) * 111320;
+    const east = (a.lng - b.lng) * 111320 * Math.cos(a.lat * Math.PI / 180);
+    return Math.hypot(north, east);
+  }
+
+  // Ignore tiny GPS-follow movements. Keep only the previous request area
+  // in memory on this phone. The server doesn't need a viewport subscription.
+  function sameArea(center, radius) {
+    return lastArea && Math.abs(radius - lastArea.radius) < lastArea.radius * 0.25 &&
+      distanceMeters(center, lastArea) < lastArea.radius * 0.25;
+  }
+
+  // Only suppress redundant visible-presence writes, never GPS samples.
+  function unchangedPresence(loc, heading) {
+    if (!lastPublished || !lastArea || nearby.length || window.__gwState?.partyMembers?.length > 1 ||
+        distanceMeters(loc, lastPublished) >= 5) return false;
+    if (Math.abs((loc.accuracyMeters || 0) - (lastPublished.accuracyMeters || 0)) >= 5) return false;
+    const prior = lastPublished.heading;
+    if (heading === null || prior === null) return heading === prior;
+    return Math.abs(((heading - prior + 540) % 360) - 180) < 15;
   }
 
   function isUnauthorizedError(err) {
@@ -419,6 +449,8 @@
     if (now < nextHeartbeatRetryAt) return null;
     if (!force && now - lastHeartbeatAt < HEARTBEAT_INTERVAL_MS) return null;
     if (heartbeatInFlight && !force) return null;
+    const heading = currentHeading();
+    if (!force && now - lastHeartbeatAt < IDLE_HEARTBEAT_MS && unchangedPresence(loc, heading)) return null;
 
     heartbeatInFlight = true;
 
@@ -429,12 +461,13 @@
         lat: loc.lat,
         lng: loc.lng,
         accuracy_meters: Number.isFinite(loc.accuracyMeters) ? loc.accuracyMeters : null,
-        heading: currentHeading()
+        heading
       });
 
       window.__gwState = window.__gwState || {};
       window.__gwState.playerPresence = result.presence || null;
       lastHeartbeatAt = Date.now();
+      lastPublished = { ...loc, heading };
       nextHeartbeatRetryAt = 0;
       refreshSettingsStatus();
       return result.presence;
@@ -451,6 +484,7 @@
   }
 
   async function markOffline(options = {}) {
+    lastPublished = null;
     if (authBlocked || !isSignedIn()) return null;
 
     try {
@@ -488,28 +522,37 @@
 
     const now = Date.now();
     if (now < nextPollRetryAt) return null;
-    if (!options.force && now - lastPollAt < MIN_POLL_INTERVAL_MS) return null;
-    if (pollInFlight) return null;
-
     const center = map.getCenter();
+    const radius = mapRadiusMeters();
+    if (!options.force) {
+      if (now - lastPollAt < MIN_POLL_INTERVAL_MS) return null;
+      if (sameArea(center, radius) && now - lastPollAt < (nearby.length ? POLL_INTERVAL_MS : EMPTY_INTERVAL_MS) - 500)
+        return null;
+    }
+    if (pollInFlight) {
+      if (options.force) pollRequested = true;
+      return null;
+    }
     const request = generation;
     const viewer = window.GridWildAPI.getPlayerId();
     pollInFlight = true;
 
     try {
       const data = await window.GridWildAPI.getNearbyPlayerPresence(center.lat, center.lng, {
-        radius_m: mapRadiusMeters()
+        radius_m: radius
       });
 
       if (request !== generation || viewer !== window.GridWildAPI.getPlayerId() ||
           !isSignedIn() || !isOnlineGameplayReady()) return null;
       updateNearby(data.presences || []);
       renderLayer(nearby);
-      lastPollAt = Date.now();
+      lastPollAt = now;
+      lastArea = { lat: center.lat, lng: center.lng, radius };
       nextPollRetryAt = 0;
       return data.presences || [];
     } catch (err) {
       if (request !== generation) return null;
+      lastArea = null;
       updateNearby([]);
       if (!handleAuthError(err)) {
         nextPollRetryAt = Date.now() + ERROR_BACKOFF_MS;
@@ -518,12 +561,18 @@
       return null;
     } finally {
       pollInFlight = false;
+      if (pollRequested) {
+        pollRequested = false;
+        pollNearby({ force: true });
+      }
     }
   }
 
   function startPolling() {
     if (cancelPolling || authBlocked || !isOnlineGameplayReady() || !isSignedIn()) return;
-    cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS, () => pollNearby());
+    cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS,
+      changed => pollNearby({ force: changed }),
+      { live: { signals: ["roster", "route", "access"], reconcileMs: POLL_INTERVAL_MS, gapMs: 5000 } });
     pollNearby({ force: true });
   }
 

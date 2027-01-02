@@ -87,16 +87,24 @@ exports.handler = async function (event) {
 
     if (memberError) throw memberError;
 
-    await supabase.from("party_events").insert({
-      party_id: party.id,
-      player_id,
-      event_type: "party_created",
-      payload: creation
-    });
+    // Only manual starts opt in. A guarded walk offer has to recheck the
+    // player and active party in the browser before activating.
+    const activate = body.activate === true && process.env.GW_PARTY_REFRESH !== "off";
+    const [state] = await Promise.all([
+      activate ? supabase.from("player_state").upsert({
+        player_id, active_party_id: party.id, updated_at: new Date().toISOString()
+      }, { onConflict: "player_id" }) : null,
+      supabase.from("party_events").insert({
+        party_id: party.id,
+        player_id,
+        event_type: "party_created",
+        payload: creation
+      })
+    ]);
 
     return {
       statusCode: 200,
-      body: JSON.stringify({ party: { ...party, route_batch: true } })
+      body: JSON.stringify({ party: { ...party, route_batch: true }, activated: activate && !state.error })
     };
   } catch (err) {
     return {

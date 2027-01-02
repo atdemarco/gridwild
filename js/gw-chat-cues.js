@@ -55,7 +55,7 @@
     const remaining = rows.filter(row => room(row) !== key || !covered(row, receipt));
     if (remaining.length !== rows.length) {
       update(remaining);
-      window.GridWildPlayerInteractions?.refresh({ quiet: true });
+      window.GridWildPlayerInteractions?.refresh({ quiet: true, changed: true });
     }
   }
 

@@ -43,9 +43,13 @@ async function phone(browser, me, oldEnd = false) {
       : r.abort()
   );
   await page.goto("https://gridwild.test/");
-  await page.exposeFunction("api", async (method, id) => {
-    if (method === "getParty")
-      return id || active[me]
+  await page.exposeFunction("api", async (method, id, options) => {
+    if (method === "getParty") {
+      const requested = id || active[me];
+      // As in get-party, a live read clears only this ended party on the server.
+      if ((!id || options?.live) && requested === active[me] && party.status === "ended")
+        active[me] = null;
+      return requested
         ? {
             party,
             events,
@@ -57,6 +61,7 @@ async function phone(browser, me, oldEnd = false) {
             }))
           }
         : { party: null };
+    }
     if (method === "getNearbyParties")
       return { parties: party.visibility === "public" ? [party] : [] };
     if (method === "getPartyHistory") return { parties: [] };
@@ -111,7 +116,7 @@ async function phone(browser, me, oldEnd = false) {
         "setActiveParty",
         "endParty"
       ])
-        GridWildAPI[method] = (id) => api(method, id);
+        GridWildAPI[method] = (id, options) => api(method, id, options);
       window.GridWildPolling = {
         active: () => true,
         every: (ms, run) => {
@@ -129,7 +134,7 @@ async function phone(browser, me, oldEnd = false) {
     },
     { me, oldEnd }
   );
-  for (const file of ["gw-links", "gw-chat", "gw-chat-cues", "gw-party-live", "gw-party"])
+  for (const file of ["gw-links", "gw-chat", "gw-chat-cues", "gw-trip-finds", "gw-route-sync", "gw-party-live", "gw-party"])
     await page.addScriptTag({ path: path.join(root, "js", file + ".js") });
   await page.evaluate(async () => {
     await GridWildPartyLive.loadParty({ forceNearby: true });
@@ -137,6 +142,81 @@ async function phone(browser, me, oldEnd = false) {
     GridWildParty.renderActivePartyHud();
   });
   return page;
+}
+
+// Exercise start, resume, final outbox drain and recap both before and after
+// the new server endpoints roll out. An APK may be installed first.
+async function walkCycle(page, bundled) {
+  return page.evaluate(async (bundled) => {
+    const calls = [], revisions = [];
+    const live = GridWildPartyLive;
+    const party = { id:"new-walk", created_by:"adam", name:"Park", route_batch:true,
+      created_at:new Date(Date.now()-60000).toISOString(), duration_minutes:60, status:"active" };
+    const route = [], weather = [{ player_id:"adam", conditions:{code:61} }];
+    let current = null;
+    Object.assign(GridWildAPI, {
+      async createParty(name,quest,options) {
+        calls.push("create");
+        if (!bundled) return {party};
+        if (options.activate) current=party.id;
+        return {party,activated:!!options.activate};
+      },
+      async setActiveParty(id) { calls.push("set"); current=id; },
+      async getParty(id, include) {
+        calls.push("party");
+        if (!(id || current)) return { party:null };
+        if (!bundled) include = null;
+        const extras = {};
+        if (include?.nearby) extras.nearby=[];
+        if (include?.history) extras.history=party.status==="ended"?[party]:[];
+        if (include?.route==="recap") {
+          if (include.route_sync) throw Error("A recap requested only route changes");
+          extras.weather=weather;
+          extras.route=route.slice();
+        } else if (include?.route) {
+          const base=include.route_sync?.since;
+          revisions.push(base);
+          extras.route=route.slice(base||0);
+          extras.route_sync={party_id:party.id,base,revision:route.length,removed:[],next:null};
+        }
+        return {party:{...party},members:[{party_id:party.id,player_id:"adam",role:"leader"}],
+          ...(bundled ? {extras} : {})};
+      },
+      async getNearbyParties() { calls.push("nearby"); return {parties:[]}; },
+      async getPartyHistory() { calls.push("history"); return {parties:party.status==="ended"?[party]:[]}; },
+      async getPartyRoute() { calls.push("route"); return {route:route.slice(),weather}; },
+      async syncBackgroundPartyRoute(owner,id,points) {
+        calls.push("upload");
+        const accepted = points.map(p=> {
+          route.push({party_id:id,player_id:owner,id:"p"+p.time,lat:p.lat,lng:p.lng,
+            created_at:new Date(p.time).toISOString()});
+          return {time:p.time,id:"p"+p.time};
+        });
+        return {processed:points.length,through:points.at(-1).time,accepted};
+      },
+      async endParty() {
+        calls.push("end");
+        party.status="ended";
+        party.ended_at=new Date().toISOString();
+        current=null;
+        return bundled ? {party,active_cleared:true} : {party};
+      }
+    });
+    window.dispatchEvent(new Event("offline"));
+    await live.createDbPartyFromLegacyForm({title:party.name}, {optimistic:true});
+    const start = calls.splice(0);
+    window.dispatchEvent(new Event("offline"));
+    await Promise.all([live.loadParty({automatic:true}),live.loadParty({passive:true})]);
+    const resume = calls.splice(0);
+    if (bundled && (revisions.length!==2 || revisions[0]!==null || revisions[1]!==0))
+      throw Error("A resumed walk lost the initial revision: "+JSON.stringify(revisions));
+    GridWildParty.recordPartyPosition(38,-77,4);
+    await GridWildParty.endParty(party.id,{confirm:false});
+    const recap = window.__gwState.partySnapshotsById[party.id];
+    return {start,resume,finish:calls,active:live.getActivePartyId(),points:recap.route.length,
+      rain:recap.weather[0]?.conditions.code,history:window.__gwState.partyHistory[0]?.id,
+      open:!!document.querySelector(".gw-party-recap")};
+  }, bundled);
 }
 (async () => {
   const browser = await chromium.launch({
@@ -235,10 +315,14 @@ async function phone(browser, me, oldEnd = false) {
     assert.ok(!members.has("cain"));
     assert.equal(writes.filter(([, m]) => m === "endParty").length, 0);
     assert.equal(active.adam, "walk");
+    const activeWrites = () => writes.filter(([who, method]) => who === "adam" && method === "setActiveParty").length;
+    const beforeEnd = activeWrites();
     party.status = "ended";
     await a.evaluate(() => GridWildPartyLive.loadParty({ forceNearby: true, forceHistory: true }));
     await a.waitForSelector(action, { state: "detached" });
     assert.equal(active.adam, null);
+    assert.equal(await a.evaluate(() => GridWildPartyLive.getActivePartyId()), null);
+    assert.equal(activeWrites(), beforeEnd, "refresh must not write an unconditional clear");
     await a.evaluate(() => {
       localStorage.setItem("gw_party_route_outbox_v1",JSON.stringify([{
         id:"host-tail",party_id:"walk",route_owner:"adam",from_hud:true,
@@ -262,6 +346,20 @@ async function phone(browser, me, oldEnd = false) {
     assert.match(await a.textContent("#gwLegacyPartyUI [data-route-status]"),/Route synced/);
     assert.equal(await a.evaluate(()=>GridWildParty.loadPartyRoutes().walk.length),1);
     console.log("Leave with a failed save, Party status, recap retry and route recovery passed.");
+    const cycle = await walkCycle(await phone(browser,"adam"), true);
+    console.log("Party lifecycle", cycle);
+    assert.deepEqual(cycle, {
+      start:["create","party"], resume:["party"], finish:["upload","end","party"],
+      active:null,points:1,rain:61,history:"new-walk",open:true
+    });
+    const legacy = await walkCycle(await phone(browser,"adam"), false);
+    assert.deepEqual(legacy, {
+      ...cycle,
+      start:["create","set","party","route","nearby","history"],
+      resume:["party","route","nearby","history"],
+      finish:["upload","end","set","party","nearby","history","route"]
+    });
+    console.log("Previous server contract returned the same final point, weather and recap.");
     assert.deepEqual(errors, []);
     console.log(
       "Older rejected End cleared, existing membership recovered and ended party dropped."

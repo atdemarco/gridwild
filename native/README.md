@@ -1,8 +1,13 @@
-# GridWild for Android · Personal Atlas
+# GridWild for Android · Party walk updates
 
 The test package is `native/artifacts/GridWild-debug.apk`. It installs as
-`com.gridwild.app`, version 0.8.0. Use a phone with an up-to-date Android
+`com.gridwild.app`, version 0.8.5. Use a phone with an up-to-date Android
 System WebView. The minimum Android API level is 24 and the target is 36.
+
+Install over the previous test build to keep your data. For the party walk checks, see
+[Finish and recover a route](#native-6d--finish-and-recover-a-route) and
+[Walk traffic](#walk-traffic). This build can use the earlier
+server endpoints until the matching functions are deployed.
 
 ## Personal Atlas field check
 
@@ -309,6 +314,60 @@ upload. Ending or leaving a party is a separate server operation.
 
 Finish status is local to the signed-in player on this device. It tracks the
 route and party end queues separately from observation and photo uploads.
+
+## Walk traffic
+
+Apply `20270103000000_party_route_batch.sql` after the marker and trip summary
+migrations, followed by `20270104000000_private_walk_cadence.sql`. Then release
+the functions and HUD together. Earlier clients can keep using the same
+batch format. Android 0.8.2 adds the new locked-phone timing.
+Android 0.8.3 adds optional foreground live updates. See
+[W3 rollout and fallback](../docs/walk-live-updates.md) before enabling the socket.
+Android 0.8.5 groups route updates from multiple walkers, sorts the initial
+route before the first GPS comparison and drops stale parties locally.
+Deploy the matching handlers to extend the active party protection to older phones.
+
+- **W1** combines signed-in session validation, party access, route storage
+  and an optional party marker in one service-role database call. Preserve
+  the existing batch IDs and receipts when changing either writer. Guests,
+  older sessions and timer transitions keep the existing handlers. A missing
+  function falls back before writing. A timeout or bad receipt leaves points
+  queued for retry. Set `GW_PARTY_BATCH_RPC=off` to use the previous writer.
+- **W2** keeps every accepted fix. When the HUD is open and Party is closed,
+  a private party of one refreshes and batches points about once a minute.
+  Public parties, groups, open Party controls and the final minute use
+  normal timing (15-second refresh and 30-second batches). Reopening,
+  finishing and explicit changes still bypass routine delays.
+  On a locked phone the first batch waits about 90 seconds. Only a signed-in
+  server receipt confirming a private party of one extends subsequent batches
+  to three minutes. Each batch rechecks membership. A remote join or end may
+  take that long to appear, plus any network or sleep delay. Battery Saver
+  keeps three minutes throughout. Older servers and missing hints retain the
+  original timing. Set `GW_PARTY_ADAPTIVE_SYNC=off` to stop sending the hint.
+- **W3** shares a private change feed across chat, inbox, party and presence.
+  An empty map checks roughly once a minute and after a meaningful pan.
+  Occupied maps retain 15-second location checks. The locked-phone GPS
+  service and Android notification settings remain independent.
+- **W4** lets the web HUD and Android (0.8.4 and later) request only changed route
+  points after the first read of an active walk. Apply
+  `20270106000000_party_route_changes.sql` before releasing the functions.
+  This works with polling or W3. Recaps, location repair and older clients
+  continue to request the complete track. Use `GW_PARTY_ROUTE_SYNC=off` to
+  return to full reads. See [route synchronization](../docs/walk-live-updates.md#incremental-party-routes)
+  for recovery and testing.
+- **W5** lets the HUD request due lists and a member-only route alongside
+  the party snapshot. Recaps also request weather. The server accepts older
+  clients and the HUD can fetch missing sections separately. Set
+  `GW_PARTY_REFRESH=off` to disable bundled reads and activation at creation.
+  These switches belong to the Netlify functions environment. Rolling back
+  the HUD and functions together can leave the unused database functions in place.
+
+Run `node scripts/test-walk-traffic.js` to compare foreground request counts.
+Use `scripts/test-party-route-rpc-db.js` with PGlite and
+`scripts/test-party-membership-browser.js` with Playwright for the database
+and mobile flow checks. These tests run locally. To measure credits, compare
+Netlify function time, request count and transferred bytes on similar walks,
+separating time with the phone locked from time in the foreground.
 
 ## Local alert field test
 

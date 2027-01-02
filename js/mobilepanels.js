@@ -2284,7 +2284,7 @@
     window.GridWildParty?.handleJoinFromUrl?.();
 
     if (isGridWildOnlineGameplayReady()) {
-      window.GridWildPartyLive?.loadParty?.().then(() => {
+      window.GridWildPartyLive?.loadParty?.({ passive: true }).then(() => {
         window.GridWildPartyLive?.refreshPartySheet?.();
       });
     } else {
@@ -2991,7 +2991,7 @@
       window.GridWildParty?.handleJoinFromUrl?.();
 
       if (isGridWildOnlineGameplayReady()) {
-        window.GridWildPartyLive?.loadParty?.().then(() => {
+        window.GridWildPartyLive?.loadParty?.({ passive: true }).then(() => {
           window.GridWildPartyLive?.refreshPartySheet?.();
         });
       } else {

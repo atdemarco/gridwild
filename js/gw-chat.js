@@ -764,7 +764,10 @@
 
   async function refresh(controller, options = {}) {
     if (!controller?.container?.isConnected || !controller.options.canRead) return false;
-    if (controller.loading) return false;
+    if (controller.loading) {
+      if (options.changed) controller.needsRefresh = true;
+      return false;
+    }
 
     controller.loading = true;
     if (!options.quiet) setStatus(controller, "Refreshing...");
@@ -777,7 +780,8 @@
         { limit: controller.options.limit || 60 }
       );
 
-      if (controllers.get(controller.container) !== controller) return false;
+      if (controllers.get(controller.container) !== controller ||
+          controller.myPlayerId !== window.GridWildAPI.getPlayerId()) return false;
       renderMessages(controller, result?.messages || []);
       if (!document.hidden && result?.messages?.length) {
         const list = controller.container.querySelector("[data-chat-messages]");
@@ -808,6 +812,11 @@
       return false;
     } finally {
       controller.loading = false;
+      if (controller.needsRefresh && controllers.get(controller.container) === controller &&
+          window.GridWildPolling.active()) {
+        controller.needsRefresh = false;
+        refresh(controller, { quiet: true });
+      }
     }
   }
 
@@ -829,7 +838,7 @@
           result.message
         ]);
       }
-      await refresh(controller, { quiet: true });
+      await refresh(controller, { quiet: true, changed: true });
       setStatus(controller, "Sent");
       return true;
     } catch (err) {
@@ -1306,14 +1315,14 @@
       if (window.GridWildPolling.active()) refresh(controller);
       controller.cancelPolling = window.GridWildPolling.every(
         POLL_INTERVAL_MS,
-        () => {
-          if (!container.isConnected) {
+        (changed) => {
+          if (!container.isConnected || controller.myPlayerId !== window.GridWildAPI.getPlayerId()) {
             destroy(container);
             return;
           }
-          refresh(controller, { quiet: true });
+          refresh(controller, { quiet: true, changed });
         },
-        { catchUp: true }
+        { catchUp: true, live: { signals: ["chat", "access"], reconcileMs: 60000, gapMs: 750 } }
       );
     }
 

@@ -1,7 +1,7 @@
 const { resolveFinds, readPartyEvidence } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
-const { applyPartyTiming } = require("./_party-duration");
+const { readPartyExtras, clearActiveParty } = require("./_party-refresh");
 const { requirePartyAccess } = require("./_party-access");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -10,15 +10,13 @@ exports.handler = async function (event) {
   try {
     await authorizePlayerRequest(supabase, event);
     const body = JSON.parse(event.body || "{}");
-    const { player_id, party_id } = body;
-    const requestedPartyId = party_id || null;
-    let stateActivePartyId = null;
+    const { player_id, party_id, include } = body;
 
     if (!player_id && !party_id) {
       throw new Error("player_id or party_id is required");
     }
 
-    let activePartyId = requestedPartyId;
+    let activePartyId = party_id || null;
 
     if (!activePartyId) {
       const { data: state, error: stateError } = await supabase
@@ -29,49 +27,34 @@ exports.handler = async function (event) {
 
       if (stateError) throw stateError;
 
-      stateActivePartyId = state?.active_party_id || null;
-      activePartyId = stateActivePartyId;
+      activePartyId = state?.active_party_id || null;
     }
 
     if (!activePartyId) {
       return {
         statusCode: 200,
-        body: JSON.stringify({ party: null, members: [], events: [] })
+        body: JSON.stringify({ party: null, members: [], events: [],
+          extras: await readPartyExtras(supabase, player_id, include) })
       };
     }
 
-    let { data: party, error: partyError } = await supabase
-      .from("parties")
-      .select("*")
-      .eq("id", activePartyId)
-      .single();
-
-    if (partyError) throw partyError;
-
-    const timing = await applyPartyTiming(supabase, party, { playerId: player_id });
-    party = timing.party;
-    await requirePartyAccess(supabase, {
-      party,
+    const refresh = !party_id || include?.live === true;
+    const { party, membership } = await requirePartyAccess(supabase, {
+      partyId: activePartyId,
       playerId: player_id,
       allowPublicRead: true
+    }).catch(async error => {
+      // Private departures and deleted parties fail before a roster is returned.
+      // Remove only the exact stale pointer we tried to read.
+      if (refresh && [403,404].includes(error.statusCode)) {
+        await clearActiveParty(supabase, player_id, activePartyId);
+      }
+      throw error;
     });
 
-    if (
-      !requestedPartyId &&
-      party?.status === "ended" &&
-      player_id &&
-      party.id === stateActivePartyId
-    ) {
-      await supabase.from("player_state").upsert(
-        {
-          player_id,
-          active_party_id: null,
-          updated_at: new Date().toISOString()
-        },
-        {
-          onConflict: "player_id"
-        }
-      );
+    let active_cleared;
+    if (refresh && (party.status === "ended" || !membership)) {
+      active_cleared = await clearActiveParty(supabase, player_id, party.id);
     }
 
     // Only fan out after timing and access checks have succeeded.
@@ -94,19 +77,24 @@ exports.handler = async function (event) {
     }
     const members = roster.data;
     const events = activity.data;
-    const evidence = await resolveFinds(supabase, finds);
+    const [evidence, extras] = await Promise.all([
+      resolveFinds(supabase, finds),
+      readPartyExtras(supabase, player_id, include, party, membership, members || [])
+    ]);
     const progress = (evidence || []).filter((row) => row.status !== "excluded").length;
 
-    return {
-      statusCode: 200,
-      body: JSON.stringify({
-        party: party ? { ...party, route_batch: true } : null,
-        members: members || [],
-        events: events || [],
-        evidence: evidence || [],
-        progress
-      })
+    const response = {
+      party: { ...party, route_batch: true },
+      members: members || [], events: events || [], evidence: evidence || [],
+      progress, active_cleared, extras
     };
+    let json = JSON.stringify(response);
+    // Very large group trips can still use the independent paginated readers.
+    if (extras && Buffer.byteLength(json) > 5_000_000) {
+      delete response.extras;
+      json = JSON.stringify(response);
+    }
+    return { statusCode: 200, body: json };
   } catch (err) {
     return {
       statusCode: err.statusCode || 500,

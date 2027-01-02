@@ -1,6 +1,7 @@
 const { createClient } = require("@supabase/supabase-js");
 const { authorizePlayerRequest } = require("./_gridwild-player-session");
 const { requirePartyAccess } = require("./_party-access");
+const { clearActiveParty } = require("./_party-refresh");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
@@ -32,27 +33,19 @@ exports.handler = async function (event) {
 
     if (error) throw error;
 
-    await supabase.from("player_state").upsert(
-      {
+    const [active_cleared] = await Promise.all([
+      clearActiveParty(supabase, player_id, party_id),
+      supabase.from("party_events").insert({
+        party_id,
         player_id,
-        active_party_id: null,
-        updated_at: endedAt
-      },
-      {
-        onConflict: "player_id"
-      }
-    );
-
-    await supabase.from("party_events").insert({
-      party_id,
-      player_id,
-      event_type: "party_ended",
-      payload: {}
-    });
+        event_type: "party_ended",
+        payload: {}
+      })
+    ]);
 
     return {
       statusCode: 200,
-      body: JSON.stringify({ party })
+      body: JSON.stringify({ party, active_cleared })
     };
   } catch (err) {
     return {

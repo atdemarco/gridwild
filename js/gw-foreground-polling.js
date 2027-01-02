@@ -19,11 +19,13 @@
     job.timer = timer;
   }
 
-  function every(ms, run, { catchUp = false } = {}) {
-    const job = { ms, run, catchUp, timer: null };
+  function every(ms, run, { catchUp = false, live } = {}) {
+    const listener = live && window.GridWildLive?.watch(live, run);
+    const job = { ms, run: listener ? listener.poll : run, catchUp, timer: null };
     jobs.add(job);
     start(job);
     return () => {
+      listener?.cancel();
       stop(job);
       jobs.delete(job);
     };

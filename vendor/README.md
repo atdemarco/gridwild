@@ -3,6 +3,10 @@
 These files are checked in so GridWild can boot and render maps without relying
 on public JavaScript CDNs during demos or production traffic.
 
+- `gw-realtime.js` bundles just the Supabase Realtime client and its Phoenix
+  transport. The MIT notices are embedded. With esbuild 0.28.0 on NODE_PATH,
+  run `node scripts/build-realtime-client.js` after updating the npm lock.
+
 - `wmm2025.js` uses [geomagnetism 0.2.0](https://github.com/naturalatlas/geomagnetism)
   (Apache-2.0, included license) and only the [WMM2025](https://www.ncei.noaa.gov/products/world-magnetic-model)
   coefficients. Replace before January 2030. To regenerate from the project root,

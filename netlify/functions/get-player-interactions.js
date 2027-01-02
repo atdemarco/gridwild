@@ -1,6 +1,7 @@
 const { createClient } = require("@supabase/supabase-js");
 const { friends } = require("../../js/gw-social-features");
 const { accountTableHint, requireAccountSession } = require("./_gridwild-account-session");
+const { liveFeed } = require("./_live-feed");
 const {
   BLOCKS_TABLE,
   INTERACTIONS_TABLE,
@@ -55,7 +56,8 @@ exports.handler = async function (event) {
       conversationsSentResult,
       conversationsReceivedResult,
       blocksResult,
-      unreadResult
+      unreadResult,
+      live
     ] = await Promise.all([
       supabase
         .from(INTERACTIONS_TABLE)
@@ -92,7 +94,8 @@ exports.handler = async function (event) {
         .select("*")
         .eq("blocker_player_id", playerId)
         .order("created_at", { ascending: false }),
-      supabase.rpc("gw_chat_unread", { p_player: playerId, p_seen: seen })
+      supabase.rpc("gw_chat_unread", { p_player: playerId, p_seen: seen }),
+      liveFeed(supabase, body)
     ]);
 
     [
@@ -141,7 +144,9 @@ exports.handler = async function (event) {
 
     return {
       statusCode: 200,
+      headers: { "Cache-Control": "private, no-store" },
       body: JSON.stringify({
+        live: body.live_feed === true ? live : undefined,
         unread_chats: unreadResult.error ? undefined : unread.map(row => ({
           ...row,
           sender_name: playersById.get(row.sender_player_id)?.display_name,

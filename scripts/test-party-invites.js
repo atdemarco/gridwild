@@ -33,7 +33,7 @@ function fixture() {
     party_events: [],
     party_evidence: [],
     draft_observations: [],
-    party_route_points: [],
+    party_route_points: [], party_weather: [],
     player_presence: [], player_equipment: [], player_state: [],
     player_quests: [], gridwild_verified_achievements: [], local_niche_stewards: [],
     gridwild_player_inat_accounts: [],
@@ -128,6 +128,18 @@ function fixture() {
       };
     },
     async rpc(name, args) {
+      if (name === "gw_party_route_page") {
+        (remote.pages ??= []).push(args);
+        return remote.routePage ?? {error:{code:"PGRST202",message:"Missing gw_party_route_page"}};
+      }
+      if (name === "gw_save_party_walk_batch") {
+        remote.walkBatches = (remote.walkBatches || 0) + 1;
+        return remote.walkResult ?? {error:{code:"PGRST202",message:"Missing public.gw_save_party_walk_batch"}};
+      }
+      if (name === "gw_save_party_route_batch") {
+        remote.batches = (remote.batches || 0) + 1;
+        return remote.batchResult ?? {error:{code:"PGRST202",message:"Missing public.gw_save_party_route_batch"}};
+      }
       if (name === "gw_refresh_party_taxa") {
         let n = 0;
         for (const row of args.p_rows) {
@@ -165,6 +177,7 @@ function fixture() {
     }
   };
   const account = {
+    hashToken: require("../netlify/functions/_gridwild-account-session").hashToken,
     accountTableHint: (e) => e.message,
     requireAccountSession(_db, options) {
       return auth(options.playerId, options.sessionToken);
@@ -195,6 +208,7 @@ function fixture() {
         exports: module.exports,
         process: { env: {} },
         URL,
+        Buffer,
         AbortSignal: globalThis.AbortSignal,
         AbortController: globalThis.AbortController,
         setTimeout,
@@ -279,6 +293,199 @@ test("background routes require a valid player session and membership, including
   const foreground = await run(name,{lat:38,lng:-77,accuracy_meters:10},member);
   assert.equal(foreground.status,200);
   assert.equal(foreground.point.player_id,member);
+});
+
+test("signed-in batch handles an unavailable migration, rejected sessions and uncertain writes separately", async () => {
+  const {run,remote,tables,member} = fixture();
+  const submit = (extra={}) => run("add-party-route-point",{
+    background_points:[{lat:38,lng:-77,accuracy:6,time:Date.now()}],...extra
+  },member);
+  assert.equal((await submit()).status,200); // schema cache miss uses the old authorizer and writer
+  assert.equal(tables.party_route_points.length,1);
+  remote.batchResult = {error:{code:"PT403",message:"Walk no longer active."}};
+  assert.equal((await submit()).status,403);
+  remote.batchResult = {error:{code:"PT401",message:"Expired session."}};
+  assert.equal((await submit()).status,401);
+  remote.batchResult = {error:{code:"08006",message:"Connection lost"}};
+  assert.equal((await submit()).status,500);
+  remote.batchResult = {data:{}};
+  assert.equal((await submit()).status,500);
+  remote.batchResult = {data:{ended:false,accepted:[{id:randomUUID(),time:Date.now()}]}};
+  assert.equal((await submit()).status,500);
+  remote.batchResult = {data:{ended:true,accepted:[]}};
+  assert.equal((await submit()).ended,true);
+  assert.equal((await submit({background_points:[{lat:91}]})).status,400);
+  assert.equal(remote.batches,7);
+  assert.equal(tables.party_route_points.length,1);
+});
+
+test("only a confirmed opt-in Android receipt can slow a walk, and a lost receipt never triggers a second write", async () => {
+  const {run,remote,member} = fixture();
+  const id = randomUUID();
+  const submit = (extra={}) => run("add-party-route-point",{
+    adaptive_sync:true,walk_id:id,walk_started:Date.now()-60000,private_solo:true,
+    background_points:[{lat:38,lng:-77,accuracy:6,time:Date.now()}],...extra
+  },member);
+  remote.batchResult = {data:{ended:false,accepted:[]}};
+  const legacy = await submit();
+  assert.equal(legacy.status,200);
+  assert.equal(legacy.private_solo,undefined);
+  assert.equal(remote.walkBatches,1);
+  assert.equal(remote.batches,1);
+  remote.walkResult = {data:{ended:false,accepted:[],private_solo:true}};
+  assert.equal((await submit({adaptive_sync:false})).private_solo,undefined);
+  assert.equal((await submit({walk_id:null,hud_batch:true})).private_solo,undefined);
+  assert.equal(remote.walkBatches,1);
+  assert.equal(remote.batches,3);
+  assert.equal((await submit()).private_solo,true);
+  remote.walkResult.data.private_solo = false;
+  assert.equal((await submit()).private_solo,false);
+  remote.walkResult.data.private_solo = "true";
+  assert.equal((await submit()).private_solo,undefined);
+  remote.walkResult = {data:{ended:true,accepted:[],private_solo:true}};
+  assert.equal((await submit()).private_solo,undefined);
+  remote.walkResult = {error:{code:"08006",message:"Connection lost"}};
+  assert.equal((await submit()).status,500);
+  remote.walkResult = {error:{code:"PT403",message:"Walk no longer active."}};
+  assert.equal((await submit()).status,403);
+  remote.walkResult = {data:{private_solo:true}};
+  assert.equal((await submit()).status,500);
+  assert.equal(remote.batches,3);
+});
+
+test("a joined refresh includes only due sections and public covers never get member routes or weather", async () => {
+  const {run,party,tables,viewer,guest} = fixture();
+  tables.party_route_points.push({id:randomUUID(),player_id:viewer,party_id:party.id,lat:38,lng:-77});
+  tables.party_weather.push({party_id:party.id,player_id:viewer,conditions:{code:64}});
+  const include = {route:"recap",nearby:true,history:true};
+  assert.equal((await run("get-party",{include},guest)).status,403);
+  assert.equal((await run("get-party",{include,session_token:"bad"})).status,401);
+  party.visibility = "public";
+  const cover = await run("get-party",{include},guest);
+  assert.equal(cover.status,200,cover.error);
+  assert.deepEqual(cover.extras.route,[]);
+  assert.deepEqual(cover.extras.weather,[]);
+  assert.equal(cover.extras.nearby.length,1);
+  assert.equal((await run("get-party",{})).extras,undefined);
+  const live = await run("get-party",{include:{route:"shared"}});
+  assert.equal(live.extras.route.length,1);
+  assert.equal(live.extras.weather,undefined);
+  assert.equal(live.extras.nearby,undefined);
+  tables.party_members.pop();
+  assert.deepEqual((await run("get-party",{include:{route:"shared"}})).extras,{});
+  const none = await run("get-party",{party_id:null,include});
+  assert.equal(none.party,null);
+  assert.equal(none.extras.nearby.length,1);
+  assert.equal(none.extras.route,undefined);
+  const next = randomUUID();
+  tables.player_state.push({player_id:viewer,active_party_id:next});
+  const ended = await run("end-party",{});
+  assert.equal(ended.status,200,ended.error);
+  assert.equal(tables.player_state[0].active_party_id,next);
+  const recap = await run("get-party",{include});
+  const route = await run("get-party-route",{});
+  assert.deepEqual(recap.extras.route,route.route);
+  assert.deepEqual(recap.extras.weather,route.weather);
+  assert.deepEqual(recap.extras.history,(await run("get-party-history",{})).parties);
+  assert.equal(recap.extras.history.length,1);
+  assert.deepEqual(recap.extras.nearby,[]);
+});
+
+test("private departures and deleted parties clear only the matching active walk on a live read", async () => {
+  const {run, party, viewer, tables, member} = fixture();
+  tables.party_members.shift();
+  const current = {player_id:viewer, active_party_id:party.id};
+  const other = {player_id:member, active_party_id:party.id};
+  tables.player_state.push(current, other);
+  assert.equal((await run("get-party", {})).status, 403);
+  assert.equal(current.active_party_id, party.id, "opening a cover is not a live read");
+  const include = {live:true};
+  assert.equal((await run("get-party", {include, session_token:"bad"})).status, 401);
+  assert.equal(current.active_party_id, party.id);
+  assert.equal((await run("get-party", {include})).status, 403);
+  assert.equal(current.active_party_id, null);
+  assert.equal(other.active_party_id, party.id);
+  const missing = randomUUID();
+  current.active_party_id = missing;
+  assert.equal((await run("get-party", {party_id:null})).status, 404);
+  assert.equal(current.active_party_id, null);
+  current.active_party_id = randomUUID();
+  const next = current.active_party_id;
+  assert.equal((await run("get-party", {include})).status, 403);
+  assert.equal((await run("get-party", {include, party_id:missing})).status, 404);
+  assert.equal(current.active_party_id, next);
+});
+
+test("delayed clears and legacy clients cannot overwrite another phone's newer active membership", async () => {
+  const {run, party, viewer, tables} = fixture();
+  const next = {...party, id:randomUUID()};
+  tables.parties.push(next);
+  tables.party_members.push({party_id:next.id, player_id:viewer, role:"leader"});
+  const current = {player_id:viewer, active_party_id:next.id};
+  tables.player_state.push(current);
+  const clear = params => run("set-active-party", {party_id:null, ...params});
+  party.status = "ended";
+  assert.equal((await run("set-active-party", {party_id:party.id})).status, 200);
+  assert.equal((await clear({expected_party_id:party.id})).status, 200);
+  assert.equal((await clear()).state.active_party_id, next.id);
+  assert.equal((await clear({expected_party_id:next.id, session_token:"bad"})).status, 401);
+  assert.equal(current.active_party_id, next.id);
+  assert.equal((await clear({expected_party_id:next.id})).state.active_party_id, null);
+  current.active_party_id = party.id;
+  assert.equal((await clear()).state.active_party_id, null);
+  assert.equal(tables.player_state.length, 1);
+});
+
+test("active route changes are opt-in, scoped to members and distinct from complete recaps", async () => {
+  const {run,party,tables,viewer,guest,remote} = fixture();
+  const point = {id:randomUUID(),player_id:viewer,party_id:party.id,lat:38,lng:-77};
+  tables.party_route_points.push(point);
+  tables.party_weather.push({party_id:party.id,player_id:viewer,conditions:{code:64}});
+  const route_sync = {v:1,party_id:party.id,since:7};
+  const include = {route:"live",route_sync};
+  party.visibility="public";
+  assert.equal((await run("get-party",{include,session_token:"wrong"})).status,401);
+  assert.deepEqual((await run("get-party",{include},guest)).extras.route,[]);
+  assert.equal((await run("get-party-route",{route_sync},guest)).status,403);
+  assert.deepEqual((await run("get-party-route",{})).route,[point]);
+  assert.equal(remote.pages,undefined);
+  const legacy = await run("get-party-route",{route_sync});
+  assert.deepEqual(legacy.route,[point]);
+  assert.equal(legacy.weather.length,1);
+  assert.equal(legacy.route_sync,undefined);
+  const data = {route:[],route_sync:{party_id:party.id,base:7,revision:7,next:null,removed:[]}};
+  remote.routePage = {data};
+  const fresh=await run("get-party",{include});
+  assert.deepEqual(fresh.extras,data);
+  assert.deepEqual({...remote.pages.at(-1)},{p_party:party.id,p_player:viewer,p_since:7,p_after:null});
+  const after=randomUUID();
+  const more=await run("get-party-route",{route_sync:{...route_sync,after}});
+  assert.equal(remote.pages.at(-1).p_after,after);
+  assert.equal(remote.pages.at(-1).p_since,null);
+  assert.equal(more.weather,undefined);
+  await run("get-party-route",{route_sync:{...route_sync,party_id:randomUUID()}});
+  assert.equal(remote.pages.at(-1).p_since,null);
+  remote.routePage={error:{code:"PT403"}};
+  assert.equal((await run("get-party-route",{route_sync})).status,403);
+  const pages=remote.pages.length;
+  const recap=await run("get-party",{include:{route:"recap",route_sync}});
+  assert.deepEqual(recap.extras.route,[point]);
+  assert.equal(recap.extras.weather.length,1);
+  await run("end-party",{});
+  assert.deepEqual((await run("get-party-route",{route_sync})).route,[point]);
+  assert.equal(remote.pages.length,pages);
+});
+
+test("manual starts opt into activation and ending only clears the matching party", async () => {
+  const {run,tables,viewer} = fixture();
+  const manual = await run("create-party",{activate:true});
+  assert.equal(manual.activated,true);
+  assert.equal(tables.player_state[0].active_party_id,manual.party.id);
+  await run("create-party",{activate:false});
+  assert.equal(tables.player_state.length,1);
+  assert.equal((await run("end-party",{party_id:manual.party.id})).active_cleared,true);
+  assert.equal(tables.player_state[0].active_party_id,null);
+  assert.equal(tables.player_state[0].player_id,viewer);
 });
 
 test("regular party evidence requires both creation and observation at or after the start", async () => {

@@ -1,5 +1,6 @@
 const { createHash } = require("node:crypto");
 const { httpError } = require("./_gridwild-player-session");
+const { hashToken } = require("./_gridwild-account-session");
 const { partyStartMs, partyEndMs } = require("./_party-duration");
 const { requirePartyAccess } = require("./_party-access");
 
@@ -13,19 +14,13 @@ function pointId(player, party, time) {
     "a"+hash.slice(17,20), hash.slice(20,32)].join("-");
 }
 
-async function saveBatch(db, body, now = Date.now(), account = false) {
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function validateBatch(body, now) {
   const { player_id: player, party_id: partyId, background_points: points } = body;
   const walk = body.walk_id;
-  if (walk != null && (typeof walk !== "string" ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(walk)))
+  if (walk != null && (typeof walk !== "string" || !uuid.test(walk)))
     throw httpError(400, "Invalid walk.");
-  if (body.close_walk === true && account && walk) {
-    const { error } = await db.rpc("gw_walk_marker", {
-      p_player: player, p_party: partyId, p_walk: walk, p_point: null
-    });
-    if (error) throw error;
-    return { closed: true };
-  }
   // The HUD can drain its whole bounded outbox. Keep locked-phone transfers
   // small, including their receipts, and never publish a HUD replay as live.
   const hud = body.hud_batch === true && !walk;
@@ -42,6 +37,72 @@ async function saveBatch(db, body, now = Date.now(), account = false) {
       throw httpError(400, "Invalid route point.");
     times.add(p.time);
   }
+}
+
+// The RPC authenticates a current account session inside the same transaction
+// as the write. Only fall back before a write, never on an ambiguous receipt.
+async function tryAccountBatch(db, body, now = Date.now()) {
+  const { player_id, party_id, session_token, background_points: points } = body;
+  if (process.env.GW_PARTY_BATCH_RPC === "off" || body.close_walk === true ||
+      typeof session_token !== "string" || !session_token || session_token.startsWith("gwg.") ||
+      typeof player_id !== "string" || !uuid.test(player_id) ||
+      typeof party_id !== "string" || !uuid.test(party_id)) return null;
+  validateBatch(body, now);
+  const player = player_id.toLowerCase(), party = party_id.toLowerCase();
+  const rows = points.map(({ time, lat, lng, accuracy }) => ({
+    id: pointId(player, party, time), time, lat, lng, accuracy
+  }));
+  const args = {
+    p_player: player, p_party: party, p_token_hash: hashToken(session_token),
+    p_walk: body.walk_id ?? null,
+    p_started: Number.isSafeInteger(body.walk_started) ? body.walk_started : null,
+    p_marker: !!body.walk_id && body.party_marker === true, p_now: now, p_points: rows
+  };
+  const adaptive = !!args.p_walk && body.adaptive_sync === true && process.env.GW_PARTY_ADAPTIVE_SYNC !== "off";
+  const writer = "gw_save_party_route_batch";
+  const walkWriter = "gw_save_party_walk_batch";
+  const missing = (err, name) => err?.code === "PGRST202" && err.message?.includes(name);
+  let name = adaptive ? walkWriter : writer;
+  let result = await db.rpc(name, args);
+  // Older schemas do not have the optional timing wrapper. A schema-cache
+  // miss is the only case where it is safe to switch writers on this request.
+  if (adaptive && missing(result.error, walkWriter)) {
+    name = writer;
+    result = await db.rpc(name, args);
+  }
+  const { data, error } = result;
+  if (error) {
+    if (name === writer && missing(error, writer)) return null;
+    if (/^PT(401|403|404|409)$/.test(error.code)) throw httpError(Number(error.code.slice(2)), error.message);
+    throw httpError(500, "Could not save the route batch.");
+  }
+  if (data?.legacy === true) return null;
+  if (typeof data?.ended !== "boolean" || !Array.isArray(data.accepted))
+    throw httpError(500, "Missing route receipt.");
+  const expected = new Map(rows.map(row => [row.time, row.id]));
+  for (const item of data.accepted) {
+    if (!item?.id || expected.get(item.time) !== item.id)
+      throw httpError(500, "Invalid route receipt.");
+    expected.delete(item.time);
+  }
+  if (data.marker_failed) console.warn("Party walk marker unavailable");
+  return { processed: rows.length, through: rows[rows.length - 1].time,
+    accepted: data.accepted, ended: data.ended,
+    ...(name === walkWriter && !data.ended && typeof data.private_solo === "boolean"
+      ? { private_solo: data.private_solo } : {}) };
+}
+
+async function saveBatch(db, body, now = Date.now(), account = false) {
+  const { player_id: player, party_id: partyId, background_points: points, walk_id: walk } = body;
+  if (body.close_walk === true && account && walk) {
+    if (typeof walk !== "string" || !uuid.test(walk)) throw httpError(400, "Invalid walk.");
+    const { error } = await db.rpc("gw_walk_marker", {
+      p_player: player, p_party: partyId, p_walk: walk, p_point: null
+    });
+    if (error) throw error;
+    return { closed: true };
+  }
+  validateBatch(body, now);
 
   const { party, membership } = await requirePartyAccess(db, { partyId, playerId: player });
   const ended = party.status === "ended";
@@ -90,4 +151,4 @@ async function saveBatch(db, body, now = Date.now(), account = false) {
     accepted: rows.map(row => ({ id: row.id, time: Date.parse(row.created_at) })), ended };
 }
 
-module.exports = { saveBatch };
+module.exports = { saveBatch, tryAccountBatch };

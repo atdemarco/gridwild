@@ -1,16 +1,20 @@
 const { coordinate } = require("./_trip-finds");
 const { createClient } = require("@supabase/supabase-js");
-const { authorizePlayerRequest } = require("./_gridwild-player-session");
+const { authorizePlayerRequest, parseRequestBody } = require("./_gridwild-player-session");
 const { applyPartyTiming } = require("./_party-duration");
 const { requirePartyAccess } = require("./_party-access");
-const { saveBatch } = require("./_party-route-batch");
+const { saveBatch, tryAccountBatch } = require("./_party-route-batch");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 exports.handler = async function (event) {
   try {
-    const auth = await authorizePlayerRequest(supabase, event);
-    const body = JSON.parse(event.body || "{}");
+    const body = parseRequestBody(event);
+    if (event.httpMethod === "POST" && body.background_points !== undefined) {
+      const receipt = await tryAccountBatch(supabase, body);
+      if (receipt) return { statusCode: 200, body: JSON.stringify(receipt) };
+    }
+    const auth = await authorizePlayerRequest(supabase, event, { body });
     if (body.background_points !== undefined || body.close_walk === true) {
       const receipt = await saveBatch(supabase, body, Date.now(), auth.type === "account");
       return { statusCode: 200, body: JSON.stringify(receipt) };

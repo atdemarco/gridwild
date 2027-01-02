@@ -34,6 +34,59 @@ public class RouteSyncTest {
         assertEquals(720000,RouteSync.delay(true,12));
     }
 
+    @Test public void privateSoloOnlyUntilNextReceiptOrReopen() {
+        RouteSync.Cadence c = new RouteSync.Cadence();
+        int sent = c.generation();
+        assertEquals(90000,c.next(false,0));
+        assertEquals(180000,c.next(true,0));
+        c.received(sent, RouteSync.Result.PRIVATE_SOLO);
+        assertEquals(180000,c.next(false,0));
+        assertEquals(180000,c.next(true,0));
+        c.received(sent, RouteSync.Result.OK);
+        assertEquals(90000,c.next(false,0));
+        c.received(sent, RouteSync.Result.PRIVATE_SOLO);
+        c.received(sent, RouteSync.Result.RETRY);
+        assertEquals(180000,c.next(false,1));
+        assertEquals(90000,c.next(false,0));
+        c.received(sent, RouteSync.Result.PRIVATE_SOLO);
+        c.reset();
+        assertEquals(90000,c.next(false,0));
+        c.received(sent, RouteSync.Result.PRIVATE_SOLO); // prior lock's late reply
+        assertEquals(90000,c.next(false,0));
+        c.received(c.generation(), RouteSync.Result.PRIVATE_SOLO);
+        assertEquals(180000,c.next(false,0));
+    }
+
+    @Test public void lockedWalkBatchesEveryFix() throws Exception {
+        // Same 52-minute / 8-second input as the foreground simulation.
+        // Assume an available radio, prompt responses and a flush on finish.
+        for (boolean solo : new boolean[]{false,true}) {
+            RouteSync.Cadence c = new RouteSync.Cadence();
+            int writes = 0, sent = 0;
+            long due = 0;
+            JSONArray batch = new JSONArray();
+            for (long t = 0; t <= 3120000; t += 8000) {
+                boolean finish = t == 3120000;
+                if (batch.length() > 0 && (t >= due || finish)) {
+                    JSONObject reply = new JSONObject().put("processed",batch.length())
+                        .put("through",t-8000).put("accepted",new JSONArray())
+                        .put("ended",false).put("private_solo",solo);
+                    RouteSync.Result status = RouteSync.receipt(200,reply,batch);
+                    assertEquals(solo ? RouteSync.Result.PRIVATE_SOLO : RouteSync.Result.OK,status);
+                    c.received(c.generation(),status);
+                    writes++;
+                    sent += batch.length();
+                    batch = new JSONArray();
+                }
+                if (finish) break;
+                if (batch.length() == 0) due = t + c.next(false,0);
+                batch.put(new JSONObject().put("time",t));
+            }
+            assertEquals(390,sent);
+            assertEquals(solo ? 18 : 33,writes);
+        }
+    }
+
     @Test public void requireMatchingReceipt() throws Exception {
         JSONArray batch = new JSONArray().put(new JSONObject().put("time",50));
         JSONObject receipt = new JSONObject().put("processed",1).put("through",50)
@@ -42,6 +95,8 @@ public class RouteSyncTest {
         assertEquals(RouteSync.Result.REAUTH,RouteSync.receipt(401,receipt,batch));
         assertEquals(RouteSync.Result.RETRY,RouteSync.receipt(200,new JSONObject(),batch));
         assertEquals(RouteSync.Result.OK,RouteSync.receipt(200,receipt,batch));
+        assertEquals(RouteSync.Result.OK,RouteSync.receipt(200,receipt.put("private_solo","true"),batch));
+        assertEquals(RouteSync.Result.PRIVATE_SOLO,RouteSync.receipt(200,receipt.put("private_solo",true),batch));
         assertEquals(RouteSync.Result.RETRY,RouteSync.receipt(200,receipt.put("through",60),batch));
         assertEquals(RouteSync.Result.STOP,RouteSync.receipt(403,
             new JSONObject().put("error","Join this party to access it."),batch));

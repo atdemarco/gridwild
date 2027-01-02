@@ -40,6 +40,7 @@ final class RouteSync {
     private boolean busy, dirty;
     private long due;
     private int failures;
+    private final Cadence cadence = new Cadence();
 
     RouteSync(Context context, String owner, String party, String walk, String session,
               long started, long until, boolean marker, java.util.function.Consumer<Result> ended) {
@@ -60,13 +61,29 @@ final class RouteSync {
         return Math.min(720000L,(saver ? 180000L : 90000L) << Math.min(failures,3));
     }
 
+    // Main thread only. Start each locked stretch at the normal interval.
+    // The server rechecks the roster on every successful batch without an
+    // extra presence request. Never retain a hint across a foreground visit.
+    static final class Cadence {
+        private int generation;
+        private boolean privateSolo;
+        int generation() { return generation; }
+        void reset() { generation++; privateSolo = false; }
+        void received(int sent, Result result) {
+            if (sent == generation) privateSolo = result == Result.PRIVATE_SOLO;
+        }
+        long next(boolean saver, int failures) {
+            return delay(saver || (privateSolo && failures == 0), failures);
+        }
+    }
+
     // Called on the main thread only after SQLite commits. Android may suspend
     // handler timers in deep sleep, so use the next natural fix to catch up.
     void added() {
         if (closed || session.isEmpty() || !WalkService.paused) return;
         dirty = true;
         if (busy || waiting != null) return;
-        if (due == 0) schedule(delay(power.isPowerSaveMode(), failures));
+        if (due == 0) schedule(cadence.next(power.isPowerSaveMode(), failures));
         else if (SystemClock.elapsedRealtime() >= due) flush();
     }
 
@@ -106,6 +123,7 @@ final class RouteSync {
     }
 
     void resumeHud() {
+        cadence.reset();
         main.removeCallbacks(flush);
         due = 0;
         dirty = false;
@@ -148,17 +166,18 @@ final class RouteSync {
         }
         busy = true;
         dirty = false;
+        int generation = cadence.generation();
         network.execute(() -> {
             Result result;
             try { result = send(link); }
             catch (Exception unavailable) { result = Result.RETRY; }
             Result outcome = result;
-            main.post(() -> complete(outcome));
+            main.post(() -> complete(outcome, generation));
         });
     }
 
-    enum Result { OK, MORE, RETRY, STOP, ENDED, REAUTH }
-    private void complete(Result result) {
+    enum Result { OK, PRIVATE_SOLO, MORE, RETRY, STOP, ENDED, REAUTH }
+    private void complete(Result result, int generation) {
         busy = false;
         if (closed) return;
         if (result == Result.STOP || result == Result.ENDED || result == Result.REAUTH) {
@@ -167,6 +186,7 @@ final class RouteSync {
             return;
         }
         if (!allowed()) return;
+        cadence.received(generation, result);
         failures = result == Result.RETRY ? failures+1 : 0;
         if (result == Result.MORE) {
             dirty = true;
@@ -184,7 +204,8 @@ final class RouteSync {
             body.optLong("through",-1) != points.optJSONObject(count-1).optLong("time") ||
             body.optJSONArray("accepted") == null) return Result.RETRY;
         if (body.optBoolean("ended")) return Result.ENDED;
-        return count == 100 ? Result.MORE : Result.OK;
+        if (count == 100) return Result.MORE;
+        return Boolean.TRUE.equals(body.opt("private_solo")) ? Result.PRIVATE_SOLO : Result.OK;
     }
 
     private Result send(Network link) throws Exception {
@@ -199,7 +220,8 @@ final class RouteSync {
         JSONObject payload = new JSONObject().put("player_id",owner).put("party_id",party)
             .put("session_token",session).put("walk_id",walk);
         if (clearing) payload.put("close_walk",true);
-        else payload.put("background_points",batch.points).put("walk_started",started).put("party_marker",share);
+        else payload.put("background_points",batch.points).put("walk_started",started)
+            .put("party_marker",share).put("adaptive_sync",true);
         byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection c = (HttpsURLConnection)link.openConnection(new URL(URL_PATH));
         try {

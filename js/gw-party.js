@@ -45,6 +45,7 @@
   let partyRaiseTabPositionBound = false;
   let partyRouteFlushTimer = null;
   let partyRouteFlushDue = 0;
+  let soloRouteNormalDue = 0;
   let partyRouteFlushPromise = null;
   let partyEndFlushTimer = null;
   let partyEndFlushPromise = null;
@@ -177,8 +178,6 @@
 
   function setActivePartyId(id) {
     window.GridWildPartyLive?.setActivePartyId?.(id || null);
-
-    window.dispatchEvent(new CustomEvent("gwActivePartyChanged", { detail: { id: id || null } }));
     refreshMapBeacon();
     scheduleActivePartyHudRender();
   }
@@ -316,6 +315,7 @@
 
   async function hydratePartySnapshot(id, options = {}) {
     if (!id) return false;
+    const viewer = window.GridWildAPI?.getPlayerId?.();
 
     const existing = window.__gwState?.partySnapshotsById?.[id];
     if (
@@ -327,19 +327,22 @@
       return true;
     }
 
-    const data = await window.GridWildAPI?.getParty?.(id);
-    if (!data?.party?.id) return false;
+    const data = options.snapshot ?? await window.GridWildAPI?.getParty?.(id, { route: "recap" });
+    if (viewer !== window.GridWildAPI?.getPlayerId?.() || data?.party?.id !== id) return false;
 
-    let route = [];
+    let route = existing?.route || [], weather = existing?.weather || [];
     try {
-      const routeData = await window.GridWildAPI?.getPartyRoute?.(data.party.id);
+      const routeData = Array.isArray(data.extras?.route) && Array.isArray(data.extras?.weather)
+        ? data.extras : await window.GridWildAPI?.getPartyRoute?.(id);
       route = routeData?.route || [];
-      data.weather = routeData?.weather || [];
+      weather = routeData?.weather || [];
     } catch (err) {
+      if ([403, 404].includes(err.status)) { route = []; weather = []; }
       console.warn("Could not load party history route:", err);
     }
 
-    rememberPartySnapshot({ ...data, route });
+    if (viewer !== window.GridWildAPI?.getPlayerId?.()) return false;
+    rememberPartySnapshot({ ...data, route, weather });
     window.dispatchEvent(new CustomEvent("gwPartiesChanged"));
     return true;
   }
@@ -823,7 +826,7 @@
 
     window.GridWildAPI.updatePartyEvidenceStatus(partyId, draftId, status)
       .then(async () => {
-        await window.GridWildPartyLive?.loadParty?.();
+        await window.GridWildPartyLive?.loadParty?.({ afterWrite: true });
         window.GridWildPartyLive?.refreshPartySheet?.();
         refreshMapBeacon();
         scheduleActivePartyHudRender();
@@ -914,37 +917,6 @@
     window.__gwState.lastPartyRouteCellKey = cellKey;
   }
 
-  function getLastRecordedPartyRouteCell(partyId) {
-    window.__gwState = window.__gwState || {};
-    window.__gwState.lastPartyRouteCellByParty = window.__gwState.lastPartyRouteCellByParty || {};
-
-    const remembered = window.__gwState.lastPartyRouteCellByParty[partyId];
-    if (remembered) return remembered;
-
-    const route = window.__gwState.partyRoute || [];
-    for (let i = route.length - 1; i >= 0; i--) {
-      const row = route[i];
-      if (row?.party_id && row.party_id !== partyId) continue;
-      const cellKey = row?.cell_key || getPartyRouteCellKey(row?.lat, row?.lng);
-      if (cellKey) {
-        rememberPartyRouteCell(partyId, cellKey);
-        return cellKey;
-      }
-    }
-
-    const queued = partyRouteOutboxRows(partyId);
-    for (let i = queued.length - 1; i >= 0; i--) {
-      const row = queued[i];
-      const cellKey = row?.cell_key || getPartyRouteCellKey(row?.lat, row?.lng);
-      if (cellKey) {
-        rememberPartyRouteCell(partyId, cellKey);
-        return cellKey;
-      }
-    }
-
-    return "";
-  }
-
   function appendOptimisticPartyRoutePoint(
     partyId,
     lat,
@@ -1002,20 +974,24 @@
   }
 
   function latestAcceptedPartyRoutePoint(partyId) {
-    const route = loadPartyRoutes()[partyId] || [];
+    // A teammate's last fix can be miles away. Use the viewer's own track
+    // without sorting and converting the entire party report on each fix.
+    const viewer = window.GridWildAPI?.getPlayerId?.();
+    const state = window.__gwState;
+    const route = (state?.partyRoutePartyId || state?.party?.id) === partyId
+      ? state.partyRoute || [] : state?.partySnapshotsById?.[partyId]?.route || [];
+    let last = null;
     for (let i = route.length - 1; i >= 0; i--) {
       const point = route[i];
-      const lat = Number(point?.lat);
-      const lng = Number(point?.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      return {
-        ...point,
-        lat,
-        lng,
-        accuracyMeters: routeAccuracyMeters(point)
-      };
+      if ((point?.player_id || point?.route_owner) !== viewer ||
+          (point?.party_id && point.party_id !== partyId) || !hasCoordinates(point)) continue;
+      last = point;
+      break;
     }
-    return null;
+    for (const point of partyRouteOutboxRows(partyId)) {
+      if (hasCoordinates(point) && (!last || routePointTimeMs(point) > routePointTimeMs(last))) last = point;
+    }
+    return last ? { ...reportPoint(last), cell_key: last.cell_key } : null;
   }
 
   function routeOutlierConfirmDistance(a, b) {
@@ -1067,7 +1043,7 @@
   }
 
   function partyRouteTransitionUncertainty(partyId, candidate, options = {}) {
-    const last = latestAcceptedPartyRoutePoint(partyId);
+    const last = options.previous;
     if (!last) return null;
 
     const now = Number(options.now) || Date.now();
@@ -1116,7 +1092,7 @@
   }
 
   function assessPartyRouteCandidate(partyId, candidate, options = {}) {
-    const last = options.previous || latestAcceptedPartyRoutePoint(partyId);
+    const last = options.previous;
     if (!last) {
       partyRouteOutlierCandidates.delete(partyId);
       return { accept: true, forceAccept: false };
@@ -1216,15 +1192,16 @@
       accuracyMeters: Number.isFinite(acc) ? acc : null,
       t: new Date(now).toISOString()
     };
+    const previous = latestAcceptedPartyRoutePoint(partyId);
     const routeDecision = assessPartyRouteCandidate(partyId, candidate, {
-      now,
+      now, previous,
       force: options.force === true
     });
     if (!routeDecision.accept) return;
 
     recordWeather();
     const cellKey = getPartyRouteCellKey(latNum, lngNum);
-    const lastCellKey = getLastRecordedPartyRouteCell(partyId);
+    const lastCellKey = previous?.cell_key || getPartyRouteCellKey(previous?.lat, previous?.lng);
     const enteredNewCell = Boolean(cellKey && cellKey !== lastCellKey);
     const lastTime = Number(window.__gwState.lastPartyRoutePointAtByParty[partyId] || 0);
 
@@ -1239,7 +1216,7 @@
 
     const routeMeta =
       partyRouteTransitionUncertainty(partyId, candidate, {
-        now,
+        now, previous,
         reason: routeDecision.uncertainGapReason
       }) || {};
 
@@ -1278,7 +1255,8 @@
     scheduleActivePartyHudRender();
     refreshMapBeacon();
     // Already persisted and drawn. Keep the first deadline even as fixes arrive.
-    schedulePartyRouteOutboxFlush(options.force ? 0 : PARTY_ROUTE_BATCH_MS);
+    const soloDelay = !options.force && window.GridWildPartyLive?.privateWalkInterval?.(partyId);
+    schedulePartyRouteOutboxFlush(options.force ? 0 : soloDelay || PARTY_ROUTE_BATCH_MS);
   }
 
   function getPartyEvidenceRows(partyId) {
@@ -1349,7 +1327,7 @@
     try {
       await window.GridWildAPI.updatePartyEvidenceStatus(partyId, draftId, "excluded");
 
-      await window.GridWildPartyLive?.loadParty?.();
+      await window.GridWildPartyLive?.loadParty?.({ afterWrite: true });
       window.GridWildPartyLive?.refreshPartySheet?.();
 
       toast("Removed from party score");
@@ -1368,7 +1346,7 @@
     try {
       await window.GridWildAPI.updatePartyEvidenceStatus(partyId, draftId, "counted");
 
-      await window.GridWildPartyLive?.loadParty?.();
+      await window.GridWildPartyLive?.loadParty?.({ afterWrite: true });
       window.GridWildPartyLive?.refreshPartySheet?.();
 
       toast("Re-included in party score");
@@ -1612,15 +1590,16 @@
       setPartyEnding(id, false);
       return false;
     }
+    let result;
     try {
-      await window.GridWildAPI.endParty(id);
+      result = await window.GridWildAPI.endParty(id);
     } catch (err) {
       if (actor !== window.GridWildAPI.getPlayerId()) return false;
       console.error("DB end failed:", err);
       if (rejectPartyEnd(id, err)) return false;
       queuePartyEnd(id, err);
       setPartyEnding(id, false);
-      window.GridWildPartyLive?.setActivePartyId?.(null);
+      if (getActivePartyId() === id) window.GridWildPartyLive?.setActivePartyId?.(null, { synced: true });
       window.GridWildPartyLive?.refreshPartySheet?.();
       refreshMapBeacon();
       scheduleActivePartyHudRender();
@@ -1628,7 +1607,8 @@
       return true;
     }
     if (actor !== window.GridWildAPI.getPlayerId()) return true;
-    await finishEndedPartyLocally(id, saved ? "Party ended" : "Party ended. Check route sync in the recap.", { openRecap: true });
+    await finishEndedPartyLocally(id, saved ? "Party ended" : "Party ended. Check route sync in the recap.",
+      { openRecap: true, synced: result?.active_cleared === true });
     return true;
   }
 
@@ -1913,7 +1893,7 @@
         window.dispatchEvent(
           new CustomEvent("gwPartyEvidenceCounted", { detail: { party, draft, questClaim } })
         );
-        await window.GridWildPartyLive?.loadParty?.();
+        await window.GridWildPartyLive?.loadParty?.({ afterWrite: true });
         window.GridWildPartyLive?.refreshPartySheet?.();
         refreshMapBeacon();
         scheduleActivePartyHudRender();
@@ -2111,6 +2091,9 @@
     );
   }
 
+  const compareRoutePoints = window.GridWildPartyLive?.compareRoutePoints ||
+    ((a, b) => routePointTimeMs(a) - routePointTimeMs(b));
+
   function mergeRouteRowsWithOutbox(route = [], partyId) {
     const rows = Array.isArray(route) ? route.slice() : [];
     const existingOutboxIds = new Set(
@@ -2149,9 +2132,7 @@
       });
     });
 
-    return rows.sort(
-      (a, b) => Date.parse(a.created_at || a.t || "") - Date.parse(b.created_at || b.t || "")
-    );
+    return rows.sort(compareRoutePoints);
   }
 
   // The HTTP receipt identifies committed fixes by capture millisecond. Merge
@@ -2181,7 +2162,7 @@
         _optimistic: false
       });
     }
-    route.sort((a,b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    route.sort(compareRoutePoints);
     if (live) state.partyRoute = route;
     if (snapshot) snapshot.route = route;
     const map = document.getElementById?.("gwPartyRecapMap_" + partyId);
@@ -2292,6 +2273,7 @@
     window.clearTimeout(partyRouteFlushTimer);
     partyRouteFlushTimer = null;
     partyRouteFlushDue = 0;
+    soloRouteNormalDue = 0;
   }
 
   function schedulePartyRouteOutboxFlush(delayMs = PARTY_ROUTE_RETRY_MS) {
@@ -2299,10 +2281,12 @@
     if (partyRouteFlushTimer != null && partyRouteFlushDue <= due) return;
     cancelPartyRouteFlush();
     partyRouteFlushDue = due;
+    if (delayMs > PARTY_ROUTE_BATCH_MS) soloRouteNormalDue = Date.now() + PARTY_ROUTE_BATCH_MS;
     partyRouteFlushTimer = window.setTimeout(
       () => {
         partyRouteFlushTimer = null;
         partyRouteFlushDue = 0;
+        soloRouteNormalDue = 0;
         flushPartyRouteOutbox().catch((err) => {
           console.warn("Could not flush party route queue:", err);
         });
@@ -2504,6 +2488,7 @@
   }
 
   async function finishEndedPartyLocally(id, message = "Online party ended", options = {}) {
+    const actor = window.GridWildAPI.getPlayerId();
     window.GridWildAlerts?.partyFinished(id);
     const activeParty = window.__gwState?.party;
     if (String(activeParty?.id || "") === String(id)) {
@@ -2524,20 +2509,25 @@
     removeQueuedPartyEnd(id);
     setPartyEnding(id, false);
     if (String(getActivePartyId() || "") === String(id)) {
-      window.GridWildPartyLive?.setActivePartyId?.(null);
+      await window.GridWildPartyLive?.setActivePartyId?.(null, { synced: options.synced });
     }
-    await window.GridWildPartyLive?.loadParty?.({ forceHistory: true });
+    if (actor !== window.GridWildAPI.getPlayerId()) return;
+    const refresh = await window.GridWildPartyLive?.loadParty?.({
+      forceHistory: true, forceNearby: true, recapId: options.openRecap && !getActivePartyId() ? id : null
+    });
+    if (actor !== window.GridWildAPI.getPlayerId()) return;
     window.GridWildPartyLive?.refreshPartySheet?.();
     refreshMapBeacon();
     scheduleActivePartyHudRender();
     rerenderPartySheet();
     if (message) toast(message);
     if (options.openRecap === true) {
-      await hydratePartySnapshot(id, { force: true }).catch((err) => {
+      const snapshot = refresh?.party?.id === id && refresh.party.status === "ended" ? refresh : null;
+      await hydratePartySnapshot(id, { force: true, snapshot }).catch((err) => {
         console.warn("Could not refresh ended party recap:", err);
         return false;
       });
-      openPartyRecap(id);
+      if (actor === window.GridWildAPI.getPlayerId()) openPartyRecap(id);
     }
   }
 
@@ -2572,8 +2562,9 @@
           break;
         }
 
+        let result;
         try {
-          await window.GridWildAPI.endParty(row.party_id);
+          result = await window.GridWildAPI.endParty(row.party_id);
         } catch (err) {
           if (rejectPartyEnd(row.party_id, err, options.silent)) continue;
           failed++;
@@ -2593,7 +2584,9 @@
           console.warn("Could not flush queued party end:", err);
           break;
         }
-        await finishEndedPartyLocally(row.party_id, options.silent ? "" : "Queued party ended");
+        if (actor !== window.GridWildAPI.getPlayerId()) break;
+        await finishEndedPartyLocally(row.party_id, options.silent ? "" : "Queued party ended",
+          { synced: result?.active_cleared === true });
         ended++;
       }
 
@@ -2657,11 +2650,11 @@
     const me = window.GridWildAPI.getPlayerId();
     if (!me) return false;
     finishInProgress.add(id);
-    let saved;
+    let saved, result;
     try {
       saved = await finishRoute(id, me);
       if (me !== window.GridWildAPI.getPlayerId()) return false;
-      await window.GridWildAPI.leaveParty(id);
+      result = await window.GridWildAPI.leaveParty(id);
     } catch (err) {
       toast("Could not leave. You’re still a member. Try Leave again when connected.");
       return false;
@@ -2678,7 +2671,8 @@
     toast(saved ? "Left party" : "Left party. Some route points may have been lost.");
     removeQueuedPartyEnd(id);
     delete window.__gwState?.partySnapshotsById?.[id];
-    if (getActivePartyId() === id) await window.GridWildPartyLive.setActivePartyId(null);
+    if (getActivePartyId() === id)
+      await window.GridWildPartyLive.setActivePartyId(null, { synced: result?.active_cleared === true });
     if (me !== window.GridWildAPI.getPlayerId()) return true;
     await window.GridWildPartyLive?.loadParty?.({ forceNearby: true });
     window.GridWildPartyLive?.refreshPartySheet?.();
@@ -6022,6 +6016,10 @@
   });
 
   window.addEventListener("gwPartiesChanged", () => {
+    // If the roster changes mid-batch, honor the original group deadline.
+    if (soloRouteNormalDue && !window.GridWildPartyLive?.privateWalkInterval?.()) {
+      schedulePartyRouteOutboxFlush(Math.max(0, soloRouteNormalDue - Date.now()));
+    }
     rememberMemberNames(window.__gwState?.partyMembers);
     refreshMapBeacon();
   });

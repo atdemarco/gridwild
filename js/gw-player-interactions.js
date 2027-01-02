@@ -14,6 +14,7 @@
   let inboxOpen = false;
   let cancelPolling = null;
   let refreshInFlight = false;
+  let refreshPending = false;
   let chatRoot = null;
   let state = {
     notifications: [],
@@ -1207,7 +1208,10 @@
   }
 
   async function refresh(options = {}) {
-    if (refreshInFlight) return state;
+    if (refreshInFlight) {
+      if (options.changed) refreshPending = true;
+      return state;
+    }
     ensureLocalQuestState();
     const questAssignments = state.questAssignments || [];
     const mutedQuestAssignments = state.mutedQuestAssignments || [];
@@ -1251,6 +1255,10 @@
       if (!options.quiet) console.warn("Could not load player interactions:", err);
     } finally {
       refreshInFlight = false;
+      if (refreshPending) {
+        refreshPending = false;
+        if (window.GridWildPolling.active()) refresh({ quiet: true });
+      }
     }
 
     return state;
@@ -1261,8 +1269,10 @@
     renderHud();
 
     if (cancelPolling) return;
-    cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS, () => refresh({ quiet: true }));
-    if (window.GridWildPolling.active()) refresh({ quiet: true });
+    cancelPolling = window.GridWildPolling.every(POLL_INTERVAL_MS,
+      changed => refresh({ quiet: true, changed }),
+      { live: { signals: ["inbox", "chat", "access"], reconcileMs: 120000 } });
+    if (window.GridWildPolling.active()) refresh({ quiet: true, changed: true });
   }
 
   function stopPolling() {
@@ -1278,6 +1288,7 @@
         since: Date.now(),
         kind: "opened"
       });
+    if (inboxOpen && window.GridWildLive?.healthy()) refresh({ quiet: true });
     renderHud();
   });
   window.addEventListener("gwBootstrapReady", () => {

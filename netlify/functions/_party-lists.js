@@ -1,0 +1,125 @@
+const { resolveFinds, readPartyEvidence } = require("./_trip-finds");
+const { applyPartyTimingToRows } = require("./_party-duration");
+
+function getQuestIdFromEvents(events) {
+  const linked = (events || []).find((event) => event?.payload?.quest_id);
+  return linked?.payload?.quest_id || null;
+}
+
+async function readNearbyParties(supabase) {
+  const { data, error } = await supabase
+    .from("parties")
+    .select("*")
+    .eq("visibility", "public")
+    .neq("status", "ended")
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (error) throw error;
+
+  const timedParties = await applyPartyTimingToRows(supabase, data || []);
+  return timedParties.filter((p) => p?.status !== "ended");
+}
+
+async function readPartyHistory(supabase, player_id, limit = 25) {
+  if (!player_id) throw new Error("player_id is required");
+
+  const { data: myMemberships, error: memberError } = await supabase
+    .from("party_members")
+    .select("party_id, role, joined_at")
+    .eq("player_id", player_id)
+    .order("joined_at", { ascending: false })
+    .limit(Math.max(1, Math.min(100, Number(limit) || 25)));
+
+  if (memberError) throw memberError;
+
+  const partyIds = [...new Set((myMemberships || []).map((row) => row.party_id).filter(Boolean))];
+
+  if (!partyIds.length) return [];
+
+  const { data: parties, error: partiesError } = await supabase
+    .from("parties")
+    .select("*")
+    .in("id", partyIds);
+
+  if (partiesError) throw partiesError;
+
+  const timedParties = await applyPartyTimingToRows(supabase, parties || [], {
+    playerId: player_id
+  });
+  const historyParties = timedParties
+    .filter((p) => p?.status === "ended" || p?.ended_at)
+    .slice(0, Math.max(1, Math.min(100, Number(limit) || 25)));
+
+  if (!historyParties.length) return [];
+
+  const historyIds = historyParties.map((p) => p.id);
+
+  // Each finished party already carries its distance, including late batches.
+  const [evidenceResult, memberCountResult, eventResult] = await Promise.all([
+    readPartyEvidence(supabase, historyIds, "party_id, player_id, draft_id, status"),
+    supabase.from("party_members").select("party_id").in("party_id", historyIds),
+    supabase
+      .from("party_events")
+      .select("party_id, payload, created_at")
+      .in("party_id", historyIds)
+      .order("created_at", { ascending: true })
+  ]);
+
+  if (memberCountResult.error) throw memberCountResult.error;
+  if (eventResult.error) throw eventResult.error;
+
+  const statsByParty = new Map(
+    historyIds.map((id) => [
+      id,
+      {
+        progress: 0,
+        excluded: 0,
+        memberCount: 0,
+        events: []
+      }
+    ])
+  );
+
+  for (const row of await resolveFinds(supabase, evidenceResult)) {
+    const stats = statsByParty.get(row.party_id);
+    if (!stats) continue;
+    if (row.status === "excluded") stats.excluded += 1;
+    else stats.progress += 1;
+  }
+
+  for (const row of memberCountResult.data || []) {
+    const stats = statsByParty.get(row.party_id);
+    if (stats) stats.memberCount += 1;
+  }
+
+  for (const row of eventResult.data || []) {
+    const stats = statsByParty.get(row.party_id);
+    if (stats) stats.events.push(row);
+  }
+
+  const membershipByParty = new Map((myMemberships || []).map((row) => [row.party_id, row]));
+
+  const rows = historyParties
+    .map((party) => {
+      const stats = statsByParty.get(party.id) || {};
+      const membership = membershipByParty.get(party.id) || {};
+
+      return {
+        ...party,
+        member_count: Number(stats.memberCount || 0),
+        progress: Number(stats.progress || 0),
+        excluded_count: Number(stats.excluded || 0),
+        linked_quest_id: getQuestIdFromEvents(stats.events || []),
+        my_role: membership.role || null,
+        my_joined_at: membership.joined_at || null
+      };
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.ended_at || b.created_at || 0) - new Date(a.ended_at || a.created_at || 0)
+    );
+  return rows;
+}
+
+module.exports = { readNearbyParties, readPartyHistory };
